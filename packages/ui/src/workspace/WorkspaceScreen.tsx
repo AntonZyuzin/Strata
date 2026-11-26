@@ -3557,6 +3557,7 @@ export function WorkspaceScreen(props: {
             setDetails(null);
             focusCanvas();
           },
+          toCanvas: focusCanvas,
           focus: (id) => {
             leaveRef.current();
             if (g.nodes.has(id)) {

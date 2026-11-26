@@ -6875,6 +6875,17 @@ test.describe('a workspace on the core', () => {
     await expect(editor).toHaveText('Первая строка');
     await page.keyboard.press('Escape');
     await expect(win).toHaveCount(0);
+    // The panel's text (the note's window closed): Esc after its selection
+    // gives the keys back to the canvas, the node still chosen (06 §1.1).
+    const text = page.locator('.ws-inspector .ins-description .cm-content');
+    await text.click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Escape');
+    await expect(text).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await expect(title).toHaveText('Черновик');
     // Docked: Esc gives the keys back, the window stays, its title plate
     // inactive (07 §8.1); Enter on its node puts the cursor back, docked still.
     await page.keyboard.press('ControlOrMeta+Enter');

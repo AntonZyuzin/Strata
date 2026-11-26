@@ -50,6 +50,8 @@ export interface InspectorActions {
   open(): void;
   /** The panel's ×: nothing selected, the panel closed. */
   close(): void;
+  /** `Esc` in the panel's text: the keys back to the canvas, the node still chosen (06 §1.1). */
+  toCanvas(): void;
   focus(id: string): void;
   link(from: string, to: string): void;
   unlink(from: string, to: string): void;
@@ -168,23 +170,37 @@ function Title(props: { locale: Locale; name: string; onRename: (name: string) =
   );
 }
 
-/** The Markdown editor of ADR-0007 on the node's content document. */
-function Description(props: { load: () => Promise<LoroDoc | null> }) {
+/**
+ * The Markdown editor of ADR-0007 on the node's content document. `Esc` the
+ * editor has no use for (no selection to drop) leaves it: `onEscape`.
+ */
+function Description(props: { load: () => Promise<LoroDoc | null>; onEscape: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const load = useRef(props.load);
   load.current = props.load;
+  const leave = useRef(props.onEscape);
+  leave.current = props.onEscape;
   // The panel is keyed by its node: the editor is made once, not on every new `load`.
   useEffect(() => {
     let live = true;
     let destroy: (() => void) | null = null;
+    // After the editor's own keys: a selection dropped is `Esc` used.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.stopPropagation();
+      if (e.target instanceof HTMLElement) e.target.blur();
+      leave.current();
+    };
+    const el = host.current;
+    el?.addEventListener('keydown', key);
     void load.current().then((doc) => {
-      const el = host.current;
       if (!live || !doc || !el) return;
       const ed = createNoteEditor({ parent: el, doc });
       destroy = () => ed.destroy();
     });
     return () => {
       live = false;
+      el?.removeEventListener('keydown', key);
       destroy?.();
     };
   }, []);
@@ -667,7 +683,7 @@ export function Inspector(props: {
             <h3 className="ins-heading">
               {t(locale, n.kind === 'note' ? 'ins.text' : 'ins.description')}
             </h3>
-            <Description load={a.content} />
+            <Description load={a.content} onEscape={a.toCanvas} />
           </section>
         ) : null}
         {n.kind === 'checklist' ? (

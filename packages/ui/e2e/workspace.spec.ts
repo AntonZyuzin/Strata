@@ -6810,6 +6810,99 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-depth', '1');
   });
 
+  test('a node chosen without a click is current: its panel, Enter, I, F2; after Esc only P (06 §11)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Текущая');
+    await createNode(page, 420, 300, 'Эскиз неба');
+    await createNode(page, 760, 300, 'Эскиз моря');
+    await settled(page);
+    const canvas = page.locator('.proto-canvas canvas').first();
+    const title = page.locator('.ws-inspector .ins-title-name');
+    const win = page.locator('.note-window');
+    /** The note `name` opened in its window, closed by its ×: the keys back on the canvas. */
+    const opened = async (name: string) => {
+      await expect(win.locator('h2')).toHaveText(name);
+      await win.locator('.window-close').click();
+      await expect(win).toHaveCount(0);
+    };
+    // «Эскиз неба» clicked, then a marquee round «Эскиз моря» alone: that one
+    // is current — its panel; Enter, I and F2 take it, not the one clicked.
+    await select(page, 'Эскиз неба');
+    const sea = await at(page, 'Эскиз моря');
+    await page.mouse.move(sea.x - 80, sea.y - 80);
+    await page.mouse.down();
+    await page.mouse.move(sea.x + 80, sea.y + 80, { steps: 8 });
+    await page.mouse.up();
+    await expect(title).toHaveText('Эскиз моря');
+    await page.keyboard.press('Enter');
+    await opened('Эскиз моря');
+    await page.keyboard.press('KeyI');
+    await opened('Эскиз моря');
+    await page.keyboard.press('F2');
+    await expect(page.locator('.name-input')).toHaveValue('Эскиз моря');
+    await page.keyboard.press('Escape');
+    // Ctrl+click adds «Эскиз неба», current now; again — takes it out: the
+    // node left chosen is current, its panel back.
+    const sky = await at(page, 'Эскиз неба');
+    await page.keyboard.down('ControlOrMeta');
+    await page.mouse.click(sky.x, sky.y);
+    await expect(page.locator('.ws-inspector')).toHaveCount(0);
+    await page.mouse.click(sky.x, sky.y);
+    await page.keyboard.up('ControlOrMeta');
+    await expect(title).toHaveText('Эскиз моря');
+    await page.keyboard.press('Enter');
+    await opened('Эскиз моря');
+    // Esc: nothing chosen — Enter, I and F2 do nothing; P brings the panel back.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ws-inspector')).toHaveCount(0);
+    for (const key of ['Enter', 'KeyI', 'F2']) await page.keyboard.press(key);
+    await page.keyboard.press('KeyP');
+    await expect(title).toHaveText('Эскиз моря');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    // Ctrl+F (09 §3.3): Enter chooses the matches, the one flown to is current.
+    await page.keyboard.press('Control+f');
+    const field = page.locator('.find-bar input');
+    await field.fill('эскиз');
+    await expect(page.locator('.find-bar .find-count')).toHaveText('0 из 2');
+    await field.press('ArrowDown');
+    await expect(page.locator('.find-bar .find-count')).toHaveText('1 из 2');
+    await field.press('Enter');
+    await expect(page.locator('.find-bar')).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await opened('Эскиз неба');
+    // A row of «Ноды» (06 §17): a click chooses its node, Enter opens it —
+    // the row's own key where the click gives it the focus, the canvas's
+    // where it does not (WKWebView); F2 on the row is the row's field alone.
+    const row = page.locator('.ws-layers .layer-name', { hasText: 'Эскиз моря' });
+    await row.click();
+    await expect(title).toHaveText('Эскиз моря');
+    await page.keyboard.press('Enter');
+    await opened('Эскиз моря');
+    await row.focus();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await win.locator('.window-close').click();
+    await row.focus();
+    await page.keyboard.press('F2');
+    await expect(page.locator('.ws-layers .layer-edit')).toBeFocused();
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ws-layers .layer-edit')).toHaveCount(0);
+    // The filter of «Ноды»: Enter chooses the first match, the keys go to the canvas.
+    const filter = page.locator('.layers-filter input');
+    await filter.fill('неба');
+    await expect(page.locator('.ws-layers .layer-label')).toHaveText(['Эскиз неба']);
+    await filter.press('Enter');
+    await expect(title).toHaveText('Эскиз неба');
+    await expect(canvas).toBeFocused();
+    await page.keyboard.press('Enter');
+    await opened('Эскиз неба');
+  });
+
   test('A + drag lays out the branch below or above the bubble, which stays put; one step (06 §9.1)', async ({
     page,
   }) => {

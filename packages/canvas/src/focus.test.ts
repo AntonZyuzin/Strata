@@ -67,6 +67,20 @@ describe('keys the focused control takes (06 §1.1)', () => {
     expect(takenByFocus(edge, 'Enter', canvas)).toBe(false);
   });
 
+  it('gives a control the keys it names, by their place on the keyboard (06 §17)', () => {
+    const row = add('<nav><button data-keys="F2 KeyC" data-focus>Арт</button></nav>');
+    expect(takenByFocus(row, 'F2', canvas, 'F2')).toBe(true);
+    // `C` in the Russian layout is still the row's colour.
+    expect(takenByFocus(row, 'с', canvas, 'KeyC')).toBe(true);
+    expect(takenByFocus(row, 'Enter', canvas, 'Enter')).toBe(true);
+    expect(takenByFocus(row, 'Delete', canvas, 'Delete')).toBe(false);
+    expect(takenByFocus(row, 'i', canvas, 'KeyI')).toBe(false);
+    // From anything inside it too.
+    const inner = add('<div data-keys="F2"><span tabindex="-1" data-focus>Арт</span></div>');
+    expect(takenByFocus(inner, 'F2', canvas, 'F2')).toBe(true);
+    expect(takenByFocus(inner, 'Escape', canvas, 'Escape')).toBe(false);
+  });
+
   it('gives Tab to any control, and nothing else to a plain one', () => {
     const plain = add('<section tabindex="-1" data-focus></section>');
     expect(takenByFocus(plain, 'Tab', canvas)).toBe(true);

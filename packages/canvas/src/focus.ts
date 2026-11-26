@@ -77,12 +77,21 @@ const WIDGETS = [
 /**
  * `key` pressed with the focus on `el` belongs to the control there, not to
  * the canvas. The canvas itself and nothing focused (the page's body) keep
- * every key: they are the canvas's.
+ * every key: they are the canvas's. A control names the keys it takes
+ * beyond its role's in `data-keys`, by `code` as the canvas binds them
+ * (06 §17): a row of «Ноды» renames on its own `F2`.
  */
-export function takenByFocus(el: Element | null, key: string, canvas: Element): boolean {
+export function takenByFocus(
+  el: Element | null,
+  key: string,
+  canvas: Element,
+  code = key,
+): boolean {
   if (!el || el === canvas) return false;
   const doc = el.ownerDocument;
   if (el === doc.body || el === doc.documentElement) return false;
+  const own = el.closest<HTMLElement>('[data-keys]')?.dataset.keys?.split(' ');
+  if (own?.includes(code)) return true;
   const use = keyUse(key);
   if (use === null) return false;
   // `Tab` goes on through the Chrome from any control.

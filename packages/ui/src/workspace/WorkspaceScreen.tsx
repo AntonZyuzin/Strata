@@ -51,6 +51,7 @@ import {
   type IconPreset,
   iconPresets,
   type MenuTarget,
+  type OpenAs,
   type Pixels,
   processBackdrop,
   type StyleParams,
@@ -1868,17 +1869,14 @@ export function WorkspaceScreen(props: {
           if (fresh) followLinks(activePane(panes.current), g, nv);
         })
         .catch(() => undefined);
-      const ed = editor.current;
-      const id = ed && ed.selection.size === 1 ? ed.current : null;
+      // The panel is the one node chosen's (06 §11).
+      const id = editor.current?.chosen ?? null;
       const ticket = ++asked;
       if (!id) {
         setDetails(null);
         return;
       }
-      const still = () => {
-        const now = editor.current;
-        return ticket === asked && now?.selection.size === 1 && now.selection.has(id);
-      };
+      const still = () => ticket === asked && editor.current?.chosen === id;
       void (sync.current?.settled() ?? Promise.resolve())
         .then(() => core.node(id))
         .then((d) => {
@@ -3183,9 +3181,10 @@ export function WorkspaceScreen(props: {
 
   /**
    * A layer chosen (owner, 2026-10-24: like Figma): the node selected on
-   * the canvas — in its own network, gone into first; `open` opens it too.
+   * the canvas — in its own network, gone into first; `open` opens it too,
+   * as `Enter` there would (06 §13.1).
    */
-  const selectLayer = async (id: string, open: boolean) => {
+  const selectLayer = async (id: string, open?: OpenAs) => {
     const item = tree.find((x) => x.id === id);
     if (!item) return;
     leaveRef.current();
@@ -3195,7 +3194,7 @@ export function WorkspaceScreen(props: {
     }
     if (item.parent !== netRef.current) await loadRef.current(item.parent);
     editor.current?.focusNode(id);
-    if (open) eventsRef.current?.open?.(id);
+    if (open) eventsRef.current?.open?.(id, open);
   };
 
   /**
@@ -4147,7 +4146,7 @@ export function WorkspaceScreen(props: {
   const commandContext: CommandContext = {
     view: view3d === '2d' ? '2d' : '3d',
     selected: ed?.selection.size ?? 0,
-    current: ed && ed.selection.size === 1 ? ed.current : null,
+    current: ed?.chosen ?? null,
     canUndo,
     canRedo,
     canBack: navState.back,
@@ -4189,11 +4188,11 @@ export function WorkspaceScreen(props: {
     },
     // The node the panel shows, else the network on the canvas (09 §4.6).
     copyPath: () => {
-      const id = (ed && ed.selection.size === 1 ? ed.current : null) ?? net?.net;
+      const id = ed?.chosen ?? net?.net;
       if (id && treeById.has(id)) copy(pathText(pathTo(tree, id)));
     },
     copyLink: () => {
-      const id = (ed && ed.selection.size === 1 ? ed.current : null) ?? net?.net;
+      const id = ed?.chosen ?? net?.net;
       const name = id ? treeById.get(id)?.name : undefined;
       if (name !== undefined) copy(`[[${name}]]`);
     },
@@ -4362,8 +4361,9 @@ export function WorkspaceScreen(props: {
           current={net.net}
           selected={new Set(ed?.selection ?? [])}
           trash={trash ?? []}
-          onSelect={(id) => void selectLayer(id, false)}
-          onOpen={(id) => void selectLayer(id, true)}
+          onSelect={(id) => void selectLayer(id)}
+          onOpen={(id, as) => void selectLayer(id, as)}
+          onFiltered={(id) => void selectLayer(id).then(focusCanvas)}
           onRename={renameNode}
           onColor={(id, x, y) =>
             setColorPick({

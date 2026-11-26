@@ -65,6 +65,21 @@ export function nearestTo(p: { x: number; y: number }, nodes: Iterable<Point>): 
   return best?.id ?? null;
 }
 
+/**
+ * The current node among the `chosen` (06 §11), the one the keys start
+ * from: kept while it is chosen, else `added` — what a gesture added last —
+ * else the last one chosen; none when nothing is.
+ */
+export function currentAmong(
+  chosen: ReadonlySet<string>,
+  current: string | null,
+  added: string | null = null,
+): string | null {
+  if (current && chosen.has(current)) return current;
+  if (added && chosen.has(added)) return added;
+  return [...chosen].at(-1) ?? null;
+}
+
 /** The arrow's step from `id`, or from the point `centre` with no node chosen. */
 export function arrowStep(
   graph: Graph,

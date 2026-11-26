@@ -4,6 +4,7 @@ import {
   arrowStep,
   branchOf,
   chainStep,
+  currentAmong,
   nearestInDirection,
   siblingStep,
   wiredStep,
@@ -120,5 +121,17 @@ describe('a branch and the wires of the current node (06 §11, §6.1)', () => {
     expect(wireStep(g, 'B', false, null)).toEqual(['P', 'B']);
     expect(wireStep(g, 'B', false, ['P', 'B'])).toEqual(['Q', 'B']);
     expect(wireStep(g, 'P', false, null)).toBeNull();
+  });
+
+  it('the current node is one of the chosen while any are (06 §11)', () => {
+    const chosen = new Set(['A', 'B', 'C']);
+    // Chosen again, it stays.
+    expect(currentAmong(chosen, 'B', 'C')).toBe('B');
+    // Not chosen: the one a gesture added last, else the last chosen.
+    expect(currentAmong(chosen, 'P', 'A')).toBe('A');
+    expect(currentAmong(chosen, 'P')).toBe('C');
+    expect(currentAmong(chosen, null, 'Q')).toBe('C');
+    // Nothing chosen: none.
+    expect(currentAmong(new Set(), 'B', 'B')).toBeNull();
   });
 });

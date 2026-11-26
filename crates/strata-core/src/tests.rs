@@ -3980,6 +3980,9 @@ fn the_trash_lets_go_after_its_term_for_good() {
         .expect("a wire");
     }
     Editor::open(&mut w, &inside).type_text(&mut w, &inside, "Текст внутри");
+    // A live text links what will go: its link is a ghost once that is gone (05 §8.5).
+    let reader = create(&mut w, &root, NodeKind::Note, "Читатель");
+    Editor::open(&mut w, &reader).type_text(&mut w, &reader, "См. [[Внутри]]");
     // The network goes to the trash with the note inside; the shared task stays.
     op(
         &mut w,
@@ -3996,9 +3999,10 @@ fn the_trash_lets_go_after_its_term_for_good() {
         },
     )
     .expect("trash the note");
-    // 29 days: nothing goes.
+    // 29 days: nothing goes; the link holds its hidden wire.
     PURGE_NOW.store(t0 + 29 * DAY, Ordering::Relaxed);
     assert!(w.purge_expired().expect("purge").is_empty());
+    assert!(links(&mut w, &root).1.is_empty());
     // 31 days: the network and what went with it go; the note, 21 days in the trash, stays.
     PURGE_NOW.store(t0 + 31 * DAY, Ordering::Relaxed);
     let mut gone = w.purge_expired().expect("purge");
@@ -4006,6 +4010,10 @@ fn the_trash_lets_go_after_its_term_for_good() {
     let mut expect = vec![net.clone(), inside.clone()];
     expect.sort();
     assert_eq!(gone, expect);
+    assert_eq!(
+        links(&mut w, &root).1,
+        vec![(reader.clone(), "Внутри".to_owned())]
+    );
     let trash: Vec<String> = w.trash().into_iter().map(|t| t.id).collect();
     assert_eq!(trash, vec![note.clone()]);
     let tree = w.tree();
@@ -4071,4 +4079,90 @@ fn the_trash_lets_go_after_its_term_for_good() {
     again.set_clock(purge_clock);
     assert!(again.purge_expired().expect("purge").is_empty());
     assert!(!again.tree().iter().any(|i| i.id == net || i.id == inside));
+}
+
+#[test]
+fn the_trash_emptied_by_hand_lets_everything_in_it_go() {
+    // 06 §12.4, 10 §10.4: «Очистить корзину» takes every node in the trash
+    // at once, whatever its term, what went inside a network with it too;
+    // the root and a node placed elsewhere too live on; the ids are not made
+    // again. The step is the user's, outside undo and not reverted; a link
+    // to what went is a ghost at once (05 §8.5).
+    let mut w = ws();
+    let root = w.root();
+    let net = create(&mut w, &root, NodeKind::Network, "Сеть");
+    let inside = create(&mut w, &net, NodeKind::Note, "Внутри");
+    let shared = create(&mut w, &root, NodeKind::Task, "Общая");
+    place(&mut w, &shared, &net).expect("an appearance in the network");
+    let board = create(&mut w, &root, NodeKind::Board, "Доска");
+    let reader = create(&mut w, &root, NodeKind::Note, "Читатель");
+    Editor::open(&mut w, &inside).type_text(&mut w, &inside, "Текст внутри");
+    Editor::open(&mut w, &reader).type_text(&mut w, &reader, "См. [[Внутри]] и [[Общая]]");
+    for ids in [vec![net.clone()], vec![board.clone()]] {
+        op(&mut w, Op::Trash { ids }).expect("to the trash");
+    }
+    let mut all = vec![net.clone(), inside.clone(), board.clone()];
+    all.sort();
+    let steps = w.store().changesets().expect("changesets").len();
+    // `dry` names what would go — the note inside the network too — and writes nothing.
+    assert_eq!(w.purge_trash(true).expect("dry"), all);
+    assert_eq!(w.store().changesets().expect("changesets").len(), steps);
+    assert_eq!(w.trash().len(), 2);
+    assert!(w.history().undo.is_some());
+
+    assert_eq!(w.purge_trash(false).expect("purge"), all);
+    assert!(w.trash().is_empty());
+    let mut tree: Vec<String> = w.tree().into_iter().map(|i| i.id).collect();
+    tree.sort();
+    let mut alive = vec![root.clone(), shared.clone(), reader.clone()];
+    alive.sort();
+    assert_eq!(tree, alive, "the root and the shared task live on");
+    for doc in [format!("content/{inside}"), format!("net/{net}")] {
+        assert!(w.store().load(&doc).expect("load").is_none(), "{doc}");
+    }
+    let history = w.history();
+    assert_eq!((history.undo, history.redo), (None, None));
+    // The link to what went is a ghost; the one to the shared task a wire still.
+    assert_eq!(
+        links(&mut w, &root),
+        (
+            vec![(reader.clone(), shared.clone())],
+            vec![(reader.clone(), "Внутри".to_owned())]
+        )
+    );
+    // «Очистка корзины» in the journal: the user's, not to be reverted.
+    let journal = w.journal(None, 100).expect("journal");
+    let row = journal
+        .entries
+        .iter()
+        .find(|e| e.label.key == "core.change.purge")
+        .expect("the purge's row");
+    assert_eq!(row.origin, strata_model::ChangesetOrigin::User);
+    assert_eq!(row.fixed.as_deref(), Some("purge"));
+    assert!(w.revert_changeset(&row.id).is_err());
+    // The ids are not made again (05 §14 rule 1).
+    for id in &all {
+        let again = w.apply(
+            &[Op::CreateNode {
+                id: Some(id.clone()),
+                kind: NodeKind::Note,
+                name: "Снова".to_owned(),
+                net: root.clone(),
+                x: 0.0,
+                y: 0.0,
+            }],
+            Label::new("t"),
+        );
+        assert!(again.is_err(), "{id} made again");
+    }
+    // An empty trash writes nothing.
+    let steps = w.store().changesets().expect("changesets").len();
+    assert!(w.purge_trash(false).expect("again").is_empty());
+    assert_eq!(w.store().changesets().expect("changesets").len(), steps);
+    // It holds when the workspace opens again.
+    let bytes = w.into_store().to_bytes();
+    let mut again = Workspace::open(MemoryStore::from_bytes(&bytes).expect("bytes")).expect("open");
+    assert!(again.trash().is_empty());
+    assert!(again.purge_trash(true).expect("dry").is_empty());
+    assert_eq!(again.tree().len(), 3);
 }

@@ -185,7 +185,7 @@ fn a_purge_is_not_reverted_and_no_revert_brings_back_a_node_gone_for_good() {
         Label::new("t.trash"),
     )
     .expect("trash");
-    w.purge_now(&b).expect("purge");
+    w.purge_trash(false).expect("purge");
     let purge = row(&w, "core.change.purge");
     assert_eq!(purge.fixed.as_deref(), Some("purge"));
     assert!(w.revert_changeset(&purge.id).is_err());

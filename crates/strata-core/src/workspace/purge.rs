@@ -1,11 +1,14 @@
-//! The trash's term (05 §11, 10 §10.3–10.4): a node in the trash longer
-//! than 30 days goes for good. Only the leading core does it — here, the
-//! core of a local workspace, when it opens it, so no step of undo reaches
-//! back past it. Its keys go from the index: its fields, its placements and
-//! the placements inside it, its wires either way; its layout goes from the
-//! networks it lay in; its own documents — the content and, for a network,
-//! the layout — go with their history. Its id goes into `sys.purged` and is
-//! never made again (05 §14 rule 1). The changeset is the system's.
+//! Nodes in the trash gone for good (05 §11, 10 §10.3–10.4): by the trash's
+//! term — a node in it longer than 30 days goes when the core of a local
+//! workspace, the leading one, opens it — and by «Очистить корзину» (06
+//! §12.4), the whole trash at once. Their keys go from the index: their
+//! fields, their placements and the placements inside them, their wires
+//! either way; their layout goes from the networks they lay in; their own
+//! documents — the content and, for a network, the layout — go with their
+//! history. Their ids go into `sys.purged` and are never made again (05 §14
+//! rule 1). The files of their assets stay in `assets/` till the collection
+//! of 10 §11.4. One changeset outside undo — the system's by the term, the
+//! user's by the button; no step of undo reaches back past it.
 
 use super::{ChangesetOrigin, Label, NodeId, Result, Store, Val, Workspace, read};
 use loro::LoroValue;
@@ -39,21 +42,31 @@ impl<S: Store> Workspace<S> {
             return Ok(Vec::new());
         }
         gone.sort();
-        self.purge(&gone)?;
-        Ok(gone.iter().map(|n| n.to_text()).collect())
+        self.purge(&gone, ChangesetOrigin::System)?;
+        Ok(gone.iter().map(NodeId::to_text).collect())
     }
 
-    /// Node `id` in the trash gone for good now, with what went in its step
-    /// (05 §5): the property tests' purge, the term aside.
-    #[cfg(test)]
-    pub(crate) fn purge_now(&mut self, id: &str) -> Result<Vec<String>> {
-        let n = self.parse(id)?;
-        if self.field(n, "trashedAt").is_none() {
-            return Err(super::invalid(format!("node {id} is not in the trash")));
+    /// «Очистить корзину» (06 §12.4): every node in the trash, whatever its
+    /// term, gone for good now — their ids, what went inside a network
+    /// among them. `dry` — the ids only, what the dialog counts: nothing is
+    /// written; an empty trash writes nothing either.
+    pub fn purge_trash(&mut self, dry: bool) -> Result<Vec<String>> {
+        let mut gone: Vec<NodeId> = Vec::new();
+        for shard in self.index_shards() {
+            let LoroValue::Map(m) = shard.get_map("trashedAt").get_value() else {
+                continue;
+            };
+            gone.extend(
+                m.keys()
+                    .filter_map(|id| NodeId::parse(id).ok())
+                    .filter(|&n| n != self.root),
+            );
         }
-        let gone = self.trashed_with(n);
-        self.purge(&gone)?;
-        Ok(gone.iter().map(|n| n.to_text()).collect())
+        gone.sort();
+        if !dry && !gone.is_empty() {
+            self.purge(&gone, ChangesetOrigin::User)?;
+        }
+        Ok(gone.iter().map(NodeId::to_text).collect())
     }
 
     /// Whether node `id` went for good (10 §10.4): its id is not to be made again.
@@ -61,14 +74,19 @@ impl<S: Store> Workspace<S> {
         read(&self.docs["sys"], "purged", id).is_some()
     }
 
-    /// Nodes in the trash gone for good: one changeset of the system,
+    /// Nodes in the trash gone for good: one changeset of `origin`'s,
     /// outside undo; the steps of undo before it go, as they would bring
-    /// back keys of what is gone.
-    fn purge(&mut self, gone: &[NodeId]) -> Result<()> {
+    /// back keys of what is gone. The live notes and boards whose
+    /// `[[links]]` led to them follow their texts again: such a link is a
+    /// ghost now (05 §8.5).
+    fn purge(&mut self, gone: &[NodeId], origin: ChangesetOrigin) -> Result<()> {
+        self.writable()?;
         let ids: HashSet<String> = gone.iter().map(|n| n.to_text()).collect();
-        // The networks whose layout holds them, and their wires either way.
+        // The networks whose layout holds them, their wires either way, and
+        // the live texts whose links wire into them.
         let mut nets: BTreeSet<String> = BTreeSet::new();
         let mut wires: HashSet<String> = HashSet::new();
+        let mut linking: BTreeSet<NodeId> = BTreeSet::new();
         for shard in self.index_shards() {
             if let LoroValue::Map(m) = shard.get_map("placement").get_value() {
                 for key in m.keys() {
@@ -83,14 +101,19 @@ impl<S: Store> Workspace<S> {
             if let LoroValue::Map(m) = shard.get_map("edge").get_value() {
                 for (key, v) in m.iter() {
                     let v = Val::from_loro(v);
-                    let end = |k: &str| {
-                        v.as_ref()
-                            .and_then(|v| v.get(k))
-                            .and_then(Val::as_str)
-                            .is_some_and(|id| ids.contains(id))
-                    };
-                    if end("from") || end("to") {
-                        wires.insert(key.clone());
+                    let end = |k: &str| v.as_ref().and_then(|v| v.get(k)).and_then(Val::as_str);
+                    let goes = |k: &str| end(k).is_some_and(|id| ids.contains(id));
+                    if !goes("from") && !goes("to") {
+                        continue;
+                    }
+                    wires.insert(key.clone());
+                    if goes("to")
+                        && !goes("from")
+                        && read(shard, "edgeOrigin", &format!("{key}|text")).is_some()
+                        && let Some(from) = end("from").and_then(|s| NodeId::parse(s).ok())
+                        && self.alive(from)
+                    {
+                        linking.insert(from);
                     }
                 }
             }
@@ -132,19 +155,15 @@ impl<S: Store> Workspace<S> {
         let now = (self.clock)();
         let mut purged: Vec<&String> = ids.iter().collect();
         purged.sort();
-        self.write(
-            ChangesetOrigin::System,
-            Label::new("core.change.purge"),
-            |tx| {
-                for (doc, map, key) in &deletes {
-                    tx.set(doc, map, key, None)?;
-                }
-                for id in &purged {
-                    tx.set("sys", "purged", id, Some(Val::Int(now)))?;
-                }
-                Ok(())
-            },
-        )?;
+        self.write(origin, Label::new("core.change.purge"), |tx| {
+            for (doc, map, key) in &deletes {
+                tx.set(doc, map, key, None)?;
+            }
+            for id in &purged {
+                tx.set("sys", "purged", id, Some(Val::Int(now)))?;
+            }
+            Ok(())
+        })?;
         // Their own documents, with their history.
         let own: Vec<String> = purged
             .iter()
@@ -156,6 +175,7 @@ impl<S: Store> Workspace<S> {
         self.store.drop_docs(&own)?;
         self.undo.clear();
         self.redo.clear();
+        self.relink(&linking)?;
         Ok(())
     }
 }

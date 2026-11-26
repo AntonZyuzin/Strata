@@ -1,6 +1,7 @@
 //! Property tests of the model's invariants (05 §14, NFR-124): random
 //! sequences of the domain's operations — the refused ones too — with undo
-//! and redo, and the trash's purge (10 §10.4). After every step the invariants hold, and a refused step leaves
+//! and redo, and the trash's purge by its term and by hand (10 §10.4, 06
+//! §12.4). After every step the invariants hold, and a refused step leaves
 //! the workspace as it was (a changeset is all or nothing, NFR-71).
 //!
 //! Merges are not here yet: they come with the sync of stage 2. What a merge
@@ -249,7 +250,10 @@ fn check_rules(w: &mut Workspace<MemoryStore>, m: &mut Model, texts: bool) -> Re
             return Err("two wires of one ordered pair".into());
         }
     }
-    // Rule 7: a note's `[[X]]` to a live node is its wire to it.
+    // Rule 7: a note's `[[X]]` to a live node is its wire to it; to a name
+    // no node has, live or in the trash — none had it, or it went for good
+    // (10 §10.4) — a ghost (05 §8.5). A name only in the trash may be
+    // either: a hidden wire, or a ghost of a link written since.
     if !texts {
         return Ok(());
     }
@@ -257,18 +261,42 @@ fn check_rules(w: &mut Workspace<MemoryStore>, m: &mut Model, texts: bool) -> Re
         .iter()
         .map(|i| (i.name.as_str(), i.id.as_str()))
         .collect();
-    let notes: Vec<(String, String)> = tree
+    let trashed: BTreeSet<String> = w
+        .purge_trash(true)
+        .map_err(|e| format!("the trash: {e}"))?
+        .iter()
+        .filter_map(|id| {
+            w.raw(id, "name", id)
+                .and_then(|v| v.as_str().map(str::to_owned))
+        })
+        .collect();
+    let notes: Vec<(String, String, String)> = tree
         .iter()
         .filter(|i| i.kind == NodeKind::Note)
-        .map(|i| (i.id.clone(), i.name.clone()))
+        .filter_map(|i| Some((i.id.clone(), i.name.clone(), i.parent.clone()?)))
         .collect();
-    for (note, name) in notes {
+    // The ghosts of a network, `(from, name)`, read once.
+    let mut ghosts: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    for (note, name, net) in notes {
         for x in linked(&text_of(w, &note)) {
-            let Some(&to) = named.get(x.as_str()) else {
+            if let Some(&to) = named.get(x.as_str()) {
+                if to != note && !pairs.contains(&(note.as_str(), to)) {
+                    return Err(format!("{name} links [[{x}]] and has no wire to it"));
+                }
                 continue;
-            };
-            if to != note && !pairs.contains(&(note.as_str(), to)) {
-                return Err(format!("{name} links [[{x}]] and has no wire to it"));
+            }
+            if trashed.contains(&x) {
+                continue;
+            }
+            if !ghosts.contains_key(&net) {
+                let v = w.network_view(&net).map_err(|e| format!("view: {e}"))?;
+                let of = v.ghosts.into_iter().map(|g| (g.from, g.name)).collect();
+                ghosts.insert(net.clone(), of);
+            }
+            if !ghosts[&net].contains(&(note.clone(), x.clone())) {
+                return Err(format!(
+                    "{name} links [[{x}]], which no node has, and has no ghost"
+                ));
             }
         }
     }
@@ -403,12 +431,43 @@ fn step(w: &mut Workspace<MemoryStore>, m: &mut Model, rng: &mut Rng) -> String 
             return format!("type {note}: {text}");
         }
         14 => {
-            // The trash's term passed for a node and its step (10 §10.4).
+            // Nodes gone for good (10 §10.4): the trash emptied by hand (06
+            // §12.4), or its term passed for a node and its step — their
+            // time in the trash set back past it.
+            if rng.below(2) == 0 {
+                return match w.purge_trash(false) {
+                    Ok(gone) => format!("empty the trash: {} gone", gone.len()),
+                    Err(e) => format!("empty the trash: REFUSED BUT CHANGED? ({e})"),
+                };
+            }
             let Some(t) = rng.pick(&w.trash()) else {
                 return "purge: an empty trash".into();
             };
-            return match w.purge_now(&t.id) {
-                Ok(gone) => format!("purge {}: {} gone", t.id, gone.len()),
+            // What went in its step and lies in the trash still (05 §5).
+            let mut step: Vec<String> = w.purge_trash(true).unwrap_or_default();
+            step.retain(|id| {
+                *id == t.id
+                    || (!t.batch.is_empty()
+                        && w.raw(id, "trashBatch", id)
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            == Some(t.batch.clone()))
+            });
+            let long_ago = T - (crate::workspace::TRASH_DAYS + 1) * DAY_MS;
+            for id in &step {
+                if let Err(e) = w.set_raw(id, "trashedAt", id, Some(Val::Int(long_ago))) {
+                    return format!("purge {}: REFUSED BUT CHANGED? ({e})", t.id);
+                }
+            }
+            return match w.purge_expired() {
+                Ok(gone) if gone.len() == step.len() => {
+                    format!("purge {}: {} gone", t.id, gone.len())
+                }
+                Ok(gone) => format!(
+                    "purge {}: REFUSED BUT CHANGED? ({} of its step's {} gone)",
+                    t.id,
+                    gone.len(),
+                    step.len()
+                ),
                 Err(e) => format!("purge {}: REFUSED BUT CHANGED? ({e})", t.id),
             };
         }
@@ -527,6 +586,7 @@ fn random_steps_keep_the_invariants_of_05_14() {
 
 /// The tests' clock (`super::ws`): placements made around it.
 const T: i64 = 1_760_000_000_000;
+const DAY_MS: i64 = 86_400_000;
 
 /// One random break at the key level, the rules aside — what a bug of an
 /// import or a migration could leave (NFR-77): a line of the report.

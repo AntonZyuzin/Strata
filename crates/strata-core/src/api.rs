@@ -87,6 +87,12 @@ pub enum Request {
     TrashPreview {
         ids: Vec<String>,
     },
+    /// «Очистить корзину» (06 §12.4): every node in the trash gone for
+    /// good, outside undo; `dry` — only which ones would go.
+    PurgeTrash {
+        #[serde(default)]
+        dry: bool,
+    },
     /// A content document for an editor (`content/<id>`).
     OpenDoc {
         doc: String,
@@ -234,6 +240,12 @@ pub enum Response {
     },
     TrashPreview {
         preview: TrashPreview,
+    },
+    /// The nodes gone for good, or that would go when `dry`; the undo and
+    /// redo steps after it — none after a purge (05 §11).
+    Purged {
+        gone: Vec<String>,
+        history: History,
     },
     /// A content document as a Loro snapshot in base64.
     Doc {
@@ -423,6 +435,10 @@ pub fn handle<S: Store>(ws: &mut Workspace<S>, request: Request) -> Response {
         Request::TrashPreview { ids } => ws
             .trash_preview(&ids)
             .map(|preview| Response::TrashPreview { preview }),
+        Request::PurgeTrash { dry } => ws.purge_trash(dry).map(|gone| Response::Purged {
+            gone,
+            history: ws.history(),
+        }),
         Request::ImportVault {
             name,
             files,
@@ -746,6 +762,50 @@ mod tests {
         let none = ask(&mut ws, json!({ "call": "importSynth", "notes": 0 }));
         assert_eq!(none["type"], "error");
         assert_eq!(none["invalid"], true);
+    }
+
+    #[test]
+    fn the_trash_is_emptied_through_json() {
+        // 06 §12.4: `dry` names what would go and writes nothing; the purge
+        // answers what went and the history after it — no step to undo.
+        let mut ws = Workspace::create(MemoryStore::default(), "Root").expect("create");
+        let root = ws.root();
+        let a = strata_model::NodeId::new().to_text();
+        ask(
+            &mut ws,
+            json!({ "call": "apply", "label": { "key": "t" }, "ops": [
+                { "op": "createNode", "id": a, "kind": "note", "name": "A", "net": root, "x": 0, "y": 0 }] }),
+        );
+        ask(
+            &mut ws,
+            json!({ "call": "apply", "label": { "key": "t.trash" }, "ops": [{ "op": "trash", "ids": [a] }] }),
+        );
+        // While an import is written (13 §3.3) it only counts: the purge waits.
+        let b64 = B64.encode("B\n".as_bytes());
+        ask(
+            &mut ws,
+            json!({ "call": "importVault", "name": "V", "files": [{ "path": "B.md", "bytes": b64 }] }),
+        );
+        let dry = ask(&mut ws, json!({ "call": "purgeTrash", "dry": true }));
+        assert_eq!(dry["type"], "purged", "{dry}");
+        assert_eq!(dry["gone"], json!([a]));
+        let refused = ask(&mut ws, json!({ "call": "purgeTrash" }));
+        assert_eq!(
+            (refused["type"].as_str(), refused["invalid"].as_bool()),
+            (Some("error"), Some(true)),
+            "{refused}"
+        );
+        assert_eq!(ws.trash().len(), 1);
+        ask(&mut ws, json!({ "call": "importCancel" }));
+        let dry = ask(&mut ws, json!({ "call": "purgeTrash", "dry": true }));
+        assert_eq!(dry["history"]["undo"]["key"], "t.trash");
+        let done = ask(&mut ws, json!({ "call": "purgeTrash" }));
+        assert_eq!(done["gone"], json!([a]));
+        assert!(done["history"]["undo"].is_null(), "{done}");
+        let trash = ask(&mut ws, json!({ "call": "trash" }));
+        assert_eq!(trash["items"], json!([]));
+        let again = ask(&mut ws, json!({ "call": "purgeTrash", "dry": false }));
+        assert_eq!(again["gone"], json!([]));
     }
 
     #[test]

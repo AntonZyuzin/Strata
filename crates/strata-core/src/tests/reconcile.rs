@@ -479,6 +479,6 @@ fn a_batch_mark_left_on_a_node_out_of_the_trash_takes_nothing() {
     );
     w.set_raw(&out, "trashedAt", &out, None).expect("raw");
     assert_eq!(batch(&w, &out), batch(&w, &inside));
-    assert_eq!(w.purge_now(&inside).expect("purge"), vec![inside.clone()]);
+    assert_eq!(w.purge_trash(false).expect("purge"), vec![inside.clone()]);
     assert_eq!(parent(&w, &out).as_deref(), Some(root.as_str()));
 }

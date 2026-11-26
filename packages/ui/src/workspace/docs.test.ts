@@ -39,6 +39,38 @@ describe('content documents to the core (10 §2.4)', () => {
     expect(pushed).toEqual(['content/a']);
     docs.destroy();
   });
+
+  it('a document of a node gone for good is neither sent nor asked for (10 §10.4)', async () => {
+    const { core, pushed } = fakeCore();
+    const pulled: string[] = [];
+    Object.assign(core, {
+      // An edit list too old to name its documents: every open one is asked.
+      edited: async () => ({ seq: 1, docs: null }),
+      pullDoc: async (doc: string) => {
+        pulled.push(doc);
+        return new Uint8Array();
+      },
+    });
+    const docs = new CoreDocs(
+      core,
+      () => undefined,
+      (e) => {
+        throw e;
+      },
+    );
+    const gone = await docs.doc('gone');
+    await docs.doc('kept');
+    gone.getText('text').insert(0, 'Черновик');
+    gone.commit();
+    // Its edit waits for its batch, as typed text does.
+    await Promise.resolve();
+    docs.forget(['gone', 'never-open']);
+    await docs.flush();
+    await docs.follow();
+    expect(pushed).toEqual([]);
+    expect(pulled).toEqual(['content/kept']);
+    docs.destroy();
+  });
 });
 
 describe("the core's own edits into open documents (15 §3.4, 13 §6.5)", () => {

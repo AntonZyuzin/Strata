@@ -2308,6 +2308,66 @@ for (const deviceScaleFactor of [1, 2]) {
   });
 }
 
+for (const deviceScaleFactor of [1, 2]) {
+  test(`the trash's row and «Очистить корзину?» keep their size in RU and EN @${deviceScaleFactor}x (06 §12.4)`, async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const boxes = [];
+    for (const locale of ['ru-RU', 'en-US'] as const) {
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor,
+        locale,
+      });
+      const page = await context.newPage();
+      await page.goto('/?plain');
+      await createWorkspace(page, 'Корзина');
+      await createNode(page, 500, 300, 'Черновик');
+      await select(page, 'Черновик');
+      await page.keyboard.press('Delete');
+      await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '0');
+      await expect(page.locator('.layers-foot')).toBeVisible();
+      expect(await overflowing(page, '.layers-foot'), `${locale} the row must fit`).toEqual([]);
+      const row = await box(page, '.layers-trash summary');
+      const button = await box(page, '.layers-trash-empty');
+      // One middle in a row (owner, 2026-10-24); the button's right edge on «Вернуть»'s.
+      expect(Math.abs(button.y + button.height / 2 - (row.y + row.height / 2))).toBeLessThanOrEqual(
+        0.5,
+      );
+      await page.locator('.layers-trash summary').click();
+      const restore = await box(page, '.layers-trash li button');
+      expect(Math.abs(button.x + button.width - (restore.x + restore.width))).toBeLessThanOrEqual(
+        0.5,
+      );
+      await page.locator('.layers-trash-empty').click();
+      const dialog = page.locator('.empty-trash-dialog');
+      await expect(dialog).toBeVisible();
+      expect(
+        await overflowing(page, '.empty-trash-dialog'),
+        `${locale} the dialog must fit`,
+      ).toEqual([]);
+      boxes.push({
+        foot: await box(page, '.layers-foot'),
+        row,
+        button,
+        dialog: await box(page, '.empty-trash-dialog'),
+        lines: await box(page, '#empty-trash-text'),
+        actions: await box(page, '.empty-trash-dialog .dialog-actions'),
+      });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await context.close();
+    }
+    const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
+    for (const part of ['foot', 'row', 'button', 'dialog', 'lines', 'actions'] as const) {
+      for (const k of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
+}
+
 test.describe('a workspace on the core', () => {
   test.use({ viewport: { width: 1280, height: 800 }, locale: 'ru-RU' });
 
@@ -2830,6 +2890,116 @@ test.describe('a workspace on the core', () => {
     await win.getByRole('button', { name: 'Показать' }).click();
     await expect(win).toHaveCount(0);
     await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Первая');
+  });
+
+  test('«Очистить корзину» lets the whole trash go for good, outside undo (06 §12.4, 10 §10.4)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Очистка');
+    await createNode(page, 500, 300, 'Ушла');
+    await createNode(page, 760, 420, 'Осталась');
+    await createNode(page, 620, 560, 'Черновик');
+    await select(page, 'Ушла');
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '2');
+    await settled(page);
+    const foot = page.locator('.layers-foot');
+    const summary = foot.locator('summary');
+    await expect(summary).toHaveText('Корзина (1)');
+    // `Ctrl+O` finds it in the trash for now.
+    const goto = page.locator('.find-menu');
+    await page.keyboard.press('Control+o');
+    await goto.locator('input').fill('ушла');
+    await expect(goto.locator('.tab-menu-header')).toHaveText(['В корзине', 'Создать']);
+    await goto.locator('input').press('Escape');
+
+    // The dialog says how many go; «Отмена» has the focus, `Enter` on it takes nothing.
+    const empty = foot.getByRole('button', { name: 'Очистить корзину' });
+    await empty.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Очистить корзину?' });
+    const cancel = dialog.getByRole('button', { name: 'Отмена', exact: true });
+    const confirm = dialog.getByRole('button', { name: 'Очистить', exact: true });
+    await expect(dialog.locator('.empty-trash-line')).toHaveText([
+      '1 нода удалится навсегда',
+      'Это не отменить',
+    ]);
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(empty).toBeFocused();
+    await expect(summary).toHaveText('Корзина (1)');
+    // `Esc` takes nothing either; the row's menu opens the dialog too.
+    await summary.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Очистить корзину…' }).click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(summary).toHaveText('Корзина (1)');
+    // One more to the trash, its toast with «Отменить» fresh, its note's
+    // window open: a window stays with its node (06 §2.2) till it goes for
+    // good. `Tab` goes round inside the dialog (06 §1.1).
+    await select(page, 'Черновик');
+    await page.keyboard.press('Enter');
+    const noteWindow = page.locator('.note-window');
+    await expect(noteWindow.locator('.cm-content')).toBeVisible();
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Delete');
+    await expect(summary).toHaveText('Корзина (2)');
+    await expect(noteWindow).toBeVisible();
+    const undoToast = page.locator('.toasts').getByRole('button', { name: 'Отменить' });
+    await expect(undoToast.last()).toBeVisible();
+    await empty.click();
+    await expect(dialog.locator('.empty-trash-line').first()).toHaveText(
+      '2 ноды удалятся навсегда',
+    );
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+
+    // «Очистить»: the trash goes, and every step of undo with it (05 §11) —
+    // the trashing's toast offers no undo any more.
+    await confirm.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(foot).toHaveCount(0);
+    await expect(
+      page.locator('.tabbar-tools').getByRole('button', { name: 'Отменить', exact: true }),
+    ).toBeDisabled();
+    await expect(undoToast).toHaveCount(0);
+    // The window of what went closes; the core refused nothing.
+    await expect(noteWindow).toHaveCount(0);
+    await expect(page.locator('.toast', { hasText: 'Ядро не приняло шаг' })).toHaveCount(0);
+    // `Ctrl+O` has nothing in the trash: «Создать» alone, a group without its header.
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+o');
+    await goto.locator('input').fill('ушла');
+    await expect(goto.getByRole('option')).toHaveText(['Заметка «ушла»']);
+    await expect(goto.locator('.tab-menu-header')).toHaveCount(0);
+    await goto.locator('input').press('Escape');
+    // The journal: the user's purge, which no revert brings back (10 §10.4).
+    await openHistory(page, 'История изменений');
+    const win = page.locator('.history-window');
+    const purge = win.getByRole('option').filter({ hasText: 'Очистка корзины' });
+    await expect(purge.locator('.history-who')).toHaveText('Вы');
+    await purge.click();
+    const revert = win.getByRole('button', { name: 'Откатить' });
+    await expect(revert).toHaveAttribute('aria-disabled', 'true');
+    await expect(revert).toHaveAttribute('title', 'Удалённое навсегда не возвращается');
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+
+    // A restart: the trash is still empty.
+    await settled(page);
+    await page.reload();
+    await expect(page.locator('.home-card')).toHaveCount(1);
+    await page.locator('.home-open').click();
+    await page.waitForFunction(() => window.__strataWs?.graph() != null);
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    expect((await graphNow(page)).names).toEqual(['Осталась']);
+    await expect(page.locator('.layers-foot')).toHaveCount(0);
   });
 
   test('a window that fails shows its own error, and the canvas works on (NFR-80)', async ({

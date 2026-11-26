@@ -34,6 +34,8 @@ const ctx = (over: Partial<CommandContext> = {}): CommandContext => ({
   goMark: () => undefined,
   mapAct: () => undefined,
   history: () => undefined,
+  trash: 0,
+  emptyTrash: () => undefined,
   quality: 'auto',
   setQuality: () => undefined,
   help: () => undefined,
@@ -109,6 +111,9 @@ describe('the command palette (09 §3.5)', () => {
     expect(why('map.pin', ctx())).toBe('cmd.why.map');
     expect(why('map.quality.auto', ctx())).toBe('cmd.why.current');
     expect(why('canvas.layout', ctx())).toBeNull();
+    // «Очистить корзину…» (06 §12.4): grey while the trash is empty, on the map too.
+    expect(why('app.emptyTrash', ctx())).toBe('ws.trashEmpty');
+    expect(why('app.emptyTrash', ctx({ trash: 2, view: '3d' }))).toBeNull();
   });
 
   it("runs the tab bar's steps where the screen has the bar", () => {
@@ -150,6 +155,8 @@ describe('the command palette (09 §3.5)', () => {
     // «Импорт из Obsidian…» (owner 2026-11-15: the import was not found).
     expect(find('obsidian')[0]).toBe('app.vault');
     expect(find('хранилище')[0]).toBe('app.vault');
+    expect(find('очистить корзину')[0]).toBe('app.emptyTrash');
+    expect(find('empty the trash')[0]).toBe('app.emptyTrash');
   });
 
   it('finds the moves of 06 §12.1 and the wrap of §13.3 in both languages', () => {

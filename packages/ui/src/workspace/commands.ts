@@ -54,6 +54,10 @@ export interface CommandContext {
   importReport?: (() => void) | undefined;
   /** «История изменений» (06 §1.2). */
   history(): void;
+  /** Nodes in the trash, as its row counts them (05 §11). */
+  trash: number;
+  /** «Очистить корзину…» (06 §12.4): its dialog. */
+  emptyTrash(): void;
   /** A step on the star map (08 §5.2): what its keys do. */
   mapAct(action: MapAction): void;
   /** The star map's quality chosen by hand, or `auto` (08 §8.4). */
@@ -450,6 +454,14 @@ export const COMMANDS: readonly Command[] = [
     group: 'app',
     why: bar,
     run: (c) => c.app?.welcome(),
+  },
+  {
+    id: 'app.emptyTrash',
+    title: 'cmd.app.emptyTrash',
+    aliases: ['корзина', 'очистить', 'навсегда', 'trash', 'empty', 'purge', 'for good'],
+    group: 'app',
+    why: (c) => (c.trash > 0 ? null : 'ws.trashEmpty'),
+    run: (c) => c.emptyTrash(),
   },
   mapped('create', 'create', 'Tab', ['создать', 'нода', 'create', 'node']),
   mapped('open', 'open', 'Enter', ['войти', 'открыть', 'open', 'enter']),

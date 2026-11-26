@@ -2670,6 +2670,14 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   text-overflow: ellipsis;
 }
 
+/* «Очистить корзину?» (06 §12.4): how many go, and that it is for good —
+   a line each in both languages, cut with the whole text in the tooltip. */
+.empty-trash-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .delete-row {
   flex: 1 1 auto;
   min-width: 0;
@@ -4248,17 +4256,42 @@ button.ws-path-step:active:not(:disabled) {
   color: var(--st-color-text-muted);
 }
 
-.layers-trash {
+/* The panel's foot, the trash (06 §12.4): «Корзина (N)» folds its rows;
+   «Очистить корзину» stands on its line, flat as the bar's tools, its right
+   edge on the «Вернуть» buttons' and its middle on the line's. The button
+   scrolls with the rows. */
+.layers-foot {
+  position: relative;
   flex: none;
   max-height: 40%;
   overflow: auto;
-  padding: calc(3 * var(--u)) calc(16 * var(--u));
   border-top: var(--u) solid var(--st-color-divider);
 }
 
+.layers-trash {
+  padding: calc(3 * var(--u)) calc(16 * var(--u));
+}
+
 .layers-trash summary {
+  min-height: var(--st-size-control);
+  padding-right: calc(var(--st-size-control) + 4 * var(--u));
+  line-height: var(--st-size-control);
   cursor: pointer;
   color: var(--st-color-text-muted);
+}
+
+.layers-trash-empty {
+  position: absolute;
+  top: calc(3 * var(--u));
+  right: calc(16 * var(--u));
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+
+.layers-trash-empty:hover:not(:disabled) {
+  background: var(--st-color-surface-raised);
+  border-color: var(--st-color-frame);
 }
 
 .layers-trash li {

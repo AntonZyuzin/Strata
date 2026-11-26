@@ -131,6 +131,7 @@ import type { AppActions, CommandContext } from './commands';
 import { DeleteDialog } from './DeleteDialog';
 import { CoreDocs } from './docs';
 import { dueWord } from './due';
+import { EmptyTrashDialog } from './EmptyTrashDialog';
 import { ExternalList } from './ExternalList';
 import { drawEmoji } from './emoji';
 import { canvasFind, FindBar, type FindTarget, mapFind } from './FindBar';
@@ -574,6 +575,11 @@ export function WorkspaceScreen(props: {
     map?: string;
   } | null>(null);
   const askDeleteRef = useRef<(ids: string[], everywhere: boolean) => boolean>(() => false);
+  /**
+   * «Очистить корзину?» (06 §12.4): how many nodes the core would take, and
+   * where the focus goes back when it is cancelled.
+   */
+  const [emptying, setEmptying] = useState<{ count: number; back?: HTMLElement } | null>(null);
   /** Who hears «the cluster in focus or the selected star changed» on the map. */
   const mapChanged = useRef(new Set<() => void>());
   /** The command palette, `Ctrl+P` (09 §3.5). */
@@ -2079,11 +2085,12 @@ export function WorkspaceScreen(props: {
   }, [locale]);
 
   // A list or a dialog over the screen behind its backdrop — «↗N», «Удалить
-  // везде?», «Импорт прерван», the import's report, «Своя иконка» — holds the
-  // keys while open.
+  // везде?», «Очистить корзину?», «Импорт прерван», the import's report,
+  // «Своя иконка» — holds the keys while open.
   const modal =
     external !== null ||
     removal !== null ||
+    emptying !== null ||
     interrupted !== null ||
     importReport !== null ||
     ownPick !== null;
@@ -2698,6 +2705,59 @@ export function WorkspaceScreen(props: {
     } catch (e) {
       toast('ws.refused', { message: e instanceof Error ? e.message : String(e) });
     }
+  };
+
+  /** Every canvas's steps in the core (ADR-0015): what a step of the whole workspace waits for. */
+  const allSettled = () =>
+    Promise.all(allPanes(panes.current).map((p) => p.sync?.settled())).then(() => undefined);
+
+  /**
+   * «Очистить корзину…» (06 §12.4): the dialog asks first, with how many
+   * nodes would go — the core counts what went inside a network too.
+   */
+  const askEmptyTrash = (back?: HTMLElement) => {
+    void allSettled()
+      .then(() => core.purgeTrash(true))
+      .then(({ gone }) => {
+        if (gone.length > 0) setEmptying({ count: gone.length, ...(back ? { back } : {}) });
+      })
+      .catch(failed);
+  };
+
+  /**
+   * «Очистить» (06 §12.4, 10 §10.4): every node in the trash gone for good.
+   * The purge empties the core's undo (05 §11), so every canvas's graph
+   * forgets its own too, and a toast's «Отменить» has nothing to take back;
+   * the windows of what went close, as the core no longer has their
+   * documents; the canvases read their networks again — a link to what
+   * went is a ghost now (05 §8.5).
+   */
+  const emptyTrash = async () => {
+    setEmptying(null);
+    focusCanvas();
+    try {
+      await allSettled();
+      await docs.current?.flush();
+      const { gone, history: h } = await core.purgeTrash();
+      for (const p of allPanes(panes.current)) p.graph?.clearHistory();
+      setToasts((ts) => ts.filter((x) => !x.undo));
+      const went = new Set(gone);
+      docs.current?.forget(went);
+      const close = <W extends { id: string }>(w: W | null) => (w && went.has(w.id) ? null : w);
+      setNote(close);
+      setBoard(close);
+      setViewer(close);
+      if (board && went.has(board.id)) setBoardFocus(false);
+      if (viewer && went.has(viewer.id)) setViewerFocus(false);
+      verdicts.current = new Map();
+      setHistory(h);
+    } catch (e) {
+      failed(e);
+      // Refused (an import under way, 13 §3.3): nothing was written.
+      if (e instanceof CoreError && e.invalid) return;
+    }
+    refreshTrash();
+    await loadRef.current();
   };
 
   /**
@@ -4179,6 +4239,8 @@ export function WorkspaceScreen(props: {
     setQuality: chooseQuality,
     help: () => setHelp(true),
     history: () => setJournal(true),
+    trash: trash?.length ?? 0,
+    emptyTrash: () => askEmptyTrash(),
     typePath: () => setPathAsk((n) => n + 1),
     nextArea: () => {
       const screen = host.current?.closest('.workspace');
@@ -4376,6 +4438,9 @@ export function WorkspaceScreen(props: {
             })
           }
           onRestore={(item) => void restore(item)}
+          onEmptyTrash={() =>
+            askEmptyTrash(document.querySelector<HTMLElement>('.layers-trash-empty') ?? undefined)
+          }
           onMove={(ids, to) => moves.current.layers(ids, to)}
           placeable={(to, ids) => placeableRef.current(to, ids)}
           search={searchClient()}
@@ -4621,6 +4686,18 @@ export function WorkspaceScreen(props: {
           onCancel={() => {
             setRemoval(null);
             focusCanvas();
+          }}
+        />
+      ) : null}
+      {emptying ? (
+        <EmptyTrashDialog
+          locale={locale}
+          count={emptying.count}
+          onConfirm={() => void emptyTrash()}
+          onCancel={() => {
+            setEmptying(null);
+            if (emptying.back?.isConnected) emptying.back.focus();
+            else focusCanvas();
           }}
         />
       ) : null}

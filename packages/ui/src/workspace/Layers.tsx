@@ -5,7 +5,7 @@ import type { SearchClient } from '@strata/search';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu } from '../ContextMenu';
 import { Icon, nodeIcon } from '../icons/Icon';
-import { Glyph } from '../TabBar';
+import { Glyph, IconButton } from '../TabBar';
 import { dueWord, nearDue } from './due';
 
 /** The filter's matches at most. */
@@ -34,7 +34,8 @@ interface RowDrag {
  * on its icon opens it; the triangle folds a branch. The filter on top keeps the
  * nodes whose names match, by the search engine (09 §2: typos and the other
  * layout too), with the way to each; `Enter` goes to the first, `Esc`
- * clears it. The trash is the panel's foot.
+ * clears it. The trash is the panel's foot: «Корзина (N)» folds its rows,
+ * «Очистить корзину» stands on its line (06 §12.4).
  */
 export function Layers(props: {
   locale: Locale;
@@ -50,6 +51,8 @@ export function Layers(props: {
   /** «Цвет…» of a row, or `C` on it: the colour palette at (x, y), page px (06 §17). */
   onColor: (id: string, x: number, y: number) => void;
   onRestore: (item: TrashItem) => void;
+  /** «Очистить корзину» (06 §12.4): the dialog that asks first. */
+  onEmptyTrash: () => void;
   /**
    * Rows dropped on a folder or project (05 §5 «Перенести», idea 4): their
    * primary placements move into `to`, the workspace's root included.
@@ -66,6 +69,8 @@ export function Layers(props: {
   const [renaming, setRenaming] = useState<string | null>(null);
   /** A row's menu by the right button, at page px. */
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** The trash row's menu by the right button, at page px. */
+  const [trashMenu, setTrashMenu] = useState<{ x: number; y: number } | null>(null);
   /** A drag just ended on its own row: the click that follows is not a choice. */
   const dragged = useRef(false);
   const label = useRef<HTMLDivElement>(null);
@@ -366,21 +371,47 @@ export function Layers(props: {
         </div>
       ) : null}
       {props.trash.length > 0 ? (
-        <details className="layers-trash">
-          <summary>{t(locale, 'ws.trash', { n: props.trash.length })}</summary>
-          <ul>
-            {props.trash.map((item) => (
-              <li key={item.id}>
-                <span className="trash-name" title={item.name}>
-                  {item.name || t(locale, 'note.untitled')}
-                </span>
-                <button type="button" onClick={() => props.onRestore(item)}>
-                  {t(locale, 'ws.restore')}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
+        // The button beside the summary, not in it: no control inside a control.
+        <div className="layers-foot">
+          <details className="layers-trash">
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: the disclosure's own control; the keyboard has the button beside it and the palette */}
+            <summary
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setTrashMenu({ x: e.clientX, y: e.clientY });
+              }}
+            >
+              {t(locale, 'ws.trash', { n: props.trash.length })}
+            </summary>
+            <ul>
+              {props.trash.map((item) => (
+                <li key={item.id}>
+                  <span className="trash-name" title={item.name}>
+                    {item.name || t(locale, 'note.untitled')}
+                  </span>
+                  <button type="button" onClick={() => props.onRestore(item)}>
+                    {t(locale, 'ws.restore')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+          <IconButton
+            icon="trash"
+            className="layers-trash-empty"
+            label={t(locale, 'ws.emptyTrash')}
+            onClick={props.onEmptyTrash}
+          />
+        </div>
+      ) : null}
+      {trashMenu && props.trash.length > 0 ? (
+        <ContextMenu
+          x={trashMenu.x}
+          y={trashMenu.y}
+          label={t(locale, 'ws.trashTitle')}
+          items={[{ label: t(locale, 'ctx.emptyTrash'), onSelect: props.onEmptyTrash }]}
+          onClose={() => setTrashMenu(null)}
+        />
       ) : null}
     </nav>
   );

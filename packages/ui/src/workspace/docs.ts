@@ -119,6 +119,21 @@ export class CoreDocs {
     return this.queue.then(() => undefined);
   }
 
+  /**
+   * The documents of nodes gone for good (10 §10.4): the core has them no
+   * more, so nothing is sent for them or asked of it. Their edits not sent
+   * go with them; the screen flushes before the purge.
+   */
+  forget(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const e = this.open.get(id);
+      if (!e) continue;
+      if (e.timer) clearTimeout(e.timer);
+      e.off();
+      this.open.delete(id);
+    }
+  }
+
   destroy(): void {
     for (const e of this.open.values()) {
       if (e.timer) clearTimeout(e.timer);

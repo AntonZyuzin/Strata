@@ -229,6 +229,7 @@ export type CoreRequest =
   | { call: 'revertChangeset'; id: string }
   | { call: 'trash' }
   | { call: 'trashPreview'; ids: string[] }
+  | { call: 'purgeTrash'; dry: boolean }
   | { call: 'openDoc'; doc: string }
   | { call: 'pushDoc'; doc: string; update: string }
   | { call: 'pullDoc'; doc: string; since: string }
@@ -740,6 +741,7 @@ type CoreResponse =
   | { type: 'changesetNodes'; nodes: string[] }
   | { type: 'trash'; items: TrashItem[] }
   | { type: 'trashPreview'; preview: TrashPreview }
+  | { type: 'purged'; gone: string[]; history: History }
   | { type: 'doc'; doc: string; snapshot: string }
   | { type: 'pushed'; wires: boolean }
   | { type: 'updates'; doc: string; update: string }
@@ -914,6 +916,16 @@ export class Core {
   /** What trashing `ids` would take, without taking it (06 §12.3). */
   async trashPreview(ids: string[]): Promise<TrashPreview> {
     return expect(await this.call({ call: 'trashPreview', ids }), 'trashPreview').preview;
+  }
+
+  /**
+   * «Очистить корзину» (06 §12.4): every node in the trash gone for good —
+   * their ids, what went inside a network among them — outside undo, which
+   * it empties (05 §11). `dry` — only which would go: nothing is written.
+   */
+  async purgeTrash(dry = false): Promise<{ gone: string[]; history: History }> {
+    const r = expect(await this.call({ call: 'purgeTrash', dry }), 'purged');
+    return { gone: r.gone, history: r.history };
   }
 
   /** A content document's snapshot for an editor (`content/<id>`). */

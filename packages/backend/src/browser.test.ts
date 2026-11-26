@@ -48,6 +48,42 @@ describe('the browser keeps what a call wrote (10 §3.3)', () => {
     expect(await (await reread(shelf, workspace.id)).asset(sha)).toEqual(bytes);
   });
 
+  it('the trash emptied is on the shelf at once, and its count alone writes nothing', async () => {
+    // 06 §12.4: «Очистить корзину» alone, nothing after it; `dry` only counts.
+    const shelf = memoryShelf();
+    const writes: string[] = [];
+    const watched: Shelf = {
+      ...shelf,
+      set: async (k, v) => {
+        writes.push(k);
+        await shelf.set(k, v);
+      },
+      batch: async (w) => {
+        writes.push(...w.map(([k]) => k));
+        await shelf.batch(w);
+      },
+    };
+    const home = await browserHome(watched);
+    const { workspace, root } = await home.create('Корзина');
+    const note = newId();
+    await home.core.apply(
+      [{ op: 'createNode', id: note, kind: 'note', name: 'Ушла', net: root, x: 0, y: 0 }],
+      { key: 'proto.change.create', params: { name: 'Ушла' } },
+    );
+    await home.core.apply([{ op: 'trash', ids: [note] }], { key: 'ws.change.trash' });
+    writes.length = 0;
+    expect((await home.core.purgeTrash(true)).gone).toEqual([note]);
+    expect(writes.filter((k) => k === `ws:${workspace.id}`)).toEqual([]);
+    expect(await (await reread(shelf, workspace.id)).trash()).toHaveLength(1);
+
+    const { gone, history } = await home.core.purgeTrash();
+    expect(gone).toEqual([note]);
+    expect(history).toEqual({ undo: null, redo: null });
+    const again = await reread(shelf, workspace.id);
+    expect(await again.trash()).toEqual([]);
+    expect((await again.tree()).map((n) => n.id)).not.toContain(note);
+  });
+
   it('a call that reads leaves the shelf as it was', async () => {
     const shelf = memoryShelf();
     const writes: string[] = [];

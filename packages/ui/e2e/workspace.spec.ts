@@ -7115,6 +7115,13 @@ test.describe('a workspace on the core', () => {
     await expect(page.locator('.name-input')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.locator('.ws-layers .layer-edit')).toHaveCount(0);
+    // A shortcut on the row stays the canvas's: Ctrl+C copies the chosen node.
+    await row.focus();
+    await page.keyboard.press('Control+c');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.mouse.move(600, 560);
+    await page.keyboard.press('Control+v');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '3');
     // The filter of «Ноды»: Enter chooses the first match, the keys go to the canvas.
     const filter = page.locator('.layers-filter input');
     await filter.fill('неба');

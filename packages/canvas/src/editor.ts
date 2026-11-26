@@ -2455,7 +2455,8 @@ export class Editor {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     // A button's `Enter`, a list's arrows, `Tab` on through the Chrome: the
     // focused control's own, not the canvas's too (06 §1.1).
-    if (takenByFocus(t, e.key, this.view.canvas, e.code)) return;
+    const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
+    if (takenByFocus(t, e.key, this.view.canvas, e.code, plain)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (!e.repeat) this.held.add(e.code);
     const cam = this.view.camera;

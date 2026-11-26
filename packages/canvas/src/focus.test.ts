@@ -75,6 +75,9 @@ describe('keys the focused control takes (06 §1.1)', () => {
     expect(takenByFocus(row, 'Enter', canvas, 'Enter')).toBe(true);
     expect(takenByFocus(row, 'Delete', canvas, 'Delete')).toBe(false);
     expect(takenByFocus(row, 'i', canvas, 'KeyI')).toBe(false);
+    // With a modifier the key is a shortcut, the canvas's: `Ctrl+C`, `Shift+C`.
+    expect(takenByFocus(row, 'c', canvas, 'KeyC', false)).toBe(false);
+    expect(takenByFocus(row, 'Enter', canvas, 'Enter', false)).toBe(true);
     // From anything inside it too.
     const inner = add('<div data-keys="F2"><span tabindex="-1" data-focus>Арт</span></div>');
     expect(takenByFocus(inner, 'F2', canvas, 'F2')).toBe(true);

@@ -270,15 +270,17 @@ export function Layers(props: {
                     if (onName) setRenaming(it.id);
                     else props.onOpen(it.id, 'float');
                   }}
-                  // The canvas leaves these to the row (`takenByFocus`); `Enter` is a button's.
+                  // The canvas leaves plain `F2` and `C` to the row (`takenByFocus`);
+                  // `Enter` is a button's.
                   data-keys="F2 KeyC"
                   onKeyDown={(e) => {
                     const mod = e.ctrlKey || e.metaKey;
+                    const plain = !mod && !e.altKey && !e.shiftKey;
                     if (e.key === 'Enter' && !e.altKey) {
                       // As on the canvas (06 §13.1): `Shift` — over it, `Ctrl` — docked right.
                       props.onOpen(it.id, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
-                    } else if (e.key === 'F2') setRenaming(it.id);
-                    else if (e.code === 'KeyC' && !mod && !e.altKey) {
+                    } else if (e.key === 'F2' && plain) setRenaming(it.id);
+                    else if (e.code === 'KeyC' && plain) {
                       const r = e.currentTarget.getBoundingClientRect();
                       props.onColor(it.id, r.left + r.width / 2, r.bottom);
                     } else return;

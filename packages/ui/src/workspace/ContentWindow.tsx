@@ -315,8 +315,8 @@ export function dockRoom(el: HTMLElement | null): number {
 /**
  * A content window's title plate (06 §2.2): the name, then ◎ — its bubble on
  * the canvas, ▭ — docked right or floating again, □ — over the canvas or back
- * where it was, × — closed. A button's name is its tooltip; the plate keeps
- * its size in both languages.
+ * where it was, × — closed (floating, by `Esc` too). A button's name is its
+ * tooltip; the plate keeps its size in both languages.
  */
 export function WindowTitle(props: {
   locale: Locale;
@@ -339,6 +339,9 @@ export function WindowTitle(props: {
   );
   const onTools = (e: { target: EventTarget }) =>
     e.target instanceof Element && e.target.closest('button') !== null;
+  // A floating window closes by `Esc` too (06 §13.1); docked or over the canvas `Esc` leaves it.
+  const close =
+    mode === 'float' ? t(locale, 'window.closeEsc', { label: props.closeLabel }) : props.closeLabel;
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the plate moves a window by the pointer; the keyboard has ▭ and □
     <header
@@ -371,8 +374,8 @@ export function WindowTitle(props: {
         <button
           type="button"
           className="window-close"
-          aria-label={props.closeLabel}
-          title={props.closeLabel}
+          aria-label={close}
+          title={close}
           onClick={props.onClose}
         >
           ×

@@ -40,6 +40,8 @@ export const HELP: readonly HelpGroup[] = [
       row('help.openFull', ['Shift', 'Enter']),
       row('help.openDocked', ['Mod', 'Enter']),
       { ...row('help.closeWindow', ['Mod', 'W']), desktop: true },
+      // A floating window closes, a docked one gives the keys back (06 §13.1).
+      row('help.leaveWindow', ['Esc']),
       row('help.up', ['U']),
       row('help.back', ['Alt', '←'], ['Alt', '→']),
       row('help.previous', ['`']),

@@ -105,7 +105,7 @@ import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
-import { areasOf, nextArea } from './areas';
+import { areasOf, nextArea, windowKeys } from './areas';
 import { BackgroundPalette } from './BackgroundPalette';
 import {
   backgroundDots,
@@ -214,7 +214,13 @@ interface WindowState {
 
 type WindowKind = keyof WindowState;
 const WINDOW_KINDS: readonly WindowKind[] = ['note', 'board', 'viewer'];
-type OpenWindow = <K extends WindowKind>(kind: K, w: NonNullable<WindowState[K]>) => void;
+const WINDOW_CLASS: Record<WindowKind, string> = {
+  note: '.note-window',
+  board: '.board-window',
+  viewer: '.asset-window',
+};
+/** Opens a window; false — the node's window was open already, and has the keys now. */
+type OpenWindow = <K extends WindowKind>(kind: K, w: NonNullable<WindowState[K]>) => boolean;
 
 interface Toast {
   id: number;
@@ -538,7 +544,7 @@ export function WorkspaceScreen(props: {
   /** The window opened or brought forward last: `Ctrl+W` closes it when the focus is on the canvas. */
   const lastWindow = useRef<WindowKind | null>(null);
   /** Opens a content window, for the canvas's events made with the canvas. */
-  const openWindowRef = useRef<OpenWindow>(() => undefined);
+  const openWindowRef = useRef<OpenWindow>(() => false);
   /** A list opened: its items are in the panel, the keyboard goes there once. */
   const [listFocus, setListFocus] = useState<string | null>(null);
   /** The shortcut of an appearance clicked: «Где размещена» takes the keyboard once (06 §12.2). */
@@ -1062,8 +1068,15 @@ export function WorkspaceScreen(props: {
         const at = { side, x, y } as const;
         if (type !== null && viewable(type)) {
           const sha = n.attrs.asset;
-          openWindowRef.current('viewer', { id, type, url: null, file: null, at, ...mode });
-          if (!sha) return;
+          const fresh = openWindowRef.current('viewer', {
+            id,
+            type,
+            url: null,
+            file: null,
+            at,
+            ...mode,
+          });
+          if (!fresh || !sha) return;
           viewerFile(sha, n.attrs.mime ?? '')
             .then((f) => setViewer((w) => (w?.id === id ? { ...w, ...f } : w)))
             .catch(refused);
@@ -3288,9 +3301,18 @@ export function WorkspaceScreen(props: {
     }
   };
   const openWindow: OpenWindow = (kind, w) => {
+    // Open already (06 §13.1): the keys go to it; `Enter` leaves its mode,
+    // `Shift+Enter` and `Ctrl+Enter` ask for theirs.
+    if (windowsNow[kind]?.id === w.id) {
+      if (w.mode !== 'float') setWindowMode(kind, w.mode);
+      focusWindow(kind);
+      lastWindow.current = kind;
+      return false;
+    }
     (setters[kind] as Dispatch<SetStateAction<typeof w | null>>)(w);
     yieldTo(kind, w.mode);
     lastWindow.current = kind;
+    return true;
   };
   openWindowRef.current = openWindow;
   /** ◎ ▭ □ of a window (06 §2.2). */
@@ -3317,10 +3339,22 @@ export function WorkspaceScreen(props: {
     if (windowsNow[kind]?.mode === 'full') setWindowMode(kind, 'back');
     void goNode(id, false);
   };
-  /** `Esc` in a window: the keys to the canvas; from over the canvas, back where it was. */
+  /**
+   * `Esc` its editor has no use for (06 §13.1, ☑ 2026-11-27): a floating
+   * window closes, a docked one gives the keys to the canvas, one over the
+   * canvas goes back where it was and keeps them.
+   */
   const escapeWindow = (kind: WindowKind) => {
-    if (windowsNow[kind]?.mode === 'full') setWindowMode(kind, 'back');
-    focusCanvas();
+    const mode = windowsNow[kind]?.mode;
+    if (mode === 'full') setWindowMode(kind, 'back');
+    else if (mode === 'float') closeWindow(kind);
+    else focusCanvas();
+  };
+  /** The keys to `kind`'s window: its editor, its scene, else itself. */
+  const focusWindow = (kind: WindowKind) => {
+    const w = host.current?.closest('.workspace')?.querySelector(WINDOW_CLASS[kind]);
+    const target = w ? windowKeys(w) : null;
+    if (target instanceof HTMLElement) target.focus();
   };
   const dockWidth = (width: number) => setDock(width);
   // The dock's width kept on the device once the edge rests (05 §13).
@@ -3724,8 +3758,8 @@ export function WorkspaceScreen(props: {
     }
     const type = item.kind === 'asset' ? assetType(item) : null;
     if (type === null || !viewable(type)) return false;
-    openWindow('viewer', { id, type, url: null, file: null, at: place, ...float });
-    if (item.asset) {
+    const fresh = openWindow('viewer', { id, type, url: null, file: null, at: place, ...float });
+    if (fresh && item.asset) {
       viewerFile(item.asset, item.mime ?? '')
         .then((f) => setViewer((w) => (w?.id === id ? { ...w, ...f } : w)))
         .catch(failed);
@@ -4920,6 +4954,7 @@ export function WorkspaceScreen(props: {
             onPictureLink={pictureLink}
             onChange={() => undefined}
             onFocus={setBoardFocus}
+            onEscape={() => escapeWindow('board')}
             onReady={(handle) => {
               // For e2e: the scene of the open board.
               const hook = (window as unknown as { __strataWs?: Record<string, unknown> })

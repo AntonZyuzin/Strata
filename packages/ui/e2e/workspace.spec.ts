@@ -90,6 +90,8 @@ interface WsHook {
   board?: {
     elements(): { type: string; text?: string; originalText?: string; link?: string }[];
     files(): string[];
+    /** Excalidraw has a use for `Esc` (06 §13.2). */
+    busy(): boolean;
   };
   map(): {
     state: string;
@@ -1187,15 +1189,38 @@ for (const deviceScaleFactor of [1, 2]) {
       await expect(win).toHaveAttribute('data-mode', 'pinned');
       await expect(win.locator('.window-tool')).toHaveCount(3);
       expect(await overflowing(page, '.note-window .window-title'), `${locale} title`).toEqual([]);
-      boxes.push({
+      const parts = async () => ({
         window: await box(page, '.note-window'),
+        plate: await box(page, '.note-window .window-title'),
         tools: await box(page, '.note-window .window-tools'),
         name: await box(page, '.note-window h2'),
       });
+      const active = await parts();
+      // Esc: the keys on the canvas, the plate inactive (07 §8.1) — the
+      // 50 % pattern, the text muted — and nothing moves.
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
+      await expect
+        .poll(() =>
+          page
+            .locator('.note-window .window-title')
+            .evaluate((el) => getComputedStyle(el).backgroundImage),
+        )
+        .toContain('conic-gradient');
+      expect(await overflowing(page, '.note-window .window-title'), `${locale} title`).toEqual([]);
+      const inactive = await parts();
+      for (const part of ['window', 'plate', 'tools', 'name'] as const) {
+        for (const k of ['x', 'y', 'width', 'height'] as const) {
+          expect(Math.abs(inactive[part][k] - active[part][k]), `${part} ${k}`).toBeLessThanOrEqual(
+            0.5,
+          );
+        }
+      }
+      boxes.push(active);
       await context.close();
     }
     const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
-    for (const part of ['window', 'tools', 'name'] as const) {
+    for (const part of ['window', 'plate', 'tools', 'name'] as const) {
       for (const k of ['x', 'y', 'width', 'height'] as const) {
         expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
       }
@@ -3427,16 +3452,20 @@ test.describe('a workspace on the core', () => {
       .poll(() => win.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth))
       .toBe(160);
     await expect(page.locator('.ins-asset img')).toHaveCount(0);
-    // Esc gives the keys back and leaves the window and the selection; × closes it.
-    await win.locator('img').click();
+    // Opened, the viewer has the keys; Esc closes it, floating, the node
+    // still chosen: the panel shows the picture again, Enter brings it back.
     await expect(win).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(win).toBeVisible();
+    await expect(win).toHaveCount(0);
     await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
     await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Скетч');
+    await expect(page.locator('.ins-asset img')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(win).toBeFocused();
+    await win.locator('img').click();
+    await expect(win).toBeFocused();
     await win.locator('.window-close').click();
     await expect(win).toHaveCount(0);
-    await expect(page.locator('.ins-asset img')).toBeVisible();
     // A sound plays in the viewer.
     await dropMade(page, 'wav', 'Тишина', 420, 300);
     await expect.poll(async () => (await graphNow(page)).names).toContain('Тишина');
@@ -3590,14 +3619,13 @@ test.describe('a workspace on the core', () => {
     expect(r).toBeLessThan(g);
     expect(b).toBeLessThan(150);
     expect(await colour(0.02, 0.02)).toEqual([255, 255, 255]);
-    // The keys scroll the pages once they have the focus; Esc gives them back.
+    // The keys scroll the pages once they have the focus; Esc closes the window.
     await win.locator('.pdf-view').focus();
     await page.keyboard.press('End');
     await expect(pages.last()).toHaveAttribute('data-drawn', 'true');
     await page.keyboard.press('Escape');
-    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
-    await win.locator('.window-close').click();
     await expect(win).toHaveCount(0);
+    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
     // A file that is no PDF says so in the window, on one line.
     await dropMade(page, 'broken-pdf', 'Обрывок', 420, 300);
     await expect.poll(async () => (await graphNow(page)).names).toContain('Обрывок');
@@ -4713,17 +4741,18 @@ test.describe('a workspace on the core', () => {
     await createNode(page, 400, 360, 'Дневник');
     await createNode(page, 800, 360, 'Цель');
     await select(page, 'Дневник');
-    await page.keyboard.press('Enter');
+    // Docked: the note stays open through `Esc` (06 §13.1).
+    await page.keyboard.press('ControlOrMeta+Enter');
     const editor = page.locator('.note-window .cm-content');
     await expect(editor).toBeVisible();
     await editor.click();
     await page.keyboard.type('См. [[Цель]]', { delay: 30 });
     await expect.poll(async () => (await graphNow(page)).edges).toEqual(['Дневник→Цель']);
 
-    // The note stays open; `Esc` gives the keys back to the canvas, `Ctrl+O`
-    // goes to the node (the window may cover it), `F2` renames it.
+    // `Esc` gives the keys back to the canvas, `Ctrl+O` goes to the node
+    // (the window may cover it), `F2` renames it.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.note-window')).toBeVisible();
+    await expect(page.locator('.note-window')).toHaveAttribute('data-mode', 'pinned');
     await page.keyboard.press('Control+o');
     await page.locator('.find-menu input').fill('Цель');
     await page.locator('.find-menu input').press('Enter');
@@ -6810,6 +6839,182 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-depth', '1');
   });
 
+  test('Esc leaves a window: the editor first, then a floating one closes, a docked one gives back the keys (06 §13.1)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Выход');
+    await createNode(page, 420, 300, 'Черновик');
+    const win = page.locator('.note-window');
+    const editor = win.locator('.cm-content');
+    const canvas = page.locator('.proto-canvas canvas').first();
+    const title = page.locator('.ws-inspector .ins-title-name');
+    const plate = win.locator('.window-title');
+    const pattern = () => plate.evaluate((el) => getComputedStyle(el).backgroundImage);
+    await select(page, 'Черновик');
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    // Floating, its × says that Esc closes it too.
+    await expect(win.locator('.window-close')).toHaveAttribute('title', 'Закрыть заметку · Esc');
+    await page.keyboard.type('Первая строка');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('строка');
+    // Esc drops the editor's selection first, the window stays.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('');
+    await expect(editor).toBeFocused();
+    // Esc again: the window closes, the keys are the canvas's, the note still chosen.
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await expect(canvas).toBeFocused();
+    await expect(title).toHaveText('Черновик');
+    // Enter opens it again, the text kept.
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText('Первая строка');
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    // Docked: Esc gives the keys back, the window stays, its title plate
+    // inactive (07 §8.1); Enter on its node puts the cursor back, docked still.
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await expect(editor).toBeFocused();
+    await expect(win.locator('.window-close')).toHaveAttribute('title', 'Закрыть заметку');
+    expect(await pattern()).toBe('none');
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await expect.poll(pattern).toContain('conic-gradient');
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await expect.poll(pattern).toBe('none');
+    // Esc from a button of its title: the keys back, the node still chosen.
+    await win.getByRole('button', { name: 'Показать на холсте' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await expect(title).toHaveText('Черновик');
+    // Over the canvas: Esc back docked; floating again, Esc from × closes it.
+    await page.keyboard.press('Shift+Enter');
+    await expect(win).toHaveAttribute('data-mode', 'full');
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await win.getByRole('button', { name: 'Открепить' }).click();
+    await expect(win).toHaveAttribute('data-mode', 'float');
+    await win.locator('.window-close').focus();
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await expect(title).toHaveText('Черновик');
+  });
+
+  test('a board gives back the keys by Esc once Excalidraw has nothing to drop, and by U (06 §13.1–13.2)', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Доска и Esc');
+    await page.mouse.move(460, 300);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('доска');
+    const kind = page.locator('.tab-menu-label', { hasText: /^(Доска|Board)$/ });
+    await page.locator('.tab-menu-row', { has: kind }).first().click();
+    await page.keyboard.type('Идеи');
+    await page.keyboard.press('Enter');
+    await settled(page);
+    const win = page.locator('.board-window');
+    const scene = win.locator('.excalidraw');
+    const canvas = page.locator('.proto-canvas canvas').first();
+    const busy = () => page.evaluate(() => window.__strataWs?.board?.busy());
+    // Enter on the board just made: its window, the keys in its scene.
+    await page.keyboard.press('Enter');
+    await expect(scene).toBeVisible({ timeout: 30_000 });
+    await expect(scene).toBeFocused();
+    // A text typed: Esc ends it (Excalidraw's), the next Esc drops what is
+    // chosen; the board stays until Excalidraw has nothing to drop.
+    await win.locator('.board-tools label', { has: page.locator('input[value="text"]') }).click();
+    const stage = await box(page, '.board-window .board-stage');
+    await page.mouse.click(stage.x + stage.width * 0.4, stage.y + stage.height * 0.4);
+    await expect(win.locator('textarea')).toBeFocused();
+    await page.keyboard.type('Утро');
+    await page.keyboard.press('Escape');
+    await expect(win.locator('textarea')).toHaveCount(0);
+    await page.keyboard.press('v');
+    await page.keyboard.press('ControlOrMeta+a');
+    await expect.poll(busy).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(busy).toBe(false);
+    await expect(win).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await expect(canvas).toBeFocused();
+    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Идеи');
+    // U leaves it too; docked, it stays, and Enter gives it the keys again.
+    await page.keyboard.press('Enter');
+    await expect(scene).toBeFocused({ timeout: 30_000 });
+    await page.keyboard.press('KeyU');
+    await expect(win).toHaveCount(0);
+    await expect(canvas).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await expect(scene).toBeFocused({ timeout: 30_000 });
+    await page.keyboard.press('KeyU');
+    await expect(canvas).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await page.keyboard.press('Enter');
+    await expect(scene).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    // From its toolbar too: a tool picked, Esc gives the keys back.
+    await win.locator('.board-tools label', { has: page.locator('input[value="hand"]') }).click();
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+  });
+
+  test('without the mouse: a note made, opened, left and found again by the keys alone (06 §19)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Без мыши');
+    const ws = page.locator('.workspace');
+    const win = page.locator('.note-window');
+    const editor = win.locator('.cm-content');
+    const canvas = page.locator('.proto-canvas canvas').first();
+    const title = page.locator('.ws-inspector .ins-title-name');
+    // Tab, a name, Enter: a note, chosen. Enter: its window, the keys in it.
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Идея');
+    await page.keyboard.press('Enter');
+    await expect(ws).toHaveAttribute('data-nodes', '1');
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await page.keyboard.type('Первая мысль');
+    // Esc: the window closes, the keys are the canvas's, the note still chosen.
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await expect(canvas).toBeFocused();
+    await expect(title).toHaveText('Идея');
+    // Tab from it: the next note, wired; PgUp back up the chain; Enter — its text.
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Вторая');
+    await page.keyboard.press('Enter');
+    await expect(ws).toHaveAttribute('data-wires', '1');
+    await page.keyboard.press('PageUp');
+    await expect(title).toHaveText('Идея');
+    await page.keyboard.press('Enter');
+    await expect(editor).toHaveText('Первая мысль');
+    // Docked, Esc leaves it open; Enter takes the keys back into it.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    await page.keyboard.press('Escape');
+    await expect(canvas).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+  });
+
   test('a node chosen without a click is current: its panel, Enter, I, F2; after Esc only P (06 §11)', async ({
     page,
   }) => {
@@ -7104,6 +7309,9 @@ test.describe('a workspace on the core', () => {
     // A gesture in words, a key as printed: «J+штрих» for the chain.
     const chain = help.locator('.help-row', { hasText: 'Цепочка' });
     await expect(chain.locator('dd')).toHaveText('J+штрих');
+    // Out of a window: a floating one closes, a docked one gives the keys back (06 §13.1).
+    const leave = help.locator('.help-row', { hasText: 'Из окна на холст' });
+    await expect(leave.locator('dd')).toHaveText('Esc');
     // The canvas leaves the keys alone meanwhile: `L` does not lay out.
     await page.keyboard.press('Escape');
     await expect(help).toHaveCount(0);

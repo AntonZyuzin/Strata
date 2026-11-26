@@ -4,6 +4,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -43,9 +44,9 @@ export function viewable(type: string): type is Viewable {
  * An asset's viewer (06 §13.1, §13.4): a retro window beside its bubble — a
  * picture to its size within the canvas, a video or sound with its player, a
  * PDF at the board's size, in the WebView's own viewer or drawn by pdf.js. The panel keeps the
- * small preview; this is the large one. While the focus is inside, the
- * canvas's keys are off; `Esc` gives the keyboard back to the canvas and
- * leaves the window and the selection, × closes the window.
+ * small preview; this is the large one. Opened, it has the keys, and the
+ * canvas's are off while the focus is inside; `Esc` is the window's —
+ * `onEscape` — and × closes it.
  */
 export function AssetWindow(props: {
   locale: Locale;
@@ -79,6 +80,8 @@ export function AssetWindow(props: {
   const [own] = useState(ownPdfViewer);
   const title = props.name || t(locale, 'note.untitled');
   const ref = useRef<HTMLElement>(null);
+  // Opened, the keys are the viewer's, as a note's editor has them (06 §1.1).
+  useEffect(() => ref.current?.focus(), []);
   const picture = useRef<PictureKeys | null>(null);
   /** Where it settled once its content had a size: inside the free canvas. */
   const [place, setPlace] = useState<{ left: number; top: number; max: number } | null>(null);
@@ -122,12 +125,14 @@ export function AssetWindow(props: {
       aria-label={t(locale, 'asset.label', { name: title })}
       // A click inside takes the focus here, so Esc is the window's, not the canvas's.
       tabIndex={-1}
+      // From the title's buttons too (06 §13.1).
+      data-keys="Escape"
       onFocusCapture={() => props.onFocus(true)}
       onBlurCapture={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onFocus(false);
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
           e.stopPropagation();
           props.onEscape();
           return;

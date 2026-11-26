@@ -55,10 +55,12 @@ function pictureLink(data: DataTransfer): string | null {
 
 const TOOL_BY_KEY = new Map(BOARD_TOOLS.map((k) => [BOARD_TOOL_KEYS[k], k]));
 
+/** A field text is typed into: its keys are its own. A tool's radio or a to-do's box is none. */
 function editable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
   return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')
+    target instanceof HTMLInputElement && target.type !== 'radio' && target.type !== 'checkbox'
   );
 }
 
@@ -66,8 +68,9 @@ function editable(target: EventTarget | null): boolean {
  * A board's window (06 §13.1: 80 % of the canvas; ADR-0006 item 3): Strata's
  * retro window and toolbar around Excalidraw without its own UI. While the
  * focus is inside, the canvas's keys are off (the board's letters are its
- * tools, `Delete` deletes its elements); `Esc` outside a gesture gives the
- * keyboard back to the canvas.
+ * tools, `Delete` deletes its elements). `Esc` goes to Excalidraw while it
+ * has a use for it (`BoardHandle.busy`: a selection, a text being typed),
+ * then out of the board — `onEscape`, as `U` does outside a field (06 §13.2).
  *
  * A board is for pictures and text (owner 2026-11-15): select, hand and
  * text, «Картинка…», the widgets; a picture also comes dropped as a file or
@@ -99,6 +102,8 @@ export function BoardWindow(props: {
   onPictureLink?: ((url: string) => Promise<File | null>) | undefined;
   onChange: () => void;
   onFocus: (inside: boolean) => void;
+  /** `Esc` Excalidraw has no use for, or `U`: out of the board (06 §13.1). */
+  onEscape: () => void;
   onClose: () => void;
   onReady?: (handle: BoardHandle) => void;
 }) {
@@ -115,6 +120,9 @@ export function BoardWindow(props: {
   /** The `Tab` menu (06 §5.1) at a page point; a picture chosen goes there too. */
   const [inserting, setInserting] = useState<PagePoint | null>(null);
   const pictureAt = useRef<PagePoint | null>(null);
+  // Opened, the board has the keys, as a note's editor has (06 §1.1): the
+  // window at once, its scene once loaded (`onReady`).
+  useEffect(() => box.current?.focus(), []);
   // The widgets' own undo, as long as the window is open (10 §9.2).
   const undo = useMemo(() => widgetUndo(props.doc), [props.doc]);
   useEffect(() => () => undo.free(), [undo]);
@@ -176,6 +184,8 @@ export function BoardWindow(props: {
       )}
       // `F6` brings the focus here (06 §1.1): the board's keys are its own then.
       tabIndex={-1}
+      // Its `Esc` too, from the title's buttons: the canvas leaves it (06 §13.1).
+      data-keys="Escape"
       aria-label={t(locale, 'board.label', { name: title })}
       onFocusCapture={() => props.onFocus(true)}
       onBlurCapture={(e) => {
@@ -183,6 +193,19 @@ export function BoardWindow(props: {
       }}
       onKeyDownCapture={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || editable(e.target)) return;
+        // The `Tab` menu over the board takes its own keys.
+        if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
+        // Excalidraw has the key only from inside its scene.
+        const inScene = e.target instanceof Element && e.target.closest('.excalidraw') !== null;
+        if (
+          (e.key === 'Escape' && !(inScene && board.current?.busy())) ||
+          (e.code === 'KeyU' && !e.shiftKey)
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          props.onEscape();
+          return;
+        }
         const onBoard =
           e.target === box.current ||
           (e.target instanceof Node && stage.current?.contains(e.target) === true);
@@ -319,6 +342,10 @@ export function BoardWindow(props: {
               onChange={props.onChange}
               onReady={(h) => {
                 board.current = h;
+                // Unless the focus went elsewhere while the scene loaded.
+                if (document.activeElement === box.current) {
+                  stage.current?.querySelector<HTMLElement>('.excalidraw')?.focus();
+                }
                 props.onReady?.(h);
               }}
               renderWidget={(w) => (

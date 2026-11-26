@@ -79,6 +79,13 @@ describe('keys the focused control takes (06 §1.1)', () => {
     const inner = add('<div data-keys="F2"><span tabindex="-1" data-focus>Арт</span></div>');
     expect(takenByFocus(inner, 'F2', canvas, 'F2')).toBe(true);
     expect(takenByFocus(inner, 'Escape', canvas, 'Escape')).toBe(false);
+    // A content window's `Esc` is its own from its title's buttons (06 §13.1);
+    // the rest goes on to the canvas.
+    const tool = add(
+      '<section data-keys="Escape"><header><button data-focus>×</button></header></section>',
+    );
+    expect(takenByFocus(tool, 'Escape', canvas, 'Escape')).toBe(true);
+    expect(takenByFocus(tool, 'Delete', canvas, 'Delete')).toBe(false);
   });
 
   it('gives Tab to any control, and nothing else to a plain one', () => {

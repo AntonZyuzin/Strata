@@ -826,11 +826,10 @@ test('a note opens in its window; [[links]] in its text are wires (06 §13.1, 05
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
   await page.keyboard.press('Backspace');
   await expect.poll(edge).toBe(false);
-  // Esc: the canvas gets the keyboard, the window stays.
+  // Esc: the floating window closes, the canvas gets the keyboard (06 §13.1).
   await page.keyboard.press('Escape');
-  await expect(win).toBeVisible();
-  await win.locator('.window-close').click();
   await expect(win).toHaveCount(0);
+  await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
   expect(errors).toEqual([]);
 });
 

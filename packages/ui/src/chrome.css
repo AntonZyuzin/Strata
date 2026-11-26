@@ -102,6 +102,16 @@ body {
   text-transform: uppercase;
 }
 
+/* A content window the keys are not in (07 §8.1): its plate in the 50 %
+   pattern of `.st-pattern-50`, the text muted; nothing moves or resizes. */
+.window[data-mode]:not(:focus-within) > .window-title {
+  --st-pattern-ink: var(--st-color-surface-raised);
+  background-color: var(--st-color-surface);
+  background-image: repeating-conic-gradient(var(--st-pattern-ink) 0 25%, transparent 0 50%);
+  background-size: calc(2 * var(--u)) calc(2 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
 .window-close {
   position: relative;
   flex: none;

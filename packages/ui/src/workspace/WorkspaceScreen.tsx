@@ -3985,7 +3985,9 @@ export function WorkspaceScreen(props: {
     const n = g.nodes.get(at.id);
     if (!n) return [];
     const done = n.attrs.status === 'done';
-    const openable = ['network', 'project', 'note', 'board'].includes(n.kind);
+    const type = n.kind === 'asset' ? assetType(n.attrs) : null;
+    const openable =
+      ['network', 'project', 'note', 'board'].includes(n.kind) || (type !== null && viewable(type));
     const items: MenuEntry[] = [];
     if (openable) {
       items.push({

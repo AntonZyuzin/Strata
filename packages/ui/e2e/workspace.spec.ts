@@ -3466,6 +3466,13 @@ test.describe('a workspace on the core', () => {
     await expect(win).toBeFocused();
     await win.locator('.window-close').click();
     await expect(win).toHaveCount(0);
+    // «Открыть» in its menu too, for the mouse alone.
+    const sketch = await at(page, 'Скетч');
+    await page.mouse.click(sketch.x, sketch.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Открыть' }).click();
+    await expect(win).toBeFocused();
+    await win.locator('.window-close').click();
+    await expect(win).toHaveCount(0);
     // A sound plays in the viewer.
     await dropMade(page, 'wav', 'Тишина', 420, 300);
     await expect.poll(async () => (await graphNow(page)).names).toContain('Тишина');

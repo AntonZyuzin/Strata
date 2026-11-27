@@ -3,7 +3,7 @@ import type { CanvasView, Editor } from '@strata/canvas';
 import type { GlyphName } from '@strata/design-tokens';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { Found, Scope, SearchClient } from '@strata/search';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { netItems } from '../search';
 import { Glyph } from '../TabBar';
 
@@ -152,10 +152,16 @@ export function FindBar(props: {
   locale: Locale;
   search: SearchClient;
   target: FindTarget;
+  /** The query it opens with: what `Ctrl+O`'s window had (☑ Q-09-11). */
+  initial?: string | undefined;
+  /** `Ctrl+O`: `Ctrl+O`'s window instead, with this query (☑ Q-09-11). */
+  onFindNode?: ((query: string) => void) | undefined;
+  /** Its middle in the screen's points, over the canvas it searches; the CSS's by default. */
+  left?: number | undefined;
   onClose: () => void;
 }) {
-  const { locale, search, target, onClose } = props;
-  const [query, setQuery] = useState('');
+  const { locale, search, target, onFindNode, onClose } = props;
+  const [query, setQuery] = useState(props.initial ?? '');
   const [matchCase, setMatchCase] = useState(false);
   const [subtree, setSubtree] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
@@ -165,6 +171,13 @@ export function FindBar(props: {
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => target.watch(() => setVersion((v) => v + 1)), [target]);
+
+  // A query it opened with is typed on from its end; a toggle's click gives
+  // the caret back where it was.
+  useLayoutEffect(() => {
+    const el = input.current;
+    el?.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` — what can match changed
   useEffect(() => {
@@ -246,7 +259,11 @@ export function FindBar(props: {
     </button>
   );
   return (
-    <search className="find-bar" aria-label={t(locale, 'find.title')}>
+    <search
+      className="find-bar"
+      aria-label={t(locale, 'find.title')}
+      style={props.left === undefined ? undefined : { left: props.left }}
+    >
       <div className="find-row">
         <div className="tab-menu-prompt">
           <span aria-hidden="true">&gt;</span>
@@ -268,7 +285,11 @@ export function FindBar(props: {
               else if (e.key === 'ArrowDown' || (mod && e.code === 'KeyG' && !e.shiftKey)) go(1);
               else if (e.key === 'ArrowUp' || (mod && e.code === 'KeyG' && e.shiftKey)) go(-1);
               else if (mod && e.code === 'KeyF') input.current?.select();
-              else return;
+              else if (onFindNode && mod && !e.altKey && !e.shiftKey && e.code === 'KeyO') {
+                // Back to `Ctrl+O`'s window with the query; nothing is kept chosen here.
+                target.restore();
+                onFindNode(query);
+              } else return;
               e.preventDefault();
             }}
           />

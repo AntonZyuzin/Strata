@@ -2628,6 +2628,12 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   margin: calc(4 * var(--u)) 0 0;
 }
 
+/* The first steps' names are short, their keys long: «Tab · Ctrl+O ·
+   двойной клик по пустому» stays whole in both languages (☑ Q-09-11). */
+.welcome-body .help-rows {
+  grid-template-columns: 24ch minmax(0, 1fr);
+}
+
 .help-row {
   display: contents;
 }

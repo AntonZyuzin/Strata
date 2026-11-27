@@ -43,8 +43,10 @@ export function NodeSearch(props: {
   resolve: (text: string) => Promise<Resolved>;
   /** A node a typed path named. */
   onHit: (hit: PathHit) => void;
-  /** The query it opens with: a path the palette began (09 §3.5). */
+  /** The query it opens with: what the palette or «Найти в сети» had (09 §3.5, ☑ Q-09-11). */
   initial?: string | undefined;
+  /** `Ctrl+F`: «Найти в сети» instead, with this query (☑ Q-09-11). */
+  onFindInNet?: ((query: string) => void) | undefined;
   onClose: () => void;
 }) {
   const { locale, items, search, visits, resolve } = props;
@@ -186,6 +188,14 @@ export function NodeSearch(props: {
                 }
               } else if (e.key === 'ArrowDown') setIndex((i) => Math.min(rows.length - 1, i + 1));
               else if (e.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
+              else if (
+                props.onFindInNet &&
+                (e.metaKey || e.ctrlKey) &&
+                !e.altKey &&
+                !e.shiftKey &&
+                e.code === 'KeyF'
+              )
+                props.onFindInNet(query);
               else return;
               e.preventDefault();
             }}

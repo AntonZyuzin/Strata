@@ -3543,6 +3543,44 @@ test.describe('a workspace on the core', () => {
     expect(blocked).toEqual([]);
   });
 
+  test("the viewer follows its node's file: replaced in the panel, the replacement undone (06 §13.4)", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Замена');
+    await dropMade(page, 'png', 'Скетч');
+    await expect.poll(async () => (await graphNow(page)).names).toEqual(['Скетч']);
+    await settled(page);
+    await select(page, 'Скетч');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    const win = page.locator('.asset-window');
+    const width = () => win.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth);
+    await expect.poll(width).toBe(160);
+    // Another picture chosen in the panel: the open viewer shows it, no Enter needed.
+    const file = page.locator('.ws-inspector input[type="file"]');
+    await file.setInputFiles({
+      name: 'disc.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(await discPng(page), 'base64'),
+    });
+    await expect.poll(width).toBe(96);
+    // Undone: the first picture again.
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+z');
+    await expect.poll(width).toBe(160);
+    await expect(win).toHaveAttribute('data-type', 'image');
+    // A file with nothing to view large: the viewer closes, the node stays chosen.
+    await file.setInputFiles({
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('просто текст'),
+    });
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Скетч');
+  });
+
   test('a floating window moves by its title and sizes by its edges, kept for its node; a picture zooms and pans (owner 2026-11-15)', async ({
     page,
   }) => {

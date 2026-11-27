@@ -3256,14 +3256,19 @@ export function WorkspaceScreen(props: {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const el = e.target;
-      // Fields, editors and windows paste into themselves.
-      if (
-        el instanceof HTMLElement &&
-        (el.isContentEditable || el.closest('input, textarea, .window, .dialog, .tab-menu'))
-      ) {
-        return;
-      }
+      // Fields, editors and windows paste into themselves — judged by the
+      // path the paste was sent along, not by where its target is now: the
+      // editor has pasted and redrawn before the paste bubbles up here, and
+      // over a selection the target was the selection's mark, out of the
+      // document by then (owner 2026-11-27: a third note).
+      const own = e
+        .composedPath()
+        .some(
+          (el) =>
+            el instanceof HTMLElement &&
+            (el.isContentEditable || el.matches('input, textarea, .window, .dialog, .tab-menu')),
+        );
+      if (own) return;
       const w = editor.current?.pasteSpot();
       const data = e.clipboardData;
       if (!w || !data) return;

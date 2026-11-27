@@ -17,6 +17,7 @@ const HINTS: MessageKey[] = [
   'proto.hint.drag',
   'proto.hint.dragInsert',
   'proto.hint.wireDrag',
+  'proto.hint.wireDot',
   'proto.hint.marquee',
   'proto.hint.cut',
   'proto.hint.map',
@@ -1170,6 +1171,73 @@ test.describe('gestures', () => {
         other,
       ),
     ).toBe(1);
+  });
+
+  test('a wire let go on a dot is the branch from its source through it, never a note there (06 §6.6, ☑ Q-06-30)', async ({
+    page,
+  }) => {
+    await open(page);
+    const start = await counts(page);
+    const wire = await freeWire(page);
+    // A dot on A → B, `Alt`+click; then C, a note of its own.
+    await page.keyboard.down('Alt');
+    await page.mouse.click(wire.x, wire.y);
+    await page.keyboard.up('Alt');
+    const dot = await page.evaluate(({ from, to }) => {
+      const { graph, view } = window.__strataProto as Hook;
+      const [id] = graph.route(from, to);
+      const at = id ? view.dotAt(id) : null;
+      if (!id || !at) throw new Error('no dot');
+      return { id, ...(window.__e2e as Probe).screen(at.x, at.y) };
+    }, wire);
+    await page.keyboard.press('Escape');
+    const spot = await emptySpot(page, 60);
+    const c = await createNote(page, spot.x, spot.y, 'Узел');
+    await page.keyboard.press('Escape');
+    // From C's port ring below it (06 §1.3) to the dot.
+    const from = await screenOf(page, c);
+    const press = { x: from.x, y: from.y + Math.max(from.r, 12) + Math.max(8, 0.25 * from.r) / 2 };
+    const drawToDot = async () => {
+      await page.mouse.move(press.x, press.y);
+      await page.mouse.down();
+      await glide(page, press, dot);
+    };
+    const state = () =>
+      page.evaluate(
+        ({ from, to, c }) => {
+          const { graph } = window.__strataProto as Hook;
+          return {
+            branch: [...graph.route(from, c)],
+            wire: [...graph.route(from, to)],
+            wired: [graph.hasEdge(from, c), graph.hasEdge(c, from)],
+          };
+        },
+        { ...wire, c },
+      );
+    await drawToDot();
+    // Over the dot the status bar says what letting go makes.
+    await expect(page.locator('.proto-status .hint')).toHaveText(t('ru', 'proto.hint.wireDot'));
+    await page.mouse.up();
+    // A → C through the dot, as `Shift` and a drag from it would make; no note.
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    expect(await state()).toEqual({ branch: [dot.id], wire: [dot.id], wired: [true, false] });
+    expect(await counts(page)).toEqual({ nodes: start.nodes + 1, edges: start.edges + 1 });
+    const source = await page.evaluate(
+      (id) => (window.__strataProto as Hook).graph.nodes.get(id)?.name ?? '',
+      wire.from,
+    );
+    await expect(page.locator('.proto-status .last-step')).toContainText(`Соединить с «${source}»`);
+    // One step: undo takes the branch only, the dot stays on A → B.
+    await page.keyboard.press('Control+z');
+    expect(await state()).toEqual({ branch: [], wire: [dot.id], wired: [false, false] });
+    expect(await counts(page)).toEqual({ nodes: start.nodes + 1, edges: start.edges });
+    // Let go there again with the branch in place: the toast, nothing made.
+    await page.keyboard.press('Control+Shift+z');
+    await drawToDot();
+    await page.mouse.up();
+    await expect(page.locator('.toast', { hasText: 'Такая нить уже есть' })).toBeVisible();
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    expect(await counts(page)).toEqual({ nodes: start.nodes + 1, edges: start.edges + 1 });
   });
 
   test('a dragged bubble snaps to a neighbour’s centre, X held — not; Shift+A and Alt+A align and spread (06 §3, §9.1)', async ({

@@ -2562,6 +2562,44 @@ test.describe('a workspace on the core', () => {
     expect(await focused()).not.toBe(before);
   });
 
+  test('Enter on the row of the network on the canvas gives it the keys: no load, no step back (06 §1.1, 09 §6.1)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Здесь');
+    await makeFolder(page, 'Архив', 420, 300);
+    await enter(page, 'Архив');
+    const ws = page.locator('.workspace');
+    const back = page.getByRole('button', { name: 'Назад (Alt+←)' });
+    const archive = await page.evaluate(() => window.__strataWs?.net());
+    // The canvas's graph now: a load would make another.
+    await page.evaluate(() => {
+      (window as unknown as { graphBefore?: unknown }).graphBefore = window.__strataWs?.graph();
+    });
+    // Shift+F6 from the canvas: «Ноды», on the row of «Архив».
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Shift+F6');
+    const row = page.locator('.layer-row.is-here .layer-name');
+    await expect(row).toBeFocused();
+    await expect(row).toContainText('Архив');
+    // Enter: the keys to the canvas, still in «Архив», nothing loaded again.
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
+    await expect(ws).toHaveAttribute('data-depth', '2');
+    expect(await page.evaluate(() => window.__strataWs?.net())).toBe(archive);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { graphBefore?: unknown }).graphBefore ===
+          window.__strataWs?.graph(),
+      ),
+    ).toBe(true);
+    // The history is as before: Alt+← goes to the root, and no further.
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(ws).toHaveAttribute('data-depth', '1');
+    await expect(back).toBeDisabled();
+  });
+
   test('a content window docks right, goes over the canvas and back, stays through a dive (06 §2.2, §13.1)', async ({
     page,
   }) => {

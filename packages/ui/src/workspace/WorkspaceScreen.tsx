@@ -3200,6 +3200,13 @@ export function WorkspaceScreen(props: {
   const selectLayer = async (id: string, open?: OpenAs) => {
     const item = tree.find((x) => x.id === id);
     if (!item) return;
+    // The row of the network on the canvas, where `F6` lands: it is open
+    // already, the keys go to it. Out to its parent and back in would load
+    // the canvas twice and leave the parent in the history (09 §6.1).
+    if (open && id === netRef.current && view3d === '2d') {
+      focusCanvas();
+      return;
+    }
     leaveRef.current();
     if (!item.parent) {
       await loadRef.current(id);

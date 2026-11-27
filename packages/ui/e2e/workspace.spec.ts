@@ -65,6 +65,8 @@ interface WsHook {
     selected: string[];
     /** The width the properties panel covers on the canvas's right. */
     coveredRight(): number;
+    /** Where a paste lands, world units (06 §12.1). */
+    pasteSpot(): { x: number; y: number } | null;
   } | null;
   graph(): {
     nodes: Map<string, Node>;
@@ -7145,6 +7147,68 @@ test.describe('a workspace on the core', () => {
     await expect(canvas).toBeFocused();
     await page.keyboard.press('Enter');
     await opened('Эскиз неба');
+  });
+
+  test('after Esc the keys start in the middle of the view, not at the node left unchosen; P brings its panel (06 §11, §10.3)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Середина');
+    // Left of where the panel reaches: it may still be open from the last one.
+    await createNode(page, 300, 200, 'Исток');
+    await createNode(page, 520, 200, 'Сосед');
+    await createNode(page, 860, 560, 'Остров');
+    await connect(page, 'Остров', 'Сосед');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-wires', '1');
+    await settled(page);
+    const canvas = page.locator('.proto-canvas canvas').first();
+    const title = page.locator('.ws-inspector .ins-title-name');
+    const selected = () =>
+      page.evaluate(() => {
+        const ws = window.__strataWs;
+        return (ws?.editor()?.selected ?? []).map((id) => ws?.graph()?.nodes.get(id)?.name);
+      });
+    // «Исток» clicked, then Esc: still current, but chosen no more.
+    await select(page, 'Исток');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ws-inspector')).toHaveCount(0);
+    // The camera away by the middle button: «Остров» in the middle of the view.
+    const island = await at(page, 'Остров');
+    const c = await box(page, '.proto-canvas');
+    await page.mouse.move(island.x, island.y);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2, { steps: 8 });
+    await page.mouse.up({ button: 'middle' });
+    // A paste with the cursor off the canvas lands there too, not by «Исток» (06 §12.1).
+    await page.mouse.move(c.x - 40, c.y + c.height / 2);
+    const gap = await page.evaluate(
+      ([a, b]) => {
+        const ws = window.__strataWs as WsHook;
+        const spot = ws.editor()?.pasteSpot();
+        const node = (id: string) => ws.graph()?.nodes.get(id);
+        const dist = (n: { x: number; y: number } | undefined) =>
+          spot && n ? Math.hypot(spot.x - n.x, spot.y - n.y) : Number.NaN;
+        return { island: dist(node(a)), source: dist(node(b)) };
+      },
+      [await idOf(page, 'Остров'), await idOf(page, 'Исток')] as const,
+    );
+    expect(gap.island).toBeLessThan(30);
+    expect(gap.source).toBeGreaterThan(300);
+    // → takes the node in the middle, not «Сосед» right of «Исток» out of sight.
+    await canvas.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(selected).toEqual(['Остров']);
+    // PgDn with nothing chosen: the node in the middle, not down the wire
+    // of the one left unchosen, «Сосед».
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('PageDown');
+    await expect.poll(selected).toEqual(['Остров']);
+    // P brings back the panel of the current node.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ws-inspector')).toHaveCount(0);
+    await page.keyboard.press('KeyP');
+    await expect(title).toHaveText('Остров');
   });
 
   test('A + drag lays out the branch below or above the bubble, which stays put; one step (06 §9.1)', async ({

@@ -4,11 +4,14 @@ import {
   arrowStep,
   branchOf,
   chainStep,
+  chosenCurrent,
   currentAmong,
   nearestInDirection,
+  pageStep,
   siblingStep,
   wiredStep,
   wireStep,
+  wiresFrom,
 } from './traverse';
 
 /** A network: `P` above, its outputs `A B C` left to right, `D` under `B`. */
@@ -133,5 +136,39 @@ describe('a branch and the wires of the current node (06 §11, §6.1)', () => {
     expect(currentAmong(chosen, null, 'Q')).toBe('C');
     // Nothing chosen: none.
     expect(currentAmong(new Set(), 'B', 'B')).toBeNull();
+  });
+
+  it('after Esc the keys start in the middle of the view, not at the current node (06 §11, §10.3)', () => {
+    const g = net();
+    // The camera went off to Q: the middle of the view is by it.
+    const middle = { x: 580, y: -180 };
+    // B is current, chosen: the keys start from it.
+    const chosen = chosenCurrent(new Set(['B']), 'B');
+    expect(chosen).toBe('B');
+    expect(arrowStep(g, chosen, 'right', middle)).toBe('C');
+    // PgDn, PgUp; with Shift — the neighbours.
+    expect(pageStep(g, chosen, true, false, middle)).toBe('D');
+    expect(pageStep(g, chosen, false, false, middle)).toBe('P');
+    expect(pageStep(g, chosen, true, true, middle)).toBe('C');
+    expect(pageStep(g, chosen, false, true, middle)).toBe('A');
+    // Esc left it unchosen, for P alone: the arrows and PgUp / PgDn take
+    // the node in the middle, not a neighbour of B out of sight.
+    const none = chosenCurrent(new Set(), 'B');
+    expect(none).toBeNull();
+    expect(arrowStep(g, none, 'right', middle)).toBe('Q');
+    expect(pageStep(g, none, false, false, middle)).toBe('Q');
+    expect(pageStep(g, none, true, true, middle)).toBe('Q');
+  });
+
+  it('Alt+PgDn walks the wires of the current node while it or its wire is chosen (06 §6.1)', () => {
+    // Chosen: its wires.
+    expect(wiresFrom(new Set(['B']), 'B', null)).toBe('B');
+    // Its wire chosen by Alt+PgDn, the node not: pressed again — the next wire of B.
+    expect(wiresFrom(new Set(), 'B', ['B', 'D'])).toBe('B');
+    expect(wiresFrom(new Set(), 'B', ['Q', 'B'])).toBe('B');
+    // After Esc, or another node's wire chosen: none.
+    expect(wiresFrom(new Set(), 'B', null)).toBeNull();
+    expect(wiresFrom(new Set(), 'B', ['P', 'A'])).toBeNull();
+    expect(wiresFrom(new Set(['A']), null, null)).toBeNull();
   });
 });

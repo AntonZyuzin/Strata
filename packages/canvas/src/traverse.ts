@@ -80,6 +80,29 @@ export function currentAmong(
   return [...chosen].at(-1) ?? null;
 }
 
+/**
+ * The current node while it is chosen (06 §11): what `Enter`, `I`, `F2` act
+ * on, where the arrows, `PgUp` / `PgDn` and a new node start. After `Esc`
+ * it stays for `P` alone: none — the keys start in the middle of the view.
+ */
+export function chosenCurrent(chosen: ReadonlySet<string>, current: string | null): string | null {
+  return current !== null && chosen.has(current) ? current : null;
+}
+
+/**
+ * The node whose wires `Alt+PgUp` / `Alt+PgDn` walk (06 §6.1): the current
+ * one while it is chosen, or while the wire they chose — the selection now —
+ * is its, for the next one.
+ */
+export function wiresFrom(
+  chosen: ReadonlySet<string>,
+  current: string | null,
+  wire: readonly [string, string] | null,
+): string | null {
+  if (current === null) return null;
+  return chosen.has(current) || wire?.includes(current) ? current : null;
+}
+
 /** The arrow's step from `id`, or from the point `centre` with no node chosen. */
 export function arrowStep(
   graph: Graph,
@@ -133,6 +156,23 @@ export function chainStep(graph: Graph, id: string, up: boolean): string | null 
     .filter((n): n is NonNullable<typeof n> => !!n && !n.ghostOf);
   if (ends.length === 0) return null;
   return nearestInDirection(from, up ? 'up' : 'down', ends) ?? nearestTo(from, ends);
+}
+
+/**
+ * `PgUp` / `PgDn` from `id` (06 §10.3): along the chain, with `Shift` to
+ * the neighbours; with no node chosen — the node nearest to `centre`, the
+ * middle of the view, where the arrows start too.
+ */
+export function pageStep(
+  graph: Graph,
+  id: string | null,
+  down: boolean,
+  neighbours: boolean,
+  centre: { x: number; y: number },
+): string | null {
+  const from = id ? graph.nodes.get(id) : undefined;
+  if (!from || from.ghostOf) return nearestTo(centre, nodesOf(graph));
+  return neighbours ? siblingStep(graph, from.id, down) : chainStep(graph, from.id, !down);
 }
 
 /**

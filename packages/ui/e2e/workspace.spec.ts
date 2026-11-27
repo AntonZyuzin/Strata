@@ -7761,10 +7761,18 @@ test.describe('a workspace on the core', () => {
       .poll(async () => (await graphNow(page)).names)
       .toEqual(['Звук', 'Палитра', 'Эскиз']);
     await expect(page.locator('.name-input')).toHaveCount(0);
-    const folder = await page.evaluate(() =>
-      [...(window.__strataWs?.graph()?.nodes.values() ?? [])].find((n) => n.kind === 'network'),
-    );
-    expect(folder?.name).toBe('Звук');
+    // The canvas shows the same names before and after this wrap — wait for
+    // the folder itself, not for the names.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            [...(window.__strataWs?.graph()?.nodes.values() ?? [])].find(
+              (n) => n.kind === 'network',
+            )?.name,
+        ),
+      )
+      .toBe('Звук');
     await expect.poll(() => parentOf(page, 'Звук')).toBe('Звук');
     await expect(ws).toHaveAttribute('data-nodes', '3');
   });

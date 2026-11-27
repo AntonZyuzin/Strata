@@ -2273,6 +2273,162 @@ for (const deviceScaleFactor of [1, 2]) {
   });
 }
 
+/**
+ * The dots as drawn (07 §7.2, ☑ B4): the frame read back from WebGL with
+ * them less the frame without, each dot's middle by its weight, in device
+ * px. At `zoom` with the camera at `x`, `y` (world units), then panned by
+ * `dx`, `dy` CSS px: how far the middles are off the grid, how unevenly
+ * they are spaced in a row, how far a pan moved them from where it should.
+ */
+const dotsDrawn = (page: Page, zoom: number, x: number, y: number, dx: number, dy: number) =>
+  page.evaluate(
+    ({ zoom, x, y, dx, dy }) => {
+      type Grid = { mesh: { visible: boolean }; uniforms: { uniforms: Record<string, unknown> } };
+      const v = (window.__strataWs as WsHook).view as unknown as {
+        app: {
+          render(): void;
+          screen: { width: number; height: number };
+          renderer: { gl: WebGL2RenderingContext };
+        };
+        camera: { x: number; y: number; zoom: number };
+        background: {
+          dots: Grid;
+          setDots(dots: number): void;
+          follow(cam: unknown, w: number, h: number): void;
+        };
+        invalidate(): void;
+      };
+      const { app, camera: cam, background: bg } = v;
+      const gl = app.renderer.gl;
+      const W = gl.drawingBufferWidth;
+      const H = gl.drawingBufferHeight;
+      const sw = app.screen.width;
+      const sh = app.screen.height;
+      const sx = W / sw;
+      const sy = H / sh;
+      // «Яркие»: a dot's weight well above the frame's 8-bit steps.
+      bg.setDots(0.8);
+      const frame = () => {
+        bg.follow(cam, sw, sh);
+        app.render();
+        const px = new Uint8Array(W * H * 4);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      type Dot = { X: number; Y: number; w: number; cx: number; cy: number };
+      const shot = () => {
+        const a = frame();
+        bg.dots.mesh.visible = false;
+        const b = frame();
+        bg.dots.mesh.visible = true;
+        const u = bg.dots.uniforms.uniforms;
+        const pitch = u.dotPitch as number;
+        const [ox, oy] = Array.from(u.dotOrigin as Float32Array) as [number, number];
+        const side = u.dotSide as number;
+        // Green, the rows from the top.
+        const at = (i: number, j: number) => {
+          const k = ((H - 1 - j) * W + i) * 4 + 1;
+          return Math.max(0, (a[k] as number) - (b[k] as number));
+        };
+        const R = Math.ceil(side / 2) + 2;
+        const dots: Dot[] = [];
+        for (let m = Math.ceil(-oy / pitch); ; m++) {
+          const Y = (oy + m * pitch) * sy;
+          if (Y > H - R - 2) break;
+          if (Y < R + 1) continue;
+          for (let n = Math.ceil(-ox / pitch); ; n++) {
+            const X = (ox + n * pitch) * sx;
+            if (X > W - R - 2) break;
+            if (X < R + 1) continue;
+            let w = 0;
+            let mx = 0;
+            let my = 0;
+            for (let j = Math.floor(Y - R); j <= Math.ceil(Y + R); j++) {
+              for (let i = Math.floor(X - R); i <= Math.ceil(X + R); i++) {
+                const d = at(i, j);
+                w += d;
+                mx += d * (i + 0.5);
+                my += d * (j + 0.5);
+              }
+            }
+            if (w > 0) dots.push({ X, Y, w, cx: mx / w, cy: my / w });
+          }
+        }
+        // The faint level between the clear points is left out.
+        const top = Math.max(...dots.map((d) => d.w));
+        return { pitch: pitch * sx, dots: dots.filter((d) => d.w > 0.3 * top) };
+      };
+      cam.zoom = zoom;
+      cam.x = x;
+      cam.y = y;
+      const still = shot();
+      cam.x = x + dx / zoom;
+      cam.y = y + dy / zoom;
+      const moved = shot();
+      v.invalidate();
+      let off = 0;
+      for (const d of still.dots) off = Math.max(off, Math.abs(d.cx - d.X), Math.abs(d.cy - d.Y));
+      let gap = 0;
+      const rows = new Map<number, Dot[]>();
+      for (const d of still.dots) {
+        const k = Math.round(d.Y * 8);
+        rows.set(k, [...(rows.get(k) ?? []), d]);
+      }
+      for (const row of rows.values()) {
+        row.sort((p, q) => p.X - q.X);
+        for (let i = 1; i < row.length; i++) {
+          const p = row[i - 1] as Dot;
+          const q = row[i] as Dot;
+          const steps = Math.round((q.X - p.X) / still.pitch);
+          gap = Math.max(gap, Math.abs(q.cx - p.cx - steps * still.pitch));
+        }
+      }
+      let jump = 0;
+      let matched = 0;
+      const ex = -dx * sx;
+      const ey = -dy * sy;
+      for (const d of still.dots) {
+        const e = moved.dots.find(
+          (q) => Math.abs(q.cx - (d.cx + ex)) < 1 && Math.abs(q.cy - (d.cy + ey)) < 1,
+        );
+        if (!e) continue;
+        matched++;
+        jump = Math.max(jump, Math.abs(e.cx - d.cx - ex), Math.abs(e.cy - d.cy - ey));
+      }
+      return { dots: still.dots.length, matched, pitch: still.pitch, off, gap, jump };
+    },
+    { zoom, x, y, dx, dy },
+  );
+
+for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
+  test(`the dots stand evenly at a fractional step and pan without a jump @${deviceScaleFactor}x (07 §7.2, ☑ B4)`, async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor,
+    });
+    const page = await context.newPage();
+    // The full Scene: the dots are drawn.
+    await page.goto('/');
+    await createWorkspace(page, 'Ровные точки');
+    for (const zoom of [0.83, 1.37]) {
+      // Far from the world's origin, a pan of fractions of a pixel.
+      const r = await dotsDrawn(page, zoom, 12345.678, -9876.543, 0.37, 0.21);
+      console.log(`dots @${deviceScaleFactor}x, zoom ${zoom}: ${JSON.stringify(r)}`);
+      expect(r.dots, `zoom ${zoom}: dots measured`).toBeGreaterThan(100);
+      expect(r.matched, `zoom ${zoom}: dots found after the pan`).toBeGreaterThan(r.dots * 0.9);
+      // Each dot's middle on its point of the grid, the step even, a pan
+      // moving every dot by the pan: no pixel snapped to.
+      expect(r.off, `zoom ${zoom}: off the grid, device px`).toBeLessThan(0.15);
+      expect(r.gap, `zoom ${zoom}: the step uneven by, device px`).toBeLessThan(0.25);
+      expect(r.jump, `zoom ${zoom}: a pan off by, device px`).toBeLessThan(0.15);
+    }
+    await context.close();
+  });
+}
+
 for (const deviceScaleFactor of [1, 2]) {
   test(`the updates' question and offer keep their size in RU and EN @${deviceScaleFactor}x (NFR-89, NFR-94)`, async ({
     browser,
@@ -7234,12 +7390,23 @@ test.describe('a workspace on the core', () => {
           visible: bg.dots.mesh.visible,
           origin: Array.from(u.dotOrigin as Float32Array),
           pitch: u.dotPitch as number,
+          levels: Array.from(u.dotLevels as Float32Array),
         };
       });
-    // Faint by default (07 §7.1), on the nudge's grid of 24 at 100 %.
+    /** How far `a` is from `b` modulo `period`: the origin is kept near the screen by whole periods. */
+    const offPeriod = (a: number, b: number, period: number) => {
+      const d = (((a - b) % period) + period) % period;
+      return Math.min(d, period - d);
+    };
+    // Faint by default (07 §7.1), on the nudge's grid of 24 at 100 %: the
+    // 24 px points faint, the 48 px ones clear, the 96 px ones full (☑ B4).
     await expect.poll(state).toMatchObject({ dots: 0.4, fading: false });
-    expect((await grid()).visible).toBe(true);
-    expect((await grid()).pitch).toBe(24);
+    const at100 = await grid();
+    expect(at100.visible).toBe(true);
+    expect(at100.pitch).toBe(24);
+    expect(at100.levels[0]).toBeLessThan(0.25);
+    expect(at100.levels[1]).toBeGreaterThan(0.75);
+    expect(at100.levels[2]).toBe(1);
     // They move with the canvas: the wheel's zoom moves the grid's origin
     // with the world's and spreads its step with the zoom.
     const c = await box(page, '.proto-canvas');
@@ -7257,9 +7424,14 @@ test.describe('a workspace on the core', () => {
         },
     );
     expect(cam.zoom).toBeGreaterThan(1);
-    expect(after.origin[0]).toBeCloseTo(-cam.x * cam.zoom, 2);
-    expect(after.origin[1]).toBeCloseTo(-cam.y * cam.zoom, 2);
     expect(after.pitch).toBeCloseTo(24 * cam.zoom, 3);
+    // Near the screen, by whole periods of the levels: 16 steps (float32 in the shader).
+    for (const [i, world] of [-cam.x * cam.zoom, -cam.y * cam.zoom].entries()) {
+      const origin = after.origin[i] as number;
+      expect(origin).toBeGreaterThanOrEqual(0);
+      expect(origin).toBeLessThan(16 * after.pitch + 1e-3);
+      expect(offPeriod(origin, world, 16 * after.pitch)).toBeLessThan(0.01);
+    }
     // «Точки» in «Фон пространства»: «Бледные» chosen; «Яркие» sets them without a crossfade.
     const palette = page.locator('.bg-palette');
     const open = async () => {

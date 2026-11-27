@@ -34,6 +34,11 @@ export interface Pane {
   shown: Map<string, string>;
   /** The own icons whose masks its view has (07 §6.6). */
   ownIcons: Set<string>;
+  /**
+   * The picture of the ground painted on its view (07 §7.4): `pictureKey`
+   * of the background; the same one is not made or faded in again.
+   */
+  ground: string | null;
 }
 
 /** A canvas with nothing on it yet, for network `net`. */
@@ -52,6 +57,7 @@ export function newPane(net: string): Pane {
     textWires: new Set(),
     shown: new Map(),
     ownIcons: new Set(),
+    ground: null,
   };
 }
 

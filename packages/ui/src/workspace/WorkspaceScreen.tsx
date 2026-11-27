@@ -105,13 +105,14 @@ import { netItems, searchClient, visited, visits } from '../search';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
 import { areasOf, nextArea } from './areas';
-import { BackgroundPalette } from './BackgroundPalette';
+import { BackgroundPalette, type BackgroundScope } from './BackgroundPalette';
 import {
   backgroundDots,
   backgroundKey,
   backgroundLook,
-  backgroundPixels,
   DOTS_DEFAULT,
+  groundOf,
+  paintGround,
   pictureBackground,
   pictureKey,
   plainBackdrop,
@@ -372,6 +373,8 @@ export function WorkspaceScreen(props: {
 }) {
   const { locale, home, opened, covered } = props;
   const core = home.core;
+  /** An asset's bytes from the core: the backgrounds' pictures (07 §7.1). */
+  const assetOf = useCallback((sha: string) => core.asset(sha), [core]);
   const host = useRef<HTMLDivElement>(null);
   /**
    * The screen's canvases (ADR-0015). The refs below are the active one's:
@@ -1364,16 +1367,7 @@ export function WorkspaceScreen(props: {
       p.info = nv;
       // The active canvas's ground follows `net` below; another's is its
       // network's, painted here (07 §7.4, ADR-0015).
-      if (!active && v.background.container.visible) {
-        const ground = nv.background ?? nv.workspace_background ?? null;
-        v.setBackgroundDots(backgroundDots(ground));
-        backgroundPixels(ground, (sha) => core.asset(sha), readableRef.current).then(
-          (px) => {
-            if (p.view === v && p.info === nv) v.setBackground(px, backgroundLook(ground));
-          },
-          (e: unknown) => console.error('background', e),
-        );
-      }
+      if (!active) paintGround(p, groundOf(nv), readableRef.current, assetOf);
       if (active) {
         setEntry(nextWay);
         // A network entered is a visit of this device's (09 §6.4): the ranking and `▾` read them.
@@ -1842,6 +1836,9 @@ export function WorkspaceScreen(props: {
         .then(() => core.view(netRef.current))
         .then((nv) => {
           if (cancelled || graph.current !== g || !g || nv.net !== netRef.current) return;
+          // The canvas keeps the network as read now: made active again, it
+          // shows no ground of before (ADR-0015).
+          activePane(panes.current).info = nv;
           // The background a step or its undo changed (07 §7.4).
           setNet((n) =>
             n?.net === nv.net &&
@@ -1911,8 +1908,14 @@ export function WorkspaceScreen(props: {
       );
     docs.current = makeDocs.current();
 
-    /** A canvas's view as the screen draws it; the second one's as the first (ADR-0015). */
-    const dress = (v: CanvasView, icons: Awaited<ReturnType<typeof nodeIconImages>>) => {
+    /**
+     * A canvas's view as the screen draws it; the second one's as the first
+     * (ADR-0015). Returns the ground it painted (`Pane.ground`), none under `&plain`.
+     */
+    const dress = (
+      v: CanvasView,
+      icons: Awaited<ReturnType<typeof nodeIconImages>>,
+    ): string | null => {
       // The Chrome's icons on the nodes too (owner, 2026-10-24); an asset's by its content.
       v.iconKey = (n) => nodeIconFile(n.kind, n.attrs);
       // A near or past deadline in a word under the label (Q-07-22).
@@ -1932,11 +1935,13 @@ export function WorkspaceScreen(props: {
       // `&plain`: no background, for e2e on software WebGL (see Prototype).
       if (new URLSearchParams(window.location.search).has('plain')) {
         v.background.container.visible = false;
-      } else {
-        // The readable mode's ground is plain (07 §11.4).
-        v.setBackground(readableRef.current ? plainBackdrop() : fog(), backgroundLook(null));
-        v.setBackgroundDots(dotsRef.current);
+        return null;
       }
+      // «Туман» until the network's comes, as `paintGround` makes it; the
+      // readable mode's ground is plain (07 §11.4).
+      v.setBackground(readableRef.current ? plainBackdrop() : fog(), backgroundLook(null));
+      v.setBackgroundDots(dotsRef.current);
+      return pictureKey(null, readableRef.current);
     };
 
     /**
@@ -1959,10 +1964,11 @@ export function WorkspaceScreen(props: {
           v.destroy();
           return;
         }
-        dress(v, icons);
+        const ground = dress(v, icons);
         const p = newPane(last?.net ?? from.net);
         p.host = hostEl;
         p.view = v;
+        p.ground = ground;
         const camera =
           last?.camera ??
           (from.view
@@ -2005,7 +2011,7 @@ export function WorkspaceScreen(props: {
         }
         view = v;
         panes.current.first.view = v;
-        dress(v, icons);
+        panes.current.first.ground = dress(v, icons);
         // Test hook for e2e: the canvas, the graph and when the core has it all.
         (window as unknown as { __strataWs: unknown }).__strataWs = {
           view: v,
@@ -2019,7 +2025,9 @@ export function WorkspaceScreen(props: {
           panes: () => {
             const ps = panes.current;
             const of = (p: Pane | null) =>
-              p ? { view: p.view, graph: p.graph, editor: p.editor, net: p.net } : null;
+              p
+                ? { view: p.view, graph: p.graph, editor: p.editor, net: p.net, ground: p.ground }
+                : null;
             return { active: ps.active, first: of(ps.first), second: of(ps.second) };
           },
           map: () => map3d.current,
@@ -2134,12 +2142,15 @@ export function WorkspaceScreen(props: {
   }, [props.prefs.card]);
 
   // The readable mode (07 §11.4) on every canvas: the labels, the wires and
-  // the grain; the ground follows with the background below.
+  // the grain, and the ground — the active canvas's follows with the
+  // background below, the other's is its network's as it read it.
   useEffect(() => {
+    const active = activePane(panes.current);
     for (const p of allPanes(panes.current)) {
       const v = p.view;
       if (!v || v.readable === readable) continue;
       v.setReadable(readable);
+      if (p !== active) paintGround(p, groundOf(p.info), readable, assetOf);
       // The nodes' icons: Phosphor's line drawings or SerenityOS's pictures.
       nodeIconImages(readable).then(
         (icons) => {
@@ -2148,7 +2159,7 @@ export function WorkspaceScreen(props: {
         (e: unknown) => console.error('icons', e),
       );
     }
-  }, [readable]);
+  }, [readable, assetOf]);
 
   // The search knows the workspace's names (09 §2.7): the core's tree, as it changes.
   useEffect(() => searchClient().set('space', tree), [tree]);
@@ -2716,6 +2727,9 @@ export function WorkspaceScreen(props: {
     verdicts.current = new Map();
     setHistory(h);
     refreshRef.current();
+    // The canvas beside reads its network again, as after a step on the
+    // graph (ADR-0015): the step may be its network's or its ground's.
+    besideRef.current(activePane(panes.current), true);
     void core.tree().then(setTree);
   };
 
@@ -2885,12 +2899,32 @@ export function WorkspaceScreen(props: {
     }
   };
 
-  /** The background of network `id` (07 §7.4): one step of undo; the root's is the workspace's. */
-  const setBackground = (id: string, background: Background | null) =>
-    coreStep(
-      [{ op: 'setBackground', net: id, background }],
-      id === opened.root ? 'ws.change.workspaceBackground' : 'ws.change.background',
+  /**
+   * The background of `scope` set from network `nv` on the canvas (07 §7.4,
+   * ☑ B5): the network's own, or the workspace's — the root's. The
+   * workspace's from a network with its own takes that away too, so it
+   * shows the workspace's like the rest; other networks keep their own
+   * (☑ Q-07-6). One step of undo.
+   */
+  const setBackground = (
+    nv: NetworkView,
+    scope: BackgroundScope,
+    background: Background | null,
+  ) => {
+    const root = opened.root;
+    if (scope === 'workspace' || nv.net === root) {
+      const ops: CoreOp[] = [{ op: 'setBackground', net: root, background }];
+      if (nv.net !== root && nv.background)
+        ops.push({ op: 'setBackground', net: nv.net, background: null });
+      return coreStep(ops, 'ws.change.workspaceBackground').catch(failed);
+    }
+    const item = treeById.get(nv.net);
+    return coreStep(
+      [{ op: 'setBackground', net: nv.net, background }],
+      item?.kind === 'project' ? 'ws.change.projectBackground' : 'ws.change.folderBackground',
+      { name: item?.name ?? nv.name },
     ).catch(failed);
+  };
 
   /** The nodes' colour (05 §4.1, 07 §2.2): an index of the palette, or null — the kind's. One step. */
   const setColor = (ids: readonly string[], color: number | null) => {
@@ -3935,9 +3969,9 @@ export function WorkspaceScreen(props: {
             onSelect: () => ed.setWireShape(shape),
           }),
         ),
-        // The network's background, the workspace's on the root (07 §7.4).
+        // The background of the network or of the workspace (07 §7.4, ☑ B5).
         {
-          label: t(locale, net?.net === opened.root ? 'bg.workspace' : 'bg.network'),
+          label: t(locale, 'ctx.background'),
           separated: true,
           onSelect: () => setBgPick({ x: ctx?.x ?? 0, y: ctx?.y ?? 0 }),
         },
@@ -4213,30 +4247,16 @@ export function WorkspaceScreen(props: {
   const path = net?.path ?? [];
   // The network's background on the canvas (07 §7.4): its own, else the
   // workspace's, else «Туман» — made once per source and parameters.
-  const shownBackground = net ? (net.background ?? net.workspace_background ?? null) : null;
+  const shownBackground = groundOf(net);
   const shownKey = pictureKey(shownBackground, readable);
   const shownDots = backgroundDots(shownBackground);
   dotsRef.current = shownDots;
-  // The dots lie over the picture: another strength bakes nothing again (07 §7.2).
+  // The active canvas's ground; the other's is painted as it reads its
+  // network (ADR-0015). A picture it shows already is not made again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by its picture's key and dots: a new object of the same background draws nothing new
   useEffect(() => {
-    viewRef.current?.setBackgroundDots(shownDots);
-  }, [shownDots]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: by its picture's key: a new object of the same picture, or other dots, draws nothing new
-  useEffect(() => {
-    const v = viewRef.current;
-    // `&plain`: no background (e2e on software WebGL).
-    if (!v?.background.container.visible) return;
-    let live = true;
-    backgroundPixels(shownBackground, (sha) => core.asset(sha), readable).then(
-      (px) => {
-        if (live) v.setBackground(px, backgroundLook(shownBackground));
-      },
-      (e: unknown) => console.error('background', e),
-    );
-    return () => {
-      live = false;
-    };
-  }, [shownKey]);
+    paintGround(activePane(panes.current), shownBackground, readable, assetOf);
+  }, [shownKey, shownDots]);
   // The entry path with the tree's names (05 §9.3); on the star map, the way
   // to the cluster in focus (08 §5.1).
   const barPath: NamedPath = useMemo(() => {
@@ -4781,29 +4801,31 @@ export function WorkspaceScreen(props: {
       {bgPick && net ? (
         <BackgroundPalette
           locale={locale}
-          root={net.net === opened.root}
-          current={net.background ?? null}
-          shown={shownBackground}
+          of={
+            net.net === opened.root
+              ? 'root'
+              : treeById.get(net.net)?.kind === 'project'
+                ? 'project'
+                : 'folder'
+          }
+          own={net.background ?? null}
+          workspace={(net.net === opened.root ? net.background : net.workspace_background) ?? null}
+          asset={assetOf}
           x={bgPick.x}
           y={bgPick.y}
           bounds={seenBounds()}
-          onPick={(background) => {
+          onPick={(scope, background) => {
             setBgPick(null);
             focusCanvas();
-            void setBackground(net.net, background);
+            void setBackground(net, scope, background);
           }}
-          onPicture={(file) => {
+          onPicture={(scope, file, dots) => {
             setBgPick(null);
             focusCanvas();
             void file
               .arrayBuffer()
               .then((b) => core.putAsset(new Uint8Array(b)))
-              .then((sha) =>
-                setBackground(
-                  net.net,
-                  pictureBackground(sha, shownBackground?.dots ?? DOTS_DEFAULT),
-                ),
-              )
+              .then((sha) => setBackground(net, scope, pictureBackground(sha, dots)))
               .catch(failed);
           }}
           onClose={() => {

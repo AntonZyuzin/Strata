@@ -1,4 +1,4 @@
-import type { Background } from '@strata/backend';
+import type { Background, NetworkView } from '@strata/backend';
 import {
   BACKDROP_SIDE,
   type BackgroundLook,
@@ -8,6 +8,7 @@ import {
   type PresetId,
   processBackdrop,
 } from '@strata/canvas';
+import type { Pane } from './panes';
 
 /** Procedural presets are blurred anyway: half the photo's size looks the same (07 §7.1). */
 const PRESET_W = BACKDROP_SIDE / 2;
@@ -37,6 +38,13 @@ export function presetBackground(id: PresetId, dots = DOTS_DEFAULT): Background 
 /** One's own picture by its SHA-256, the pipeline's defaults; its dots as given. */
 export function pictureBackground(sha: string, dots = DOTS_DEFAULT): Background {
   return { ...presetBackground('fog', dots), source: `asset:${sha}` };
+}
+
+/** The background a network shows (07 §7.4): its own, else the workspace's; none — «Туман». */
+export function groundOf(
+  nv: Pick<NetworkView, 'background' | 'workspace_background'> | null,
+): Background | null {
+  return nv?.background ?? nv?.workspace_background ?? null;
 }
 
 /** What a background lays over its picture (07 §7.2): its grain and fog; none — the defaults (07 §7.1). */
@@ -137,4 +145,36 @@ export function backgroundPixels(
   done.catch(() => made.delete(key));
   made.set(key, done);
   return done;
+}
+
+/**
+ * Paints the ground of canvas `p` (07 §7.4, ADR-0015): background `b` of the
+ * network on it — its own, else the workspace's; none — «Туман» — with its
+ * dots, readable or not (§11.4). A picture the canvas shows already is not
+ * made or faded in again, so making a canvas active shows no ground of
+ * before. Without the background layer (`&plain`) nothing is painted.
+ */
+export function paintGround(
+  p: Pane,
+  b: Background | null,
+  readable: boolean,
+  asset: (sha: string) => Promise<Uint8Array>,
+): void {
+  const v = p.view;
+  if (!v?.background.container.visible) return;
+  // The dots lie over the picture: another strength bakes nothing again (§7.2).
+  v.setBackgroundDots(backgroundDots(b));
+  const key = pictureKey(b, readable);
+  if (p.ground === key) return;
+  p.ground = key;
+  backgroundPixels(b, asset, readable).then(
+    (px) => {
+      if (p.view === v && p.ground === key) v.setBackground(px, backgroundLook(b));
+    },
+    (e: unknown) => {
+      // A picture that would not decode is tried again with the next paint.
+      if (p.ground === key) p.ground = null;
+      console.error('background', e);
+    },
+  );
 }

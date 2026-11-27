@@ -56,6 +56,9 @@ interface WsHook {
       edges: { from: string; to: string; dots?: string[] }[];
       dots?: { id: string; x: number; y: number; pinned: boolean }[];
       kind_icons?: Record<string, string>;
+      /** The network's own background and the workspace's (07 §7.4). */
+      background?: { source: string; dots: number };
+      workspace_background?: { source: string; dots: number };
     }>;
     putAsset(bytes: Uint8Array): Promise<string>;
     asset(sha: string): Promise<Uint8Array>;
@@ -107,6 +110,8 @@ interface PaneHook {
   graph: NonNullable<ReturnType<WsHook['graph']>>;
   editor: NonNullable<ReturnType<WsHook['editor']>>;
   net: string;
+  /** The key of the ground's picture painted on it (07 §7.4); none under `&plain`. */
+  ground: string | null;
 }
 
 declare global {
@@ -2242,10 +2247,10 @@ for (const deviceScaleFactor of [1, 2]) {
 }
 
 for (const deviceScaleFactor of [1, 2]) {
-  test(`«Фон» keeps its size in RU and EN @${deviceScaleFactor}x (07 §7.4)`, async ({
+  test(`«Фон» keeps its size in RU and EN and in both scopes @${deviceScaleFactor}x (07 §7.4, ☑ B5)`, async ({
     browser,
   }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const boxes = [];
     for (const locale of ['ru-RU', 'en-US'] as const) {
       const context = await browser.newContext({
@@ -2256,19 +2261,34 @@ for (const deviceScaleFactor of [1, 2]) {
       const page = await context.newPage();
       await page.goto('/?plain');
       await createWorkspace(page, 'Фоны');
+      // In a folder: the row of scopes on top (☑ B5).
+      await makeFolder(page, 'Папка', 640, 400);
+      await enter(page, 'Папка');
       await page.evaluate(() => window.__strataWs?.view.canvas.focus());
       await page.keyboard.press('Control+p');
       await page.locator('.command-palette .palette-query').fill('background');
       await page.keyboard.press('Enter');
       const palette = page.locator('.bg-palette');
       await expect(palette).toBeVisible();
+      await expect(palette.locator('.bg-scope label')).toHaveCount(2);
       expect(await overflowing(page, '.bg-palette'), `${locale} «Фон» must fit`).toEqual([]);
-      boxes.push({ palette: await box(page, '.bg-palette') });
+      const whole = await box(page, '.bg-palette');
+      // The folder's own scope adds «Как у пространства»: the frame stays.
+      await palette.locator('.bg-scope label').first().click();
+      await expect(palette.locator('.bg-cell')).toHaveCount(6);
+      expect(await overflowing(page, '.bg-palette'), `${locale} «Фон» must fit`).toEqual([]);
+      const own = await box(page, '.bg-palette');
+      for (const k of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(own[k] - whole[k]), `${locale} ${k} by the scope`).toBeLessThanOrEqual(0.5);
+      }
+      boxes.push({ palette: whole, scope: await box(page, '.bg-scope') });
       await context.close();
     }
     const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
-    for (const k of ['x', 'y', 'width', 'height'] as const) {
-      expect(Math.abs(en.palette[k] - ru.palette[k]), k).toBeLessThanOrEqual(0.5);
+    for (const part of ['palette', 'scope'] as const) {
+      for (const k of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
+      }
     }
   });
 }
@@ -4450,6 +4470,85 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-split', 'off');
     await expect(page.locator('.proto-canvas[data-pane="second"]')).toHaveCount(0);
     await expect(ws).toHaveAttribute('data-active', 'first');
+  });
+
+  test('the canvas beside follows a background set on the other, its undo too; making a canvas active fades in no ground of before (07 §7.4, ADR-0015, ☑ B5)', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    // The full Scene: the grounds are painted.
+    await page.goto('/');
+    await createWorkspace(page, 'Два фона');
+    const ws = page.locator('.workspace');
+    await makeFolder(page, 'Папка', 420, 300);
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+Backslash');
+    await expect(ws).toHaveAttribute('data-active', 'second');
+    // The second canvas into «Папка», which shows the workspace's background.
+    const folder = await atIn(page, 'second', 'Папка');
+    await page.mouse.click(folder.x, folder.y);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await panesNow(page)).second).toEqual([]);
+    /** The source of the ground painted on each canvas. */
+    const grounds = () =>
+      page.evaluate(() => {
+        const ps = (window.__strataWs as WsHook).panes();
+        const source = (p: PaneHook | null) =>
+          (/"source":"([^"]+)"/.exec(p?.ground ?? '') ?? [])[1] ?? null;
+        return [source(ps.first), source(ps.second)];
+      });
+    await expect.poll(grounds).toEqual(['preset:fog', 'preset:fog']);
+    // The first canvas active, at the root: «Фон…» → «Сумерки». The second
+    // follows without a click.
+    const first = await box(page, '.proto-canvas[data-pane="first"]');
+    await page.mouse.click(first.x + 60, first.y + first.height - 80);
+    await expect(ws).toHaveAttribute('data-active', 'first');
+    await page.mouse.click(first.x + 60, first.y + first.height - 80, { button: 'right' });
+    await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
+    await page.locator('.bg-palette').getByRole('option', { name: 'Сумерки' }).click();
+    await expect.poll(grounds).toEqual(['preset:dusk', 'preset:dusk']);
+    // Each canvas made active in turn right after the step: no ground fades
+    // in on either, the old one least of all (the step's own crossfade over first).
+    type Layer = { state(): { fading: boolean } };
+    const fadingNow = () =>
+      page.evaluate(() => {
+        const ps = (window.__strataWs as WsHook).panes();
+        return [ps.first, ps.second].map(
+          (p) =>
+            (p?.view as unknown as { background: Layer } | undefined)?.background.state().fading,
+        );
+      });
+    await expect.poll(fadingNow).toEqual([false, false]);
+    const fades = page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const ps = (window.__strataWs as WsHook).panes();
+          const layers = [ps.first, ps.second].map(
+            (p) => (p?.view as unknown as { background: Layer } | undefined)?.background,
+          );
+          let saw = false;
+          const t0 = performance.now();
+          const tick = () => {
+            if (layers.some((l) => l?.state().fading)) saw = true;
+            if (performance.now() - t0 > 3000) resolve(saw);
+            else requestAnimationFrame(tick);
+          };
+          tick();
+        }),
+    );
+    const second = await box(page, '.proto-canvas[data-pane="second"]');
+    await page.mouse.click(second.x + 60, second.y + 60);
+    await expect(ws).toHaveAttribute('data-active', 'second');
+    await page.mouse.click(first.x + 60, first.y + first.height - 80);
+    await expect(ws).toHaveAttribute('data-active', 'first');
+    expect(await fades).toBe(false);
+    expect(await grounds()).toEqual(['preset:dusk', 'preset:dusk']);
+    await expect(ws).toHaveAttribute('data-background', 'preset:dusk');
+    // Its undo on the first: the second back too; and its redo.
+    await page.keyboard.press('Control+z');
+    await expect.poll(grounds).toEqual(['preset:fog', 'preset:fog']);
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(grounds).toEqual(['preset:dusk', 'preset:dusk']);
   });
 
   test('M on a split screen: the second canvas goes first, the star map opens from the first (ADR-0015)', async ({
@@ -7346,7 +7445,7 @@ test.describe('a workspace on the core', () => {
     // «Сумерки» from the menu fades in over «Туман» (07 §7.4), then stays.
     const c = await box(page, '.proto-canvas');
     await page.mouse.click(c.x + 120, c.y + c.height - 120, { button: 'right' });
-    await page.locator('.context-menu').getByText('Фон пространства', { exact: true }).click();
+    await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
     const watching = page.evaluate(
       () =>
         new Promise<boolean>((resolve) => {
@@ -7436,7 +7535,7 @@ test.describe('a workspace on the core', () => {
     const palette = page.locator('.bg-palette');
     const open = async () => {
       await page.mouse.click(c.x + 120, c.y + c.height - 120, { button: 'right' });
-      await page.locator('.context-menu').getByText('Фон пространства', { exact: true }).click();
+      await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
       await expect(palette).toBeVisible();
     };
     await open();
@@ -7557,7 +7656,7 @@ test.describe('a workspace on the core', () => {
     expect(await seen()).toEqual({ canvas: [[], []], core: [[], []], dots: [] });
   });
 
-  test("a background: the workspace's on the root, a network's own, one's own picture; one step each (07 §7.4)", async ({
+  test("a background: the workspace's on the root; in a folder its own or the workspace's, by the scope; one's own picture; one step each (07 §7.4, ☑ B5)", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -7567,30 +7666,42 @@ test.describe('a workspace on the core', () => {
     const ws = page.locator('.workspace');
     const palette = page.locator('.bg-palette');
     const cells = palette.locator('.bg-cell');
-    const open = async (item: string) => {
+    const chosen = palette.locator('.bg-cell.is-chosen');
+    const scope = (name: string) => palette.getByRole('radio', { name, exact: true });
+    const toScope = (name: string) => palette.locator('.bg-scope label', { hasText: name }).click();
+    const open = async () => {
       const c = await box(page, '.proto-canvas');
       await page.mouse.click(c.x + 120, c.y + c.height - 120, { button: 'right' });
-      await page.locator('.context-menu').getByText(item, { exact: true }).click();
+      await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
       await expect(palette).toBeVisible();
     };
-    // The root: the workspace's background, «Туман» until chosen; no «Как у пространства».
+    // The root: the workspace's background, «Туман» until chosen; no scope,
+    // no «Как у пространства».
     await expect(ws).toHaveAttribute('data-background', 'preset:fog');
-    await open('Фон пространства');
+    await open();
+    await expect(palette).toHaveAttribute('aria-label', 'Фон пространства');
+    await expect(palette.locator('.bg-scope')).toHaveCount(0);
     await expect(cells).toHaveCount(5);
-    await expect(palette.locator('.bg-cell.is-chosen')).toHaveAttribute('aria-label', 'Туман');
+    await expect(chosen).toHaveAttribute('aria-label', 'Туман');
     await palette.getByRole('option', { name: 'Сумерки' }).click();
     await expect(palette).toHaveCount(0);
     await expect(ws).toHaveAttribute('data-background', 'preset:dusk');
-    // A network shows the workspace's until it has its own.
+    // A folder shows the workspace's until it has its own: the palette opens
+    // at «Всё пространство», where its background comes from.
     await enter(page, 'Папка');
     await expect(ws).toHaveAttribute('data-background', 'preset:dusk');
-    await open('Фон сети');
+    await open();
+    await expect(palette).toHaveAttribute('aria-label', 'Фон');
+    await expect(scope('Всё пространство')).toBeChecked();
+    await expect(cells).toHaveCount(5);
+    await expect(chosen).toHaveAttribute('aria-label', 'Сумерки');
+    // «Эта папка»: «Как у пространства» comes first, chosen.
+    await toScope('Эта папка');
+    await expect(scope('Эта папка')).toBeChecked();
     await expect(cells).toHaveCount(6);
-    await expect(palette.locator('.bg-cell.is-chosen')).toHaveAttribute(
-      'aria-label',
-      'Как у пространства',
-    );
-    // The keys: → to «Пыль», Enter.
+    await expect(chosen).toHaveAttribute('aria-label', 'Как у пространства');
+    // The keys on the row: → to «Пыль», Enter — the folder's own.
+    await palette.locator('.bg-row').focus();
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter');
     await expect(ws).toHaveAttribute('data-background', 'preset:dust');
@@ -7598,11 +7709,21 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-background', 'preset:dusk');
     await enter(page, 'Папка');
     await expect(ws).toHaveAttribute('data-background', 'preset:dust');
-    // One step of undo: the workspace's again.
+    // Its own now: the palette opens at «Эта папка».
+    await open();
+    await expect(scope('Эта папка')).toBeChecked();
+    await expect(chosen).toHaveAttribute('aria-label', 'Пыль');
+    await page.keyboard.press('Escape');
+    await expect(palette).toHaveCount(0);
+    // One step of undo, named by the folder: the workspace's again.
+    await expect(page.locator('.tabbar .icon-button[aria-label^="Последний шаг"]')).toHaveAttribute(
+      'aria-label',
+      'Последний шаг: Фон папки «Папка»',
+    );
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+z');
     await expect(ws).toHaveAttribute('data-background', 'preset:dusk');
-    // One's own picture, from the disk: stored, set as the network's own.
+    // One's own picture, from the disk: stored, set as the folder's own.
     const png = await page.evaluate(() => {
       const c = document.createElement('canvas');
       c.width = 64;
@@ -7612,7 +7733,8 @@ test.describe('a workspace on the core', () => {
       g.fillRect(0, 0, 64, 40);
       return c.toDataURL('image/png').split(',')[1] ?? '';
     });
-    await open('Фон сети');
+    await open();
+    await toScope('Эта папка');
     const chooser = page.waitForEvent('filechooser');
     await palette.getByRole('option', { name: 'Своя картинка…' }).click();
     await (await chooser).setFiles({
@@ -7621,18 +7743,133 @@ test.describe('a workspace on the core', () => {
       buffer: Buffer.from(png, 'base64'),
     });
     await expect(ws).toHaveAttribute('data-background', /^asset:[0-9a-f]{64}$/);
-    // The palette's command opens it too.
+    // The palette's command opens it too, at the folder's own.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('фон сети');
+    await page.locator('.command-palette .palette-query').fill('фон');
     await page.keyboard.press('Enter');
     await expect(palette).toBeVisible();
-    await expect(palette.locator('.bg-cell.is-chosen')).toHaveAttribute(
-      'aria-label',
-      'Своя картинка…',
-    );
+    await expect(scope('Эта папка')).toBeChecked();
+    await expect(chosen).toHaveAttribute('aria-label', 'Своя картинка…');
     await page.keyboard.press('Escape');
     await expect(palette).toHaveCount(0);
+  });
+
+  test("«Всё пространство» from a folder with its own: the workspace's, that folder's own taken away, one step; another folder keeps its own (07 §7.4, ☑ B5, ☑ Q-07-6)", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Охват');
+    await makeFolder(page, 'Своя', 480, 300);
+    await makeFolder(page, 'Общая', 780, 300);
+    await makeFolder(page, 'Другая', 630, 520);
+    const ws = page.locator('.workspace');
+    const palette = page.locator('.bg-palette');
+    const ids = {
+      root: await page.evaluate(() => (window.__strataWs as WsHook).net()),
+      own: await idOf(page, 'Своя'),
+      shared: await idOf(page, 'Общая'),
+      other: await idOf(page, 'Другая'),
+    };
+    /** What each network shows: its own background's source, else the workspace's; «Туман» — none. */
+    const grounds = () =>
+      page.evaluate(async (ids) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const out: Record<string, string> = {};
+        for (const [k, id] of Object.entries(ids)) {
+          const v = await ws.core.view(id);
+          out[k] = (v.background ?? v.workspace_background)?.source ?? 'preset:fog';
+          if (v.background) out[k] += ' (own)';
+        }
+        return out;
+      }, ids);
+    const set = async (folder: string, inScope: string, preset: string) => {
+      await enter(page, folder);
+      const c = await box(page, '.proto-canvas');
+      await page.mouse.click(c.x + 120, c.y + c.height - 120, { button: 'right' });
+      await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
+      await palette.locator('.bg-scope label', { hasText: inScope }).click();
+      await palette.getByRole('option', { name: preset }).click();
+      await expect(palette).toHaveCount(0);
+    };
+    await set('Другая', 'Эта папка', 'Пыль');
+    await leave(page);
+    await set('Своя', 'Эта папка', 'Глубина');
+    await expect(ws).toHaveAttribute('data-background', 'preset:depth');
+    expect(await grounds()).toEqual({
+      root: 'preset:fog',
+      own: 'preset:depth (own)',
+      shared: 'preset:fog',
+      other: 'preset:dust (own)',
+    });
+    // From «Своя», «Всё пространство» → «Сумерки»: the workspace's, and
+    // «Своя» shows it like «Общая»; «Другая» keeps its own (☑ Q-07-6).
+    const c = await box(page, '.proto-canvas');
+    await page.mouse.click(c.x + 120, c.y + c.height - 120, { button: 'right' });
+    await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
+    await expect(palette.getByRole('radio', { name: 'Эта папка', exact: true })).toBeChecked();
+    await palette.locator('.bg-scope label', { hasText: 'Всё пространство' }).click();
+    await palette.getByRole('option', { name: 'Сумерки' }).click();
+    await expect(ws).toHaveAttribute('data-background', 'preset:dusk');
+    expect(await grounds()).toEqual({
+      root: 'preset:dusk (own)',
+      own: 'preset:dusk',
+      shared: 'preset:dusk',
+      other: 'preset:dust (own)',
+    });
+    // One step, named «Фон пространства»: one Ctrl+Z takes both back.
+    await expect(page.locator('.tabbar .icon-button[aria-label^="Последний шаг"]')).toHaveAttribute(
+      'aria-label',
+      'Последний шаг: Фон пространства',
+    );
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+z');
+    await expect(ws).toHaveAttribute('data-background', 'preset:depth');
+    expect(await grounds()).toEqual({
+      root: 'preset:fog',
+      own: 'preset:depth (own)',
+      shared: 'preset:fog',
+      other: 'preset:dust (own)',
+    });
+  });
+
+  test('«Точки» in a folder that shows the workspace’s background are the workspace’s: the folder gets none of its own (07 §7.2, ☑ B5)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Точки папки');
+    await makeFolder(page, 'Папка', 640, 400);
+    const root = await page.evaluate(() => (window.__strataWs as WsHook).net());
+    const folder = await idOf(page, 'Папка');
+    await enter(page, 'Папка');
+    const palette = page.locator('.bg-palette');
+    const c = await box(page, '.proto-canvas');
+    await page.mouse.click(c.x + 120, c.y + c.height - 120, { button: 'right' });
+    await page.locator('.context-menu').getByText('Фон…', { exact: true }).click();
+    await expect(
+      palette.getByRole('radio', { name: 'Всё пространство', exact: true }),
+    ).toBeChecked();
+    await expect(palette.getByRole('radio', { name: 'Бледные' })).toBeChecked();
+    await palette.locator('.bg-dots label', { hasText: 'Яркие' }).click();
+    await expect(palette).toHaveCount(0);
+    const views = () =>
+      page.evaluate(
+        async ({ root, folder }) => {
+          const ws = window.__strataWs as WsHook;
+          await ws.settled();
+          const [r, f] = [await ws.core.view(root), await ws.core.view(folder)];
+          return {
+            root: r.background?.dots ?? null,
+            folder: f.background ?? null,
+            shown: f.workspace_background?.dots ?? null,
+          };
+        },
+        { root, folder },
+      );
+    await expect.poll(views).toEqual({ root: 0.8, folder: null, shown: 0.8 });
   });
 
   test('«Настройки» are a window the gear opens, not a tab (owner, 2026-10-28)', async ({

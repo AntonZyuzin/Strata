@@ -55,12 +55,18 @@ function pictureLink(data: DataTransfer): string | null {
 
 const TOOL_BY_KEY = new Map(BOARD_TOOLS.map((k) => [BOARD_TOOL_KEYS[k], k]));
 
-/** A field text is typed into: its keys are its own. A tool's radio or a to-do's box is none. */
+/** A text, a box or a radio: its keys are its own (06 §1.1). */
 function editable(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
   return (
-    target instanceof HTMLInputElement && target.type !== 'radio' && target.type !== 'checkbox'
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')
+  );
+}
+
+/** A box or a radio: no text is typed there, so `Esc` and `U` still leave the board. */
+function toggle(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement && (target.type === 'radio' || target.type === 'checkbox')
   );
 }
 
@@ -192,15 +198,17 @@ export function BoardWindow(props: {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onFocus(false);
       }}
       onKeyDownCapture={(e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey || editable(e.target)) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const esc = e.key === 'Escape';
+        const leave = esc || (e.code === 'KeyU' && !e.shiftKey);
+        // A text keeps its keys, a box or a radio all but `Esc` and `U`:
+        // from a to-do's box `Tab` goes on, not to the board's menu.
+        if (editable(e.target) && !(leave && toggle(e.target))) return;
         // The `Tab` menu over the board takes its own keys.
         if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
         // Excalidraw has the key only from inside its scene.
         const inScene = e.target instanceof Element && e.target.closest('.excalidraw') !== null;
-        if (
-          (e.key === 'Escape' && !(inScene && board.current?.busy())) ||
-          (e.code === 'KeyU' && !e.shiftKey)
-        ) {
+        if (leave && !(esc && inScene && board.current?.busy())) {
           e.preventDefault();
           e.stopPropagation();
           props.onEscape();

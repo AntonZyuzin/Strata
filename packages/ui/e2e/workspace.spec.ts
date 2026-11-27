@@ -5983,6 +5983,15 @@ test.describe('a workspace on the core', () => {
     const second = todo.getByRole('textbox', { name: 'Пункт 2' });
     await expect(second).toBeFocused();
     await second.fill('Хлеб');
+    // Without the mouse (06 §19): Shift+Tab — the item's box, a letter there
+    // picks no tool; Tab — on to its text, not to the board's menu (06 §5.1).
+    await page.keyboard.press('Shift+Tab');
+    await expect(todo.getByRole('checkbox', { name: 'Сделано: Хлеб' })).toBeFocused();
+    await page.keyboard.press('t');
+    await expect(win.locator('.board-tools input[value="selection"]')).toBeChecked();
+    await page.keyboard.press('Tab');
+    await expect(second).toBeFocused();
+    await expect(page.locator('.context-menu')).toHaveCount(0);
     await todo.getByRole('checkbox', { name: 'Сделано: Молоко' }).check();
     // Closed and opened again: all of it kept in the board's document.
     await win.locator('.window-close').click();
@@ -5995,6 +6004,11 @@ test.describe('a workspace on the core', () => {
     await expect(again.getByRole('textbox', { name: 'Пункт 1' })).toHaveValue('Молоко');
     await expect(again.getByRole('textbox', { name: 'Пункт 2' })).toHaveValue('Хлеб');
     await expect(again.getByRole('checkbox', { name: 'Сделано: Молоко' })).toBeChecked();
+    // From a box `U` leaves the board, as from its paper (06 §13.2).
+    await again.getByRole('checkbox', { name: 'Сделано: Молоко' }).focus();
+    await page.keyboard.press('KeyU');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
   });
 
   test('eight wires seen here make a bubble a step larger (06 §4.2)', async ({ page }) => {

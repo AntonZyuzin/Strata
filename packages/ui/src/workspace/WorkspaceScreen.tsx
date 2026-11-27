@@ -569,8 +569,11 @@ export function WorkspaceScreen(props: {
    * on the canvas `Ctrl+O` opens «Найти или создать» (☑ Q-06-26).
    */
   const [finder, setFinder] = useState<{ query?: string } | null>(null);
-  /** `Ctrl+F` on the canvas (09 §3.3) and on the star map (08 §6.1). */
-  const [finding, setFinding] = useState(false);
+  /**
+   * `Ctrl+F` on the canvas (09 §3.3) and on the star map (08 §6.1), with the
+   * query of `Ctrl+O`'s window it was switched from (☑ Q-09-11).
+   */
+  const [finding, setFinding] = useState<{ query: string } | null>(null);
   /** The report of the import that made this workspace (13 §3.6, S1 step 7). */
   const [importReport, setImportReport] = useState<ImportReport | null>(
     () => freshReport(opened.workspace.id) ?? null,
@@ -2175,10 +2178,19 @@ export function WorkspaceScreen(props: {
   // The search knows the workspace's names (09 §2.7): the core's tree, as it changes.
   useEffect(() => searchClient().set('space', tree), [tree]);
 
-  /** `Ctrl+O` on the canvas (☑ Q-06-26): «Найти или создать», with a path the palette began. */
+  /** `Ctrl+O` on the canvas (☑ Q-06-26): «Найти или создать», with a query brought to it. */
   const openFind = useCallback((query = '') => {
-    setFinding(false);
+    setFinding(null);
     editor.current?.openFind(query);
+  }, []);
+
+  /**
+   * «Найти в сети», `Ctrl+F` (09 §3.3), with the query `Ctrl+F` in `Ctrl+O`'s
+   * window brought (☑ Q-09-11); a bar open already stays as it is.
+   */
+  const findInNet = useCallback((query = '') => {
+    setFinder(null);
+    setFinding((f) => f ?? { query });
   }, []);
 
   const focusCanvas = useCallback(() => viewRef.current?.canvas.focus(), []);
@@ -2248,7 +2260,7 @@ export function WorkspaceScreen(props: {
           t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
         if (typing || menu || name) return;
         e.preventDefault();
-        setFinding(false);
+        setFinding(null);
         setPalette(true);
         return;
       }
@@ -2281,17 +2293,16 @@ export function WorkspaceScreen(props: {
         if (!search || typing || menu || name) return;
         e.preventDefault();
         if (e.code === 'KeyO') openFind();
-        else setFinding(true);
+        else findInNet();
         return;
       }
       if (typing || menu || name || mapCtx || removal) return;
       if (search) {
         e.preventDefault();
         if (e.code === 'KeyF') {
-          setFinder(null);
-          setFinding(true);
+          findInNet();
         } else {
-          setFinding(false);
+          setFinding(null);
           setFinder({});
         }
         return;
@@ -2316,6 +2327,7 @@ export function WorkspaceScreen(props: {
     mapCtx,
     removal,
     openFind,
+    findInNet,
     toggleSplit,
   ]);
 
@@ -2343,7 +2355,7 @@ export function WorkspaceScreen(props: {
   // changes the view: after paint it would close a `Ctrl+F` typed at once.
   useLayoutEffect(() => {
     if (view3d !== '3d') setFinder(null);
-    setFinding(false);
+    setFinding(null);
   }, [view3d]);
 
   // The history's place in 2D, once the star map has gone (09 §6.1); its
@@ -2458,9 +2470,11 @@ export function WorkspaceScreen(props: {
     };
   }, [view3d, finder, palette, covered, modal, menu, name, walk, setMark, goMark]);
 
+  /** The active canvas's element (ADR-0015): the windows of its keys stand over it. */
+  const activeHost = (): HTMLDivElement | null => activePane(panes.current).host;
   /** The canvas one sees, page px: the properties panel covers its right (review 2026-10-24). */
   const seenBounds = (): DOMRect | undefined => {
-    const r = host.current?.getBoundingClientRect();
+    const r = activeHost()?.getBoundingClientRect();
     if (!r) return undefined;
     const covered = editor.current?.coveredRight() ?? 0;
     return new DOMRect(r.left, r.top, Math.max(0, r.width - covered), r.height);
@@ -2469,6 +2483,25 @@ export function WorkspaceScreen(props: {
   const findAnchor = (): { x: number; y: number } => {
     const r = seenBounds();
     return { x: (r?.left ?? 0) + (r?.width ?? 0) / 2, y: (r?.top ?? 0) + 48 };
+  };
+  /** The active canvas's middle in this screen's points: a bar over it centres there. */
+  const activeMiddle = (): number | undefined => {
+    const el = activeHost();
+    return el ? el.offsetLeft + el.offsetWidth / 2 : undefined;
+  };
+  /**
+   * `Ctrl+O`'s window with a query: «Найти или создать» on the canvas
+   * (☑ Q-06-26), the star map's search on the map — for a path the palette
+   * began or a name no command has, and for `Ctrl+O` in «Найти в сети»
+   * (☑ Q-09-11).
+   */
+  const findNode = (query = '') => {
+    if (view3d === '2d') {
+      openFind(query);
+      return;
+    }
+    setFinding(null);
+    setFinder({ query });
   };
 
   const mapChooseRef = useRef<(item: MenuItem, m: MapTarget) => void>(() => undefined);
@@ -4304,18 +4337,8 @@ export function WorkspaceScreen(props: {
     clip: clipped,
     act: (action) => editor.current?.act(action),
     toggleSplit,
-    goTo: () => {
-      if (view3d === '2d') {
-        openFind();
-        return;
-      }
-      setFinding(false);
-      setFinder({});
-    },
-    find: () => {
-      setFinder(null);
-      setFinding(true);
-    },
+    goTo: () => findNode(),
+    find: () => findInNet(),
     walk,
     setMark,
     goMark,
@@ -4688,6 +4711,7 @@ export function WorkspaceScreen(props: {
             goHit(hit, 'go');
           }}
           initial={finder.query}
+          onFindInNet={findInNet}
           left={
             (host.current?.getBoundingClientRect().left ?? 0) + (host.current?.clientWidth ?? 0) / 2
           }
@@ -4795,24 +4819,20 @@ export function WorkspaceScreen(props: {
           locale={locale}
           search={searchClient()}
           context={commandContext}
+          // Over the active canvas (ADR-0015), as the palette has no cursor to open at.
           left={
-            (host.current?.getBoundingClientRect().left ?? 0) + (host.current?.clientWidth ?? 0) / 2
+            (activeHost()?.getBoundingClientRect().left ?? 0) + (activeHost()?.clientWidth ?? 0) / 2
           }
-          top={(host.current?.getBoundingClientRect().top ?? 0) + 48}
+          top={(activeHost()?.getBoundingClientRect().top ?? 0) + 48}
           onRun={(command) => {
             setPalette(false);
             focusCanvas();
             command.run(commandContext);
           }}
-          // The prefixes (09 §3.5): a path goes on in `Ctrl+O`'s path mode, `?` — the keys.
-          onPath={(query) => {
+          // A path (09 §3.5) or a name no command has (☑ Q-09-11): `Ctrl+O`'s window takes it on.
+          onFind={(query) => {
             setPalette(false);
-            if (view3d === '2d') {
-              openFind(query);
-              return;
-            }
-            setFinding(false);
-            setFinder({ query });
+            findNode(query);
           }}
           onHelp={() => {
             setPalette(false);
@@ -4829,8 +4849,12 @@ export function WorkspaceScreen(props: {
           locale={locale}
           search={searchClient()}
           target={findTarget}
+          initial={finding.query}
+          onFindNode={findNode}
+          // Over the canvas it searches when there are two (ADR-0015).
+          left={split ? activeMiddle() : undefined}
           onClose={() => {
-            setFinding(false);
+            setFinding(null);
             if (view3d === '2d') focusCanvas();
           }}
         />
@@ -5042,7 +5066,7 @@ export function WorkspaceScreen(props: {
           x={menu.find ? findAnchor().x : menu.sx}
           y={menu.find ? findAnchor().y : menu.sy}
           centred={menu.find}
-          bounds={host.current?.getBoundingClientRect()}
+          bounds={activeHost()?.getBoundingClientRect()}
           initialQuery={menu.query}
           named={menu.named}
           nodes={menu.map ? [] : nodes}
@@ -5057,6 +5081,11 @@ export function WorkspaceScreen(props: {
           resolve={menu.map ? undefined : resolvePath}
           tree={tree}
           onChoose={choose}
+          onFindInNet={(query) => {
+            setMenu(null);
+            if (!menu.map) ed?.menuCancel();
+            findInNet(query);
+          }}
           onCancel={() => {
             setMenu(null);
             if (!menu.map) ed?.menuCancel();

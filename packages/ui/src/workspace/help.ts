@@ -49,7 +49,6 @@ export const HELP: readonly HelpGroup[] = [
       row('help.chain', ['PgUp'], ['PgDn'], ['Shift', 'PgUp'], ['Shift', 'PgDn']),
       row('help.arrows', ['@arrows']),
       row('help.wired', ['Shift', '@arrows']),
-      row('help.goTo', ['Mod', 'O']),
       row('help.find', ['Mod', 'F']),
       row('help.palette', ['Mod', 'P']),
       row('help.areas', ['F6'], ['Shift', 'F6']),
@@ -60,7 +59,8 @@ export const HELP: readonly HelpGroup[] = [
   {
     title: 'help.g.create',
     rows: [
-      row('help.tab', ['Tab'], ['@doubleEmpty']),
+      // One window finds and creates (☑ Q-06-26), one row for it (☑ Q-09-11).
+      row('help.findOrCreate', ['Tab'], ['Mod', 'O'], ['@doubleEmpty']),
       row('help.sibling', ['Shift', 'Tab']),
       row('help.rename', ['F2']),
       row('help.wrap', ['Shift', 'C']),
@@ -132,7 +132,7 @@ export const HELP: readonly HelpGroup[] = [
  * the same words and keys, picked out.
  */
 export const FIRST_STEPS: readonly MessageKey[] = [
-  'help.tab',
+  'help.findOrCreate',
   'help.connect',
   'help.arrows',
   // Asked for as a new key (owner 2026-11-15): it was there, unseen.
@@ -141,7 +141,6 @@ export const FIRST_STEPS: readonly MessageKey[] = [
   'help.up',
   'help.icon',
   'help.palette',
-  'help.goTo',
   'help.map',
   'help.help',
 ];

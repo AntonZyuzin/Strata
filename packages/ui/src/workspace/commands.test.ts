@@ -166,6 +166,16 @@ describe('the command palette (09 §3.5)', () => {
     expect(find('вырезать')[0]).toBe('canvas.cut');
   });
 
+  it('finds nothing for a node’s name, which `Enter` takes to the nodes (☑ Q-09-11)', () => {
+    // The names the e2e tests type into the palette for that.
+    expect(find('Мельница')).toEqual([]);
+    expect(find('Дневник')).toEqual([]);
+    // Only a command that cannot run now: the palette says so instead.
+    const matched = COMMANDS.filter((c) => find('удалить').includes(c.id));
+    expect(matched.length).toBeGreaterThan(0);
+    expect(matched.filter((c) => available(c, ctx()))).toEqual([]);
+  });
+
   it('every command has words to be found by and an id of its own', () => {
     for (const c of COMMANDS) {
       expect(c.aliases.length, c.id).toBeGreaterThan(0);

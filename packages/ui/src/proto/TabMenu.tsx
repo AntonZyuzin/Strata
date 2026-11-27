@@ -31,11 +31,14 @@ import {
  * From `Tab` it opens at the anchor, «Создать» first; from `Ctrl+O` — over
  * the canvas's top, centred, the nodes first. It stays inside the canvas,
  * clear of the status bar. A query that starts with `/`, `./` or `../` is a
- * path (09 §4.4): the rows are what it names from the entry path.
+ * path (09 §4.4): the rows are what it names from the entry path. `Ctrl+F`
+ * takes the query to «Найти в сети» (☑ Q-09-11).
  */
 
 const MARGIN = 8;
 const ROWS = 12;
+
+const within = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
 
 let openings = 0;
 
@@ -62,8 +65,8 @@ export function TabMenu(props: {
   y: number;
   /** `x` is the window's middle, not its left edge: `Ctrl+O` over the canvas's top. */
   centred?: boolean | undefined;
-  /** Right and bottom edges the menu stays within; the viewport by default. */
-  bounds?: { right: number; bottom: number } | undefined;
+  /** The canvas the menu stays within where it fits (ADR-0015); the viewport by default. */
+  bounds?: { left: number; top: number; right: number; bottom: number } | undefined;
   initialQuery: string;
   nodes: readonly MenuNode[];
   /** The workspace's nodes: another network's one is placed here or gone to (05 §5). */
@@ -88,6 +91,8 @@ export function TabMenu(props: {
   /** The workspace's tree: what lies in the network a path ending in `/` names. */
   tree?: readonly TreeItem[] | undefined;
   onChoose: (item: MenuItem, how: MenuHow) => void;
+  /** `Ctrl+F`: «Найти в сети» instead, with this query (☑ Q-09-11). */
+  onFindInNet?: ((query: string) => void) | undefined;
   onCancel: () => void;
 }) {
   const { locale, search, templates, ghosts, named, space, find, context, resolve } = props;
@@ -184,17 +189,23 @@ export function TabMenu(props: {
     input.current?.focus();
   }, []);
 
-  // Clamp into the bounds; the anchor stays at the cursor otherwise.
+  // Inside the bounds where it fits, inside the window always; the anchor
+  // stays at the cursor otherwise.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height changes with the number of rows
   useLayoutEffect(() => {
     const h = box.current?.offsetHeight ?? 0;
     const w = box.current?.offsetWidth ?? 0;
-    const right = props.bounds?.right ?? window.innerWidth;
-    const bottom = props.bounds?.bottom ?? window.innerHeight;
+    const b = props.bounds;
     const x = props.centred ? props.x - w / 2 : props.x;
+    const left = within(x, (b?.left ?? 0) + MARGIN, (b?.right ?? window.innerWidth) - w - MARGIN);
+    const top = within(
+      props.y,
+      (b?.top ?? 0) + MARGIN,
+      (b?.bottom ?? window.innerHeight) - h - MARGIN,
+    );
     setPos({
-      left: Math.max(MARGIN, Math.min(x, right - w - MARGIN)),
-      top: Math.max(MARGIN, Math.min(props.y, bottom - h - MARGIN)),
+      left: within(left, MARGIN, window.innerWidth - w - MARGIN),
+      top: within(top, MARGIN, window.innerHeight - h - MARGIN),
     });
   }, [props.x, props.y, props.centred, items.length]);
 
@@ -246,6 +257,13 @@ export function TabMenu(props: {
     // comes would change a choice already made; only `Esc` takes it back.
     if (waiting && e.key !== 'Escape') {
       e.preventDefault();
+      return;
+    }
+    // A hand used to `Ctrl+F` for search is taken there, the query with it.
+    const mod = e.metaKey || e.ctrlKey;
+    if (props.onFindInNet && mod && !e.altKey && !e.shiftKey && e.code === 'KeyF') {
+      e.preventDefault();
+      props.onFindInNet(query);
       return;
     }
     const n = items.length;

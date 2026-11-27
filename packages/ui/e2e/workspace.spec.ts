@@ -620,6 +620,26 @@ async function emptyClipboard(page: Page) {
   await page.evaluate(() => navigator.clipboard.writeText(''));
 }
 
+/**
+ * Text pasted in the open note's editor as the browser sends it: to the
+ * element where the selection starts — the selection's mark over selected
+ * text, the caret's line otherwise. The editor pastes it and redraws: a
+ * mark is out of the document before the paste bubbles up from it.
+ */
+const pasteInNote = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const caret = getSelection()?.focusNode ?? null;
+    const target =
+      document.querySelector('.note-window .cm-st-selected') ??
+      (caret instanceof Element ? caret : (caret?.parentElement ?? null));
+    if (!target?.closest('.note-window .cm-content')) throw new Error('no note editor to paste in');
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    target.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+    );
+  }, text);
+
 /** Into a network on the canvas by its bubble: chosen, then `Enter`. */
 async function enter(page: Page, name: string) {
   const depth = Number(await page.locator('.workspace').getAttribute('data-depth'));
@@ -3943,6 +3963,115 @@ test.describe('a workspace on the core', () => {
     await settled(page);
     expect((await graphNow(page)).names).toEqual(before);
     await expect(page.locator('.toast', { hasText: 'Ядро не приняло' })).toHaveCount(0);
+  });
+
+  test("a paste in a note's window is the note's, over a selection too: no node on the canvas, in each mode and on the second canvas (13 §3.9)", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Две заметки');
+    // Apart: the window of the one covers none of the other.
+    await createNode(page, 520, 600, 'Альфа');
+    await createNode(page, 520, 180, 'Бета');
+    const win = page.locator('.note-window');
+    const editor = win.locator('.cm-content');
+    const pasted = async (text: string) => {
+      await expect(editor).toHaveText(text);
+      await settled(page);
+      expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета']);
+    };
+    /** All of the note's text, `was`, selected and `text` pasted over it. */
+    const overAll = async (was: string, text: string) => {
+      await page.keyboard.press('ControlOrMeta+a');
+      await expect(editor.locator('.cm-st-selected')).toHaveText(was);
+      await pasteInNote(page, text);
+      await pasted(text);
+    };
+    // At the caret of the empty note.
+    await select(page, 'Бета');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await pasteInNote(page, 'Хлеб');
+    await pasted('Хлеб');
+    await win.locator('.window-close').click();
+    // Over the whole text, the window opened each way: `Enter`, docked, over
+    // the canvas, two clicks (06 §13.1).
+    const ways = ['Enter', 'Control+Enter', 'Shift+Enter', 'dblclick'] as const;
+    for (const [i, way] of ways.entries()) {
+      if (way === 'dblclick') {
+        const b = await at(page, 'Бета');
+        await page.mouse.dblclick(b.x, b.y);
+      } else {
+        await select(page, 'Бета');
+        await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+        await page.keyboard.press(way);
+      }
+      await expect(win.locator('h2')).toHaveText('Бета');
+      await expect(editor).toBeFocused();
+      await overAll(i === 0 ? 'Хлеб' : `Хлеб ${i - 1}`, `Хлеб ${i}`);
+      await win.locator('.window-close').click();
+      await expect(win).toHaveCount(0);
+    }
+    // In a window of the second canvas (ADR-0015) as well.
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+Backslash');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-active', 'second');
+    const b = await atIn(page, 'second', 'Бета');
+    await page.mouse.dblclick(b.x, b.y);
+    await expect(win.locator('h2')).toHaveText('Бета');
+    await expect(editor).toBeFocused();
+    await overAll('Хлеб 3', 'Сыр');
+    expect((await panesNow(page)).second).toEqual(['Альфа', 'Бета']);
+  });
+
+  test('text copied from one note into another by the keys goes in there, no third note; on the canvas the keys make it a note (13 §3.9)', async ({
+    page,
+    browserName,
+  }) => {
+    // The keys copy and paste through the browser's own clipboard, tried in
+    // Chromium only; in WebKit the test above stands for this one.
+    test.skip(browserName !== 'chromium', "the browser's clipboard by the keys: Chromium");
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Из заметки в заметку');
+    await createNode(page, 520, 600, 'Альфа');
+    await createNode(page, 520, 180, 'Бета');
+    const win = page.locator('.note-window');
+    const editor = win.locator('.cm-content');
+    // «Бета» has a line of its own, «Альфа» the text to copy.
+    for (const [name, text] of [
+      ['Бета', 'старая строка'],
+      ['Альфа', 'Хлеб и молоко'],
+    ] as const) {
+      await select(page, name);
+      await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+      await page.keyboard.press('Enter');
+      await expect(win.locator('h2')).toHaveText(name);
+      await expect(editor).toBeFocused();
+      await page.keyboard.type(text);
+    }
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('ControlOrMeta+c');
+    // Over all of «Бета»'s text, its window opened by two clicks.
+    const b = await at(page, 'Бета');
+    await page.mouse.dblclick(b.x, b.y);
+    await expect(win.locator('h2')).toHaveText('Бета');
+    await expect(editor).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+a');
+    await expect(editor.locator('.cm-st-selected')).toHaveText('старая строка');
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(editor).toHaveText('Хлеб и молоко');
+    await settled(page);
+    expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета']);
+    // The canvas chosen, the same keys: a note of the text.
+    await win.locator('.window-close').click();
+    await page.mouse.click(820, 400);
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect
+      .poll(async () => (await graphNow(page)).names)
+      .toEqual(['Альфа', 'Бета', 'Хлеб и молоко']);
   });
 
   test('the star map navigates the whole space: a search, Enter, a click, I and U (08 §10)', async ({

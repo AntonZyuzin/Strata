@@ -8402,6 +8402,356 @@ test.describe('a workspace on the core', () => {
     expect(await seen()).toEqual({ canvas: [[], []], core: [[], []], dots: [] });
   });
 
+  test('a wire let go on a dot is the branch from its source through it, the core keeps it; let go on a rim beside a dot, it goes to the bubble (06 §6.6, ☑ Q-06-30)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Точка-цель');
+    const ws = page.locator('.workspace');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 160, c.y + 160, 'Исток');
+    await createNode(page, c.x + 560, c.y + 160, 'Приёмник');
+    await createNode(page, c.x + 360, c.y + 420, 'Узел');
+    await connect(page, 'Исток', 'Приёмник');
+    await settled(page);
+    const a = await at(page, 'Исток');
+    const b = await at(page, 'Приёмник');
+    // A dot in the middle of «Исток» → «Приёмник», `Alt`+click (06 §6.6).
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    await page.keyboard.down('Alt');
+    await page.mouse.click(mid.x, mid.y);
+    await page.keyboard.up('Alt');
+    await page.keyboard.press('Escape');
+    const ids = {
+      from: await idOf(page, 'Исток'),
+      to: await idOf(page, 'Приёмник'),
+      node: await idOf(page, 'Узел'),
+    };
+    const seen = () =>
+      page.evaluate(async ({ from, to, node }) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const g = ws.graph();
+        const core = await ws.core.view(ws.net());
+        // A wire's dots in the core; null — no such wire.
+        const route = (x: string, y: string) => {
+          const e = core.edges.find((e) => e.from === x && e.to === y);
+          return e ? (e.dots ?? []) : null;
+        };
+        return {
+          canvas: [g?.route(from, to) ?? [], g?.route(from, node) ?? []],
+          core: [route(from, to), route(from, node)],
+          dots: (core.dots ?? []).map((d) => d.id),
+        };
+      }, ids);
+    const dot = (await seen()).dots[0] as string;
+    const dotAt = () =>
+      page.evaluate((id) => {
+        const ws = window.__strataWs as WsHook;
+        const d = ws.graph()?.dots.get(id);
+        if (!d) throw new Error('no dot');
+        const s = ws.view.camera.toScreen(d.x, d.y);
+        const r = ws.view.canvas.getBoundingClientRect();
+        return { x: r.left + s.x, y: r.top + s.y };
+      }, dot);
+    // A bubble's centre and radius on the page.
+    const bubble = (id: string) =>
+      page.evaluate((id) => {
+        const ws = window.__strataWs as WsHook;
+        const p = ws.view.nodeAt(id);
+        if (!p) throw new Error('not drawn');
+        const s = ws.view.camera.toScreen(p.x, p.y);
+        const r = ws.view.canvas.getBoundingClientRect();
+        return { x: r.left + s.x, y: r.top + s.y, r: p.r * ws.view.camera.zoom };
+      }, id);
+    // On the port ring above «Узел» (06 §1.3), a wire drawn to `to`.
+    const n = await bubble(ids.node);
+    const rim = { x: n.x, y: n.y - Math.max(n.r, 12) - Math.max(8, 0.25 * n.r) / 2 };
+    const draw = async (to: { x: number; y: number }) => {
+      await page.mouse.move(rim.x, rim.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 12; i++) {
+        await page.mouse.move(rim.x + ((to.x - rim.x) * i) / 12, rim.y + ((to.y - rim.y) * i) / 12);
+      }
+    };
+    const hint = page.locator('.ws-cursor-note[data-kind="hint"]');
+    const onDot = await dotAt();
+    await draw(onDot);
+    await expect(hint).toHaveText('Отпустите — ветка через точку · Esc');
+    await page.mouse.up();
+    // «Исток» → «Узел» through the dot, on the canvas and in the core; no note.
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    await expect(ws).toHaveAttribute('data-nodes', '3');
+    expect(await seen()).toEqual({ canvas: [[dot], [dot]], core: [[dot], [dot]], dots: [dot] });
+    expect((await graphNow(page)).edges).toEqual(['Исток→Приёмник', 'Исток→Узел']);
+    // One step of undo takes the branch, the dot stays on «Исток» → «Приёмник».
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await graphNow(page)).edges).toEqual(['Исток→Приёмник']);
+    expect(await seen()).toEqual({ canvas: [[dot], []], core: [[dot], null], dots: [dot] });
+    // Let go there again with the branch in place: the toast, nothing new.
+    await page.keyboard.press('Control+Shift+z');
+    await expect
+      .poll(async () => (await graphNow(page)).edges)
+      .toEqual(['Исток→Приёмник', 'Исток→Узел']);
+    await draw(onDot);
+    await page.mouse.up();
+    await expect(page.locator('.toast', { hasText: 'Такая нить уже есть' })).toBeVisible();
+    await expect(ws).toHaveAttribute('data-nodes', '3');
+    expect((await graphNow(page)).edges).toEqual(['Исток→Приёмник', 'Исток→Узел']);
+    // The dot dragged onto the port ring left of «Приёмник»: a wire let go
+    // there lands on the bubble, as on any rim — not in the dot.
+    const sink = await bubble(ids.to);
+    const beside = { x: sink.x - (sink.r * Math.sqrt(3)) / 2 - 4, y: sink.y };
+    await page.mouse.move(onDot.x, onDot.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) {
+      await page.mouse.move(
+        onDot.x + ((beside.x - onDot.x) * i) / 12,
+        onDot.y + ((beside.y - onDot.y) * i) / 12,
+      );
+    }
+    await page.mouse.up();
+    const moved = await dotAt();
+    expect(Math.hypot(moved.x - beside.x, moved.y - beside.y)).toBeLessThan(1);
+    await draw(beside);
+    await expect(hint).toHaveText('На ноде — связь · в пустоте — заметка · Esc');
+    await page.mouse.up();
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    await expect
+      .poll(async () => (await graphNow(page)).edges)
+      .toEqual(['Исток→Приёмник', 'Исток→Узел', 'Узел→Приёмник']);
+    await expect(ws).toHaveAttribute('data-nodes', '3');
+  });
+
+  test('Shift held while dragging moves a bubble along one axis, the core keeps it; let go halfway, it is free at once (06 §3)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'По оси');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 200, c.y + 200, 'Опора');
+    await createNode(page, c.x + 420, c.y + 330, 'Тянем');
+    const id = await idOf(page, 'Тянем');
+    const placed = () =>
+      page.evaluate(async (id) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const n = ws.graph()?.nodes.get(id);
+        const views = (await ws.core.view(ws.net())).nodes as {
+          id: string;
+          x?: number;
+          y?: number;
+        }[];
+        const v = views.find((x) => x.id === id);
+        return {
+          canvas: n ? { x: n.x, y: n.y } : null,
+          core: v ? { x: v.x, y: v.y } : null,
+          zoom: ws.view.camera.zoom,
+        };
+      }, id);
+    const was = await placed();
+    // Sideways with `Shift`: y stays to the last bit, here and in the core.
+    const p = await at(page, 'Тянем');
+    await page.mouse.move(p.x, p.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(p.x + 12 * i, p.y + i);
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    const now = await placed();
+    expect(now.canvas?.y).toBe(was.canvas?.y);
+    expect((now.canvas?.x ?? 0) - (was.canvas?.x ?? 0)).toBeGreaterThan(100 / was.zoom);
+    expect(now.core).toEqual(now.canvas);
+    // `Shift` let go before the drop, the cursor still: free at once. `X`
+    // held: no snapping, it lands where the cursor took it.
+    const q = await at(page, 'Тянем');
+    await page.mouse.move(q.x, q.y);
+    await page.keyboard.down('x');
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(q.x - 6 * i, q.y + 2 * i);
+    await page.keyboard.up('Shift');
+    await page.mouse.up();
+    await page.keyboard.up('x');
+    const free = await placed();
+    expect(free.canvas?.x).toBeCloseTo((now.canvas?.x ?? 0) - 60 / was.zoom, 3);
+    expect(free.canvas?.y).toBeCloseTo((now.canvas?.y ?? 0) + 20 / was.zoom, 3);
+    expect(free.core).toEqual(free.canvas);
+  });
+
+  test("two nodes chosen: the node's menu has the palette's lines, «Выровнять в строку» is one step of undo (06 §9.1)", async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'В строку');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 200, c.y + 200, 'Левый');
+    await createNode(page, c.x + 420, c.y + 330, 'Правый');
+    const ids = [await idOf(page, 'Левый'), await idOf(page, 'Правый')];
+    const where = () =>
+      page.evaluate(async (ids) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const g = ws.graph();
+        const views = (await ws.core.view(ws.net())).nodes as {
+          id: string;
+          x?: number;
+          y?: number;
+        }[];
+        return {
+          canvas: ids.map((id) => [g?.nodes.get(id)?.x, g?.nodes.get(id)?.y]),
+          core: ids.map((id) => {
+            const v = views.find((x) => x.id === id);
+            return [v?.x, v?.y];
+          }),
+        };
+      }, ids);
+    const before = await where();
+    const menu = page.locator('.context-menu');
+    const lines = [
+      'Выровнять в строку',
+      'Выровнять в столбец',
+      'Распределить по горизонтали',
+      'Распределить по вертикали',
+    ];
+    // One node chosen: none of them.
+    const r = await at(page, 'Правый');
+    await page.mouse.click(r.x, r.y, { button: 'right' });
+    await expect(menu).toBeVisible();
+    for (const name of lines) await expect(menu.getByRole('menuitem', { name })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    // Both chosen, the menu of «Правый»: the row through it.
+    const l = await at(page, 'Левый');
+    await page.mouse.click(l.x, l.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(r.x, r.y);
+    await page.keyboard.up('Shift');
+    await page.mouse.click(r.x, r.y, { button: 'right' });
+    for (const name of lines) await expect(menu.getByRole('menuitem', { name })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Выровнять в строку' }).click();
+    const row = [[before.canvas[0]?.[0], before.canvas[1]?.[1]], before.canvas[1]];
+    await expect.poll(async () => (await where()).canvas).toEqual(row);
+    expect((await where()).core).toEqual(row);
+    // One step of undo puts «Левый» back.
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await where()).canvas).toEqual(before.canvas);
+    expect((await where()).core).toEqual(before.canvas);
+  });
+
+  test("a dot's menu: «Ветка…» opens «Найти или создать» and what is made goes through the dot; «Закрепить», «Удалить точку» (06 §6.6)", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Меню точки');
+    const ws = page.locator('.workspace');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 160, c.y + 160, 'Исток');
+    await createNode(page, c.x + 560, c.y + 160, 'Приёмник');
+    await connect(page, 'Исток', 'Приёмник');
+    await settled(page);
+    const a = await at(page, 'Исток');
+    const b = await at(page, 'Приёмник');
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    await page.keyboard.down('Alt');
+    await page.mouse.click(mid.x, mid.y);
+    await page.keyboard.up('Alt');
+    const dots = () =>
+      page.evaluate(async () => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const g = ws.graph();
+        const pins = (ds: Iterable<{ id: string; pinned: boolean }>) =>
+          [...ds].map((d) => `${d.id}:${d.pinned}`);
+        return {
+          canvas: pins(g?.dots.values() ?? []),
+          core: pins((await ws.core.view(ws.net())).dots ?? []),
+        };
+      });
+    const dot = ((await dots()).canvas[0] ?? '').split(':')[0] as string;
+    const menu = page.locator('.context-menu');
+    const open = async () => {
+      await page.mouse.click(mid.x, mid.y, { button: 'right' });
+      await expect(menu).toBeVisible();
+    };
+    // Its own menu, not the bare canvas's.
+    await open();
+    await expect(menu.getByRole('menuitem')).toHaveText(['Ветка…', 'Закрепить', /^Удалить точку/]);
+    await menu.getByRole('menuitem', { name: 'Закрепить' }).click();
+    await expect.poll(dots).toEqual({ canvas: [`${dot}:true`], core: [`${dot}:true`] });
+    await open();
+    await expect(menu.getByRole('menuitem', { name: 'Открепить' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    // «Ветка…»: the window at the dot; a note made there hangs from «Исток» through it.
+    await open();
+    await menu.getByRole('menuitem', { name: 'Ветка…' }).click();
+    await expect(page.locator('.tab-menu')).toBeVisible();
+    await page.keyboard.type('Побег');
+    await page.keyboard.press('Enter');
+    await expect(ws).toHaveAttribute('data-nodes', '3');
+    await expect
+      .poll(async () => (await graphNow(page)).edges)
+      .toEqual(['Исток→Побег', 'Исток→Приёмник']);
+    const ids = { from: await idOf(page, 'Исток'), shoot: await idOf(page, 'Побег') };
+    const branch = () =>
+      page.evaluate(async ({ from, shoot }) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const g = ws.graph();
+        const core = await ws.core.view(ws.net());
+        const d = [...(g?.dots.values() ?? [])][0];
+        const n = g?.nodes.get(shoot);
+        return {
+          canvas: g?.route(from, shoot) ?? [],
+          core: core.edges.find((e) => e.from === from && e.to === shoot)?.dots ?? [],
+          below: !!d && !!n && n.y > d.y,
+        };
+      }, ids);
+    expect(await branch()).toEqual({ canvas: [dot], core: [dot], below: true });
+    // «Удалить точку»: the wires go straight, the links stay.
+    await open();
+    await menu.getByRole('menuitem', { name: /^Удалить точку/ }).click();
+    await expect.poll(dots).toEqual({ canvas: [], core: [] });
+    expect((await graphNow(page)).edges).toEqual(['Исток→Побег', 'Исток→Приёмник']);
+  });
+
+  test("a wire's menu with a dot chosen before: «Удалить нить» takes the wire, the dot stays (06 §6.6)", async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Меню нити');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 160, c.y + 160, 'Исток');
+    await createNode(page, c.x + 560, c.y + 160, 'Приёмник');
+    await createNode(page, c.x + 160, c.y + 460, 'Третий');
+    await connect(page, 'Исток', 'Приёмник');
+    await connect(page, 'Исток', 'Третий');
+    await settled(page);
+    const a = await at(page, 'Исток');
+    const b = await at(page, 'Приёмник');
+    const d = await at(page, 'Третий');
+    // A dot on «Исток» → «Приёмник»: `Alt`+click puts it and chooses it.
+    await page.keyboard.down('Alt');
+    await page.mouse.click((a.x + b.x) / 2, (a.y + b.y) / 2);
+    await page.keyboard.up('Alt');
+    // The other wire's menu: only that wire goes.
+    await page.mouse.click((a.x + d.x) / 2, (a.y + d.y) / 2, { button: 'right' });
+    await page
+      .locator('.context-menu')
+      .getByRole('menuitem', { name: /^Удалить нить/ })
+      .click();
+    await expect.poll(async () => (await graphNow(page)).edges).toEqual(['Исток→Приёмник']);
+    const kept = await page.evaluate(async () => {
+      const ws = window.__strataWs as WsHook;
+      await ws.settled();
+      return (await ws.core.view(ws.net())).edges.map((e) => e.dots?.length ?? 0);
+    });
+    expect(kept).toEqual([1]);
+  });
+
   test("a background: the workspace's on the root, a network's own, one's own picture; one step each (07 §7.4)", async ({
     page,
   }) => {

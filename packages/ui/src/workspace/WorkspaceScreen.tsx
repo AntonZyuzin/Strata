@@ -366,12 +366,14 @@ const DUPLICATE_SHIFT = 24;
 
 /**
  * The canvas's gestures whose keys a word by the cursor says while they
- * last (☑ Q-06-5): `Y`, `J`, a wire in hand, a drop into a wire, the frame.
+ * last (☑ Q-06-5): `Y`, `J`, a wire in hand — over a dot too, a drop into a
+ * wire, the frame.
  */
 const GESTURE_HINTS: ReadonlySet<HintKey> = new Set<HintKey>([
   'proto.hint.cut',
   'proto.hint.chain',
   'proto.hint.wireDrag',
+  'proto.hint.wireDot',
   'proto.hint.dragInsert',
   'proto.hint.marquee',
 ]);
@@ -4127,6 +4129,29 @@ export function WorkspaceScreen(props: {
         { label: t(locale, 'ctx.deleteWire'), hint: 'Del', onSelect: () => ed.deleteSelected() },
       ];
     }
+    // A dot's own (06 §6.6): a branch through it, pinning, taking it away.
+    if (at.t === 'dot') {
+      const dot = g.dots.get(at.id);
+      if (!dot) return [];
+      return [
+        {
+          label: t(locale, 'ctx.branch'),
+          // A pinned dot no wire goes through has no source to branch from.
+          disabled: g.sourceOf(at.id) === null,
+          onSelect: () => ed.branchFrom(at.id),
+        },
+        {
+          label: t(locale, dot.pinned ? 'ctx.unpinDot' : 'ctx.pinDot'),
+          onSelect: () => ed.switchDotPin(at.id),
+        },
+        {
+          label: t(locale, 'ctx.deleteDot'),
+          hint: 'Del',
+          separated: true,
+          onSelect: () => ed.deleteSelected(),
+        },
+      ];
+    }
     const n = g.nodes.get(at.id);
     if (!n) return [];
     const done = n.attrs.status === 'done';
@@ -4225,6 +4250,19 @@ export function WorkspaceScreen(props: {
         onSelect: () => setColorPick({ ids: ed.flagTargets(n.id), x: ctx?.x ?? 0, y: ctx?.y ?? 0 }),
       },
     );
+    // Two nodes chosen and more: the palette's lines of 06 §9.1, by this node.
+    if (ed.selected.length > 1) {
+      const line = (action: 'alignRow' | 'alignColumn' | 'distributeX' | 'distributeY') => ({
+        label: t(locale, `cmd.canvas.${action}` as const),
+        onSelect: () => ed.act(action),
+      });
+      items.push(
+        { ...line('alignRow'), separated: true },
+        line('alignColumn'),
+        line('distributeX'),
+        line('distributeY'),
+      );
+    }
     // 09 §4.6: its canonical path and a [[link]] to it, to the clipboard.
     if (treeById.has(n.id)) {
       items.push(

@@ -25,6 +25,7 @@ import {
   distribute,
   GRID_STEP,
   inSight,
+  lockAxis,
   SNAP_PX,
   type SnapMode,
   snapToGrid,
@@ -156,6 +157,7 @@ export type HintKey =
   | 'proto.hint.drag'
   | 'proto.hint.dragInsert'
   | 'proto.hint.wireDrag'
+  | 'proto.hint.wireDot'
   | 'proto.hint.marquee'
   | 'proto.hint.cut'
   | 'proto.hint.chain'
@@ -349,6 +351,8 @@ export type CanvasAction =
 export type MenuTarget =
   | { t: 'node'; id: string }
   | { t: 'wire'; from: string; to: string }
+  /** A dot on a wire (06 §6.6). */
+  | { t: 'dot'; id: string }
   | { t: 'empty' };
 
 export type MenuChoice =
@@ -423,6 +427,21 @@ interface Via {
   fresh: { wire: [string, string]; at: number } | null;
   /** The dots the new wire goes through, the branch's dot last. */
   route: string[];
+}
+
+/** A branch through a dot that is (06 §6.6): from `source`, the one source of the wires through it. */
+interface Branch {
+  source: string;
+  via: Via;
+}
+
+/**
+ * A wire drawn by hand over a dot (06 §6.6, ☑ Q-06-30). A wire through a
+ * dot comes from the dot's source (05 §8.1, §9.2), so the release makes the
+ * branch from that source through the dot to `to`: the wire's sources but it.
+ */
+interface DotEnd extends Branch {
+  to: string[];
 }
 
 interface Candidate {
@@ -508,6 +527,8 @@ type Mode =
       twoClick: boolean;
       /** A branch through a dot (06 §6.5 «б»): the dot and the new wire's route. */
       via: Via | null;
+      /** Over a dot, off the bubbles: what letting go there makes (06 §6.6). */
+      dot: DotEnd | null;
     }
   | {
       t: 'dot';
@@ -664,9 +685,12 @@ export class Editor {
     };
     view.interaction = () => {
       const h = this.hover;
-      const hover = this.mode.t === 'idle' && (h.t === 'node' || h.t === 'port') ? h.id : null;
-      const mark = this.mode.t === 'idle' ? this.markHover : null;
-      const dotHover = this.mode.t === 'idle' && h.t === 'dot' ? h.id : null;
+      const m = this.mode;
+      const hover = m.t === 'idle' && (h.t === 'node' || h.t === 'port') ? h.id : null;
+      const mark = m.t === 'idle' ? this.markHover : null;
+      let dotHover = m.t === 'idle' && h.t === 'dot' ? h.id : null;
+      // The dot a wire drawn is about to branch through (06 §6.6).
+      if (m.t === 'wire') dotHover = m.dot?.via.dot.id ?? null;
       const dotSelected = this.selectedDot;
       return {
         hover,
@@ -757,9 +781,40 @@ export class Editor {
     if (this.graph.nodes.has(id)) this.openName(id, false);
   }
 
-  /** The menu's «Удалить»: the selection, or the selected wire (Delete). */
+  /** The menu's «Удалить»: the selection, or the selected wire or dot (Delete). */
   deleteSelected(everywhere = false): void {
     this.deleteSelection(everywhere);
+  }
+
+  /**
+   * «Ветка…» of a dot's menu (06 §6.6): «Найти или создать» at the dot, what
+   * is chosen there wired from the dot's source through it, as `Shift` and a
+   * drag from the dot do; a new node goes below the dot.
+   */
+  branchFrom(id: string): void {
+    const branch = this.mode.t === 'idle' ? this.dotBranch(id) : null;
+    const at = this.view.dotAt(id);
+    if (!branch || !at) return;
+    const s = this.view.camera.toScreen(at.x, at.y);
+    const spot = this.freeSpot(at.x, at.y + PLACE_DOWN, radiusOf({ kind: 'note', key: false }));
+    this.openMenu(s.x, s.y, {
+      ax: spot.x,
+      ay: spot.y,
+      sources: [branch.source],
+      sibling: null,
+      atAnchor: true,
+      via: branch.via,
+    });
+  }
+
+  /** «Закрепить» or «Открепить» of a dot's menu and `Alt`+click on it (06 §6.6): one step of undo. */
+  switchDotPin(id: string): void {
+    const dot = this.graph.dots.get(id);
+    if (!dot || this.mode.t !== 'idle') return;
+    this.graph.transaction(
+      { key: dot.pinned ? 'proto.change.dot.unpin' : 'proto.change.dot.pin' },
+      (tx) => tx.putDot({ ...dot, pinned: !dot.pinned }),
+    );
   }
 
   /** Nothing selected: the panel's × closes it so (06, «P»). */
@@ -1228,14 +1283,22 @@ export class Editor {
       const { sx, sy } = this.local(e);
       const hit = this.hitTest(sx, sy);
       let at: MenuTarget = { t: 'empty' };
+      // What the menu is for is chosen, and only it: its «Удалить» takes that.
       if (hit.t === 'node' || hit.t === 'port') {
         if (!this.selection.has(hit.id)) this.select([hit.id]);
         else this.current = hit.id;
+        this.selectedDot = null;
         at = { t: 'node', id: hit.id };
       } else if (hit.t === 'wire') {
         this.select([]);
         this.selectedWire = [hit.from, hit.to];
+        this.selectedDot = null;
         at = { t: 'wire', from: hit.from, to: hit.to };
+      } else if (hit.t === 'dot') {
+        // A dot has a menu of its own (06 §6.6): a mouse does all its keys do.
+        this.select([]);
+        this.selectedDot = hit.id;
+        at = { t: 'dot', id: hit.id };
       }
       this.view.invalidate();
       this.events.contextMenu?.({ sx, sy, at });
@@ -1276,6 +1339,8 @@ export class Editor {
     );
     on(window, 'keyup', (e) => {
       this.held.delete(e.code);
+      // `Shift` let go: dragged bubbles go free at once (06 §3).
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.shiftChanged(e.shiftKey);
       if (e.code === 'Digit8') this.view.invalidate();
       if (e.code === 'KeyY' || e.code === 'KeyJ') this.strokeCursor();
     });
@@ -1404,9 +1469,12 @@ export class Editor {
         const w = this.view.camera.toWorld(sx, sy);
         m.ex = w.x;
         m.ey = w.y;
-        const hit = this.hitTest(sx, sy);
+        const hit = this.hitTest(sx, sy, true);
         const id = hit.t === 'node' || hit.t === 'port' ? hit.id : null;
         m.target = id && !m.sources.includes(id) ? id : null;
+        const dot = hit.t === 'dot' ? this.dotEnd(m, hit.id) : null;
+        if (!dot !== !m.dot) this.events.hint(dot ? 'proto.hint.wireDot' : 'proto.hint.wireDrag');
+        m.dot = dot;
         this.view.invalidate();
         return;
       }
@@ -1524,6 +1592,7 @@ export class Editor {
         target: null,
         twoClick: true,
         via: null,
+        dot: null,
       };
       this.events.hint('proto.hint.wireDrag');
       this.view.invalidate();
@@ -1574,14 +1643,8 @@ export class Editor {
       return;
     }
     if (hit.t === 'dot') {
-      const dot = this.graph.dots.get(hit.id);
       // `Alt`+click pins or unpins it (06 §6.6).
-      if (dot && e.altKey) {
-        this.graph.transaction(
-          { key: dot.pinned ? 'proto.change.dot.unpin' : 'proto.change.dot.pin' },
-          (tx) => tx.putDot({ ...dot, pinned: !dot.pinned }),
-        );
-      }
+      if (e.altKey) this.switchDotPin(hit.id);
       this.selectedDot = hit.id;
       this.selectedWire = null;
       this.selection.clear();
@@ -1658,6 +1721,7 @@ export class Editor {
         target: null,
         twoClick: false,
         via: null,
+        dot: null,
       };
       this.events.hint('proto.hint.wireDrag');
       return;
@@ -1684,6 +1748,7 @@ export class Editor {
           fresh: { wire: [hit.from, hit.to], at: at.piece },
           route: [...route.slice(0, at.piece), dot.id],
         },
+        dot: null,
       };
       this.events.hint('proto.hint.wireDrag');
       this.view.invalidate();
@@ -1697,21 +1762,21 @@ export class Editor {
       }
       if (m.shift) {
         // A new wire from a dot: from its source, through it (06 §6.6).
-        const [through] = this.graph.wiresThrough(hit.id);
-        if (!through) {
+        const branch = this.dotBranch(hit.id);
+        if (!branch) {
           this.mode = { t: 'idle' };
           return;
         }
-        const route = this.graph.route(through[0], through[1]);
         const w = this.view.camera.toWorld(sx, sy);
         this.mode = {
           t: 'wire',
-          sources: [through[0]],
+          sources: [branch.source],
           ex: w.x,
           ey: w.y,
           target: null,
           twoClick: false,
-          via: { dot, fresh: null, route: route.slice(0, route.indexOf(hit.id) + 1) },
+          via: branch.via,
+          dot: null,
         };
         this.events.hint('proto.hint.wireDrag');
         this.view.invalidate();
@@ -1793,24 +1858,58 @@ export class Editor {
 
   private dragTo(m: Extract<Mode, { t: 'drag' }>, sx: number, sy: number, e: PointerEvent) {
     m.client = { x: e.clientX, y: e.clientY };
-    const out = this.events.out ? this.elsewhere(e.clientX, e.clientY) : null;
+    this.placeDragged(m, sx, sy, e.shiftKey);
+    const single = m.ids.length === 1 ? m.ids[0] : undefined;
+    if (single === undefined) return;
+    // Shake: the node comes out of its chains, still on the cursor (06 §6.7).
+    const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    for (const s of samples.length > 0 ? samples : [e]) {
+      const p = this.local(s);
+      if (m.shaker?.feed(p.sx, p.sy, s.timeStamp)) this.shakeOut(m, single);
+    }
+    this.aimDrop(m, single);
+  }
+
+  /**
+   * `Shift` pressed or let go while bubbles are dragged (06 §3): they go
+   * along one axis or free at once, where the cursor is, not at its next move.
+   */
+  private shiftChanged(shift: boolean) {
+    const m = this.mode;
+    if (m.t !== 'drag') return;
+    this.placeDragged(m, this.pointer.sx, this.pointer.sy, shift);
+    const single = m.ids.length === 1 ? m.ids[0] : undefined;
+    if (single !== undefined) this.aimDrop(m, single);
+  }
+
+  /** The dragged bubbles where the cursor at (sx, sy) takes them; `shift` — along one axis. */
+  private placeDragged(m: Extract<Mode, { t: 'drag' }>, sx: number, sy: number, shift: boolean) {
+    const out = this.events.out ? this.elsewhere(m.client.x, m.client.y) : null;
     if (out !== m.out) {
       m.out = out;
       this.view.invalidate();
     }
     const w = this.view.camera.toWorld(sx, sy);
-    let dx = w.x - m.grabX;
-    let dy = w.y - m.grabY;
+    // `Shift` held: along the axis the drag went further along from the grab
+    // (06 §3, as Figma has it), asked at every move — pressed or let go
+    // halfway, it counts at once. Not for an appearance (`Alt+Ctrl+Shift`),
+    // nor over another canvas.
+    const lock =
+      shift && m.how !== 'appear' && !m.out ? lockAxis(w.x - m.grabX, w.y - m.grabY) : null;
+    let dx = lock ? lock.dx : w.x - m.grabX;
+    let dy = lock ? lock.dy : w.y - m.grabY;
+    const freeX = lock?.along !== 'y';
+    const freeY = lock?.along !== 'x';
     // The grabbed bubble snaps (06 §3): to its neighbours' centres or the
-    // grid, as «Настройки» say; `X` held — not now, nor over another canvas.
+    // grid, as «Настройки» say, along a free axis only; `X` held — not now,
+    // nor over another canvas.
     m.guides = { x: null, y: null };
     const lead = m.origin.get(m.lead);
     if (lead && !m.out && this.snap !== 'off' && !this.held.has('KeyX')) {
       const at = { x: lead.x + dx, y: lead.y + dy };
+      let g: { x: number; y: number; gx: number | null; gy: number | null };
       if (this.snap === 'grid') {
-        const g = snapToGrid(at);
-        dx += g.x - at.x;
-        dy += g.y - at.y;
+        g = { ...snapToGrid(at), gx: null, gy: null };
       } else {
         const moved = new Set(m.ids);
         const cam = this.view.camera;
@@ -1823,11 +1922,11 @@ export class Editor {
           // What is in sight pulls; a bubble off the screen does not (06 §3).
           if (inSight(p, seen)) others.push(p);
         }
-        const g = snapToNodes(at, others, SNAP_PX / cam.zoom);
-        dx += g.x - at.x;
-        dy += g.y - at.y;
-        m.guides = { x: g.gx, y: g.gy };
+        g = snapToNodes(at, others, SNAP_PX / cam.zoom);
       }
+      if (freeX) dx += g.x - at.x;
+      if (freeY) dy += g.y - at.y;
+      m.guides = { x: freeX ? g.gx : null, y: freeY ? g.gy : null };
     }
     for (const [id, o] of m.origin) {
       this.view.place(id, o.x + dx, o.y + dy);
@@ -1840,15 +1939,10 @@ export class Editor {
       }
     }
     this.updateInto(m, sx, sy);
-    const single = m.ids.length === 1 ? m.ids[0] : undefined;
-    if (single === undefined) return;
-    // Shake: the node comes out of its chains, still on the cursor (06 §6.7).
-    const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    for (const s of samples.length > 0 ? samples : [e]) {
-      const p = this.local(s);
-      if (m.shaker?.feed(p.sx, p.sy, s.timeStamp)) this.shakeOut(m, single);
-    }
-    // Over a folder's bubble or another canvas the drag goes there, not into a wire.
+  }
+
+  /** Over a folder's bubble or another canvas the drag goes there, not into a wire. */
+  private aimDrop(m: Extract<Mode, { t: 'drag' }>, single: string) {
     if (m.into || m.out || m.how === 'appear') m.candidate = null;
     else this.updateCandidate(m, single);
   }
@@ -2078,7 +2172,7 @@ export class Editor {
     const m = this.mode;
     if (m.t !== 'wire') return;
     this.mode = { t: 'idle' };
-    const hit = this.hitTest(sx, sy);
+    const hit = this.hitTest(sx, sy, true);
     const target = hit.t === 'node' || hit.t === 'port' ? hit.id : null;
     if (target && !m.sources.includes(target)) {
       const name = this.graph.nodes.get(target)?.name ?? '';
@@ -2095,6 +2189,14 @@ export class Editor {
       return;
     }
     if (target) {
+      this.afterGesture();
+      return;
+    }
+    // Released on a dot: the branch through it, or nothing — a note is never
+    // made on a dot (06 §6.6, ☑ Q-06-30).
+    if (hit.t === 'dot') {
+      const end = this.dotEnd(m, hit.id);
+      if (end) this.branchTo(end);
       this.afterGesture();
       return;
     }
@@ -2172,6 +2274,43 @@ export class Editor {
     this.selectedDot = this.graph.dots.has(dot.id) ? dot.id : null;
     this.events.change();
     this.view.invalidate();
+  }
+
+  /**
+   * A new wire through dot `id` (06 §6.6): from the source of the wires
+   * through it, along their route up to it. Null — none goes through it.
+   */
+  private dotBranch(id: string): Branch | null {
+    const dot = this.graph.dots.get(id);
+    const [through] = this.graph.wiresThrough(id);
+    if (!dot || !through) return null;
+    const route = this.graph.route(through[0], through[1]);
+    const via: Via = { dot, fresh: null, route: route.slice(0, route.indexOf(id) + 1) };
+    return { source: through[0], via };
+  }
+
+  /**
+   * What wire `m` let go on dot `id` makes (06 §6.6, ☑ Q-06-30): the branch
+   * from the dot's source to the wire's sources. Null — nothing: a branch
+   * drawn from a wire or a dot already, a dot no wire goes through, a wire
+   * from the dot's source alone.
+   */
+  private dotEnd(m: Extract<Mode, { t: 'wire' }>, id: string): DotEnd | null {
+    const branch = m.via ? null : this.dotBranch(id);
+    const to = branch ? m.sources.filter((s) => s !== branch.source) : [];
+    return branch && to.length > 0 ? { ...branch, to } : null;
+  }
+
+  /** The branch of a wire let go on a dot, one step of undo; there already — the toast (06 §6.1). */
+  private branchTo(end: DotEnd) {
+    const fresh = end.to.filter((s) => !this.graph.hasEdge(end.source, s));
+    const name = this.graph.nodes.get(end.source)?.name ?? '';
+    const made =
+      fresh.length > 0 &&
+      this.graph.transaction({ key: 'proto.change.connect', params: { name } }, (tx) => {
+        for (const s of fresh) this.wireUp(tx, [end.source], s, end.via);
+      });
+    if (!made) this.events.toast({ key: 'proto.toast.exists' });
   }
 
   /** A dragged dot under the hand (06 §6.6): drawn there, the graph untouched. */
@@ -2478,6 +2617,11 @@ export class Editor {
           this.events.change();
         }
         this.view.invalidate();
+        return;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        // Bubbles dragged go along one axis at once (06 §3), not at the next move.
+        if (!e.repeat) this.shiftChanged(e.shiftKey);
         return;
       case 'Period': {
         // `.` over a wire: a dot there (06 §6.6).
@@ -3248,8 +3392,9 @@ export class Editor {
   /**
    * Bubble body over port ring over wire over empty (06 §1.3). Body and port
    * are hexagons (ADR-0011): the hexagonal distance against the inradius.
+   * `end` — where a wire drawn by hand lands (06 §6.1): on a bubble first.
    */
-  private hitTest(sx: number, sy: number): Hit {
+  private hitTest(sx: number, sy: number, end = false): Hit {
     this.refreshIndex();
     const zoom = this.view.camera.zoom;
     const w = this.view.camera.toWorld(sx, sy);
@@ -3266,15 +3411,18 @@ export class Editor {
       const d = hexDist(w.x - p.x, w.y - p.y) * zoom;
       if (!best || d < best.d) best = { id: b.id, d, r: p.r };
     }
-    // A dot lies on its wires: it comes before them, and before a bubble's
-    // port ring and least hit area too — not before the body drawn (06 §6.6).
     const dot = this.dotHit(w.x, w.y, zoom);
     if (best) {
       const rs = best.r * zoom;
-      if (dot && best.d > rs * HEX_IN) return dot;
       const hitR = Math.max(rs * HEX_IN, MIN_HIT_PX);
       // A ghost has no ports: nothing is wired to it by hand (05 §8.5).
       const ghost = !!this.graph.nodes.get(best.id)?.ghostOf;
+      // A dot lies on its wires: it comes before them, and before a bubble's
+      // port ring and least hit area too — not before the body drawn (06
+      // §6.6). A wire's end lands on the bubble, ring and all, before a dot
+      // beside it (☑ Q-06-30).
+      const own = end ? hitR + (ghost ? 0 : PORT_RING(rs)) : rs * HEX_IN;
+      if (dot && best.d > own) return dot;
       if (best.d <= hitR) return { t: ghost ? 'ghost' : 'node', id: best.id };
       if (!ghost && best.d <= hitR + PORT_RING(rs)) {
         const p = this.view.nodeAt(best.id);
@@ -3357,22 +3505,14 @@ export class Editor {
     const straight = this.graph.wireShape === 'straight';
     if (m.t === 'wire') {
       const end = cam.toScreen(m.ex, m.ey);
-      for (const src of m.sources) {
-        const p = this.view.nodeAt(src);
-        if (!p) continue;
-        const tgt = m.target ? this.view.nodeAt(m.target) : null;
-        // A branch grows out of its dot (06 §6.5 «б»).
-        const dot = m.via ? (m.via.fresh ? m.via.dot : this.view.dotAt(m.via.dot.id)) : null;
-        const from = dot ? { x: dot.x, y: dot.y, r: -1 } : p;
-        const c = controls({
-          ax: from.x,
-          ay: from.y,
-          bx: tgt ? tgt.x : m.ex,
-          by: tgt ? tgt.y : m.ey,
-          ra: from.r + 1,
-          rb: tgt ? tgt.r + 1 : 0,
-          straight,
-        });
+      /** A wire being made, world points: from `a`, `ra` off its centre, to `b`, `rb` off. */
+      const pull = (
+        a: { x: number; y: number },
+        ra: number,
+        b: { x: number; y: number },
+        rb: number,
+      ) => {
+        const c = controls({ ax: a.x, ay: a.y, bx: b.x, by: b.y, ra, rb, straight });
         const q = { x: 0, y: 0 };
         for (let i = 0; i <= 16; i++) {
           pointAt(c, i / 16, q);
@@ -3381,6 +3521,25 @@ export class Editor {
           else g.lineTo(s.x, s.y);
         }
         g.stroke({ color: PAPER, width: 2 });
+      };
+      const on = m.dot ? this.view.dotAt(m.dot.via.dot.id) : null;
+      if (m.dot && on) {
+        // Let go on a dot, the wire is the branch from its source: drawn as
+        // it will run, from the dot to each source of the wire (06 §6.6).
+        for (const id of m.dot.to) {
+          const p = this.view.nodeAt(id);
+          if (p) pull(on, 0, p, p.r + 1);
+        }
+      } else {
+        const tgt = m.target ? this.view.nodeAt(m.target) : null;
+        // A branch grows out of its dot (06 §6.5 «б»).
+        const dot = m.via ? (m.via.fresh ? m.via.dot : this.view.dotAt(m.via.dot.id)) : null;
+        for (const src of m.sources) {
+          const p = this.view.nodeAt(src);
+          if (!p) continue;
+          const from = dot ? { x: dot.x, y: dot.y, r: -1 } : p;
+          pull(from, from.r + 1, tgt ?? { x: m.ex, y: m.ey }, tgt ? tgt.r + 1 : 0);
+        }
       }
       // A dot to be made shows where it will stand.
       if (m.via?.fresh) {
@@ -3391,7 +3550,8 @@ export class Editor {
         const s = screen(m.target);
         // 10 px out across the sides, as the selection's ring (ADR-0011).
         if (s) g.poly(hexCorners(s.x, s.y, s.r + 10 / HEX_IN)).stroke({ color: PAPER, width: 2 });
-      } else {
+      } else if (!m.dot) {
+        // Over a dot its own ring of the accent shows the end (decor.ts).
         g.circle(end.x, end.y, 3).fill(PAPER);
       }
     }

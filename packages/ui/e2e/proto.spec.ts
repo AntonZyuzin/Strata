@@ -17,6 +17,7 @@ const HINTS: MessageKey[] = [
   'proto.hint.drag',
   'proto.hint.dragInsert',
   'proto.hint.wireDrag',
+  'proto.hint.wireDot',
   'proto.hint.marquee',
   'proto.hint.cut',
   'proto.hint.map',
@@ -1171,6 +1172,73 @@ test.describe('gestures', () => {
     ).toBe(1);
   });
 
+  test('a wire let go on a dot is the branch from its source through it, never a note there (06 §6.6, ☑ Q-06-30)', async ({
+    page,
+  }) => {
+    await open(page);
+    const start = await counts(page);
+    const wire = await freeWire(page);
+    // A dot on A → B, `Alt`+click; then C, a note of its own.
+    await page.keyboard.down('Alt');
+    await page.mouse.click(wire.x, wire.y);
+    await page.keyboard.up('Alt');
+    const dot = await page.evaluate(({ from, to }) => {
+      const { graph, view } = window.__strataProto as Hook;
+      const [id] = graph.route(from, to);
+      const at = id ? view.dotAt(id) : null;
+      if (!id || !at) throw new Error('no dot');
+      return { id, ...(window.__e2e as Probe).screen(at.x, at.y) };
+    }, wire);
+    await page.keyboard.press('Escape');
+    const spot = await emptySpot(page, 60);
+    const c = await createNote(page, spot.x, spot.y, 'Узел');
+    await page.keyboard.press('Escape');
+    // From C's port ring below it (06 §1.3) to the dot.
+    const from = await screenOf(page, c);
+    const press = { x: from.x, y: from.y + Math.max(from.r, 12) + Math.max(8, 0.25 * from.r) / 2 };
+    const drawToDot = async () => {
+      await page.mouse.move(press.x, press.y);
+      await page.mouse.down();
+      await glide(page, press, dot);
+    };
+    const state = () =>
+      page.evaluate(
+        ({ from, to, c }) => {
+          const { graph } = window.__strataProto as Hook;
+          return {
+            branch: [...graph.route(from, c)],
+            wire: [...graph.route(from, to)],
+            wired: [graph.hasEdge(from, c), graph.hasEdge(c, from)],
+          };
+        },
+        { ...wire, c },
+      );
+    await drawToDot();
+    // Over the dot the status bar says what letting go makes.
+    await expect(page.locator('.proto-status .hint')).toHaveText(t('ru', 'proto.hint.wireDot'));
+    await page.mouse.up();
+    // A → C through the dot, as `Shift` and a drag from it would make; no note.
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    expect(await state()).toEqual({ branch: [dot.id], wire: [dot.id], wired: [true, false] });
+    expect(await counts(page)).toEqual({ nodes: start.nodes + 1, edges: start.edges + 1 });
+    const source = await page.evaluate(
+      (id) => (window.__strataProto as Hook).graph.nodes.get(id)?.name ?? '',
+      wire.from,
+    );
+    await expect(page.locator('.proto-status .last-step')).toContainText(`Соединить с «${source}»`);
+    // One step: undo takes the branch only, the dot stays on A → B.
+    await page.keyboard.press('Control+z');
+    expect(await state()).toEqual({ branch: [], wire: [dot.id], wired: [false, false] });
+    expect(await counts(page)).toEqual({ nodes: start.nodes + 1, edges: start.edges });
+    // Let go there again with the branch in place: the toast, nothing made.
+    await page.keyboard.press('Control+Shift+z');
+    await drawToDot();
+    await page.mouse.up();
+    await expect(page.locator('.toast', { hasText: 'Такая нить уже есть' })).toBeVisible();
+    await expect(page.locator('.name-input')).toHaveCount(0);
+    expect(await counts(page)).toEqual({ nodes: start.nodes + 1, edges: start.edges + 1 });
+  });
+
   test('a dragged bubble snaps to a neighbour’s centre, X held — not; Shift+A and Alt+A align and spread (06 §3, §9.1)', async ({
     page,
   }) => {
@@ -1262,6 +1330,86 @@ test.describe('gestures', () => {
       (p, q) => p - q,
     );
     expect(xs[1]).toBeCloseTo(((xs[0] ?? 0) + (xs[2] ?? 0)) / 2, 6);
+  });
+
+  test('Shift held while dragging: the bubble goes along one axis, snapping along it only; pressed or let go halfway, at once (06 §3)', async ({
+    page,
+  }) => {
+    await open(page);
+    const spot = await emptySpot(page, 120, 110);
+    // B 3 px below A's row: within the snapping's reach of it (06 §3).
+    const a = await createNote(page, spot.x - 50, spot.y, 'Опора');
+    await page.keyboard.press('Escape');
+    const b = await createNote(page, spot.x + 45, spot.y + 3, 'Груз');
+    await page.keyboard.press('Escape');
+    const world = (id: string) =>
+      page.evaluate((id) => {
+        const n = (window.__strataProto as Hook).graph.nodes.get(id);
+        return { x: n?.x as number, y: n?.y as number };
+      }, id);
+    const drawn = (id: string) =>
+      page.evaluate((id) => {
+        const p = (window.__strataProto as Hook).view.nodeAt(id);
+        return { x: p?.x as number, y: p?.y as number };
+      }, id);
+    // Where B stands once an undo's glide is over: drawn where the graph has it.
+    const still = async () => {
+      await expect
+        .poll(() =>
+          page.evaluate((id) => {
+            const { view, graph } = window.__strataProto as Hook;
+            const v = view.nodeAt(id);
+            const n = graph.nodes.get(id) as { x: number; y: number } | undefined;
+            return !!v && !!n && v.x === n.x && v.y === n.y;
+          }, b),
+        )
+        .toBe(true);
+      return screenOf(page, b);
+    };
+    const drag = async (by: { x: number; y: number }, keys: string[]) => {
+      const p = await still();
+      await page.mouse.move(p.x, p.y);
+      for (const k of keys) await page.keyboard.down(k);
+      await page.mouse.down();
+      await glide(page, p, { x: p.x + by.x, y: p.y + by.y });
+      await page.mouse.up();
+      for (const k of keys) await page.keyboard.up(k);
+    };
+    const zoom = await page.evaluate(() => (window.__strataProto as Hook).view.camera.zoom);
+    const was = await world(b);
+    expect(Math.abs(was.y - (await world(a)).y)).toBeLessThan(6 / zoom);
+    // Sideways with `Shift`: y stays to the last bit — neither moved nor
+    // snapped to A's row — and x goes with the cursor.
+    await drag({ x: 70, y: 4 }, ['Shift']);
+    let now = await world(b);
+    expect(now.y).toBe(was.y);
+    expect(now.x - was.x).toBeGreaterThan(60 / zoom);
+    await page.keyboard.press('Control+z');
+    // Up and down with `Shift`: x stays.
+    await drag({ x: 4, y: 70 }, ['Shift']);
+    now = await world(b);
+    expect(now.x).toBe(was.x);
+    expect(now.y - was.y).toBeGreaterThan(60 / zoom);
+    await page.keyboard.press('Control+z');
+    // Pressed halfway, it holds the axis at once, the cursor still; let go,
+    // it is free again. `X` held: no snapping, B is where the cursor takes it.
+    const p = await still();
+    await page.mouse.move(p.x, p.y);
+    await page.keyboard.down('x');
+    await page.mouse.down();
+    await glide(page, p, { x: p.x + 60, y: p.y + 30 });
+    expect((await drawn(b)).y).toBeCloseTo(was.y + 30 / zoom, 3);
+    await page.keyboard.down('Shift');
+    expect((await drawn(b)).y).toBe(was.y);
+    await page.keyboard.up('Shift');
+    expect((await drawn(b)).y).toBeCloseTo(was.y + 30 / zoom, 3);
+    await page.keyboard.down('Shift');
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('x');
+    now = await world(b);
+    expect(now.y).toBe(was.y);
+    expect(now.x).toBeCloseTo(was.x + 60 / zoom, 3);
   });
 
   test('a bubble an undo glides back is hit where it comes to rest, the cursor moving on the way (15 §4.1)', async ({

@@ -1732,9 +1732,9 @@ button:focus-visible {
   outline-offset: var(--u);
 }
 
-/* «Фон» (07 §7.4): one row of swatches 16:10 — «Как у пространства» on a
-   network that is not the root, the four presets, «Своя картинка…»; the
-   width in ch for the most cells, the same in both languages. */
+/* «Фон» (07 §7.4): one row of swatches 16:10 — «Как у пространства» in a
+   network's scope, the four presets, «Своя картинка…»; the width in ch for
+   the most cells, the same in both languages and both scopes. */
 .bg-palette {
   --bg-cell-w: 6ch;
   --bg-gap: calc(2 * var(--u));
@@ -1750,6 +1750,14 @@ button:focus-visible {
   outline: none;
 }
 
+/* Whose background, not on the root (☑ B5): «Эта папка» | «Всё
+   пространство», two equal segments across the palette's width. */
+.bg-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: calc(4 * var(--u)) calc(4 * var(--u)) 0;
+}
+
 /* «Точки» (07 §7.2): three equal segments across the palette's width, so
    the frame is the same in every language; a long name ends in «…». */
 .bg-dots {
@@ -1758,11 +1766,12 @@ button:focus-visible {
   padding: 0 calc(4 * var(--u)) calc(4 * var(--u));
 }
 
+.segmented.bg-scope label,
 .segmented.bg-dots label {
   min-width: 0;
 }
 
-.bg-dots-name {
+.bg-segment-name {
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
@@ -1776,13 +1785,17 @@ button:focus-visible {
   cursor: pointer;
 }
 
-/* The workspace's: the network has none of its own. */
+/* The workspace's: its swatch (`--bg-swatch`) under a hatch — the network
+   has none of its own. */
 .bg-cell.is-inherit {
-  background: repeating-linear-gradient(
-    135deg,
-    transparent 0 calc(3 * var(--u)),
-    var(--st-color-divider) 0 calc(4 * var(--u))
-  );
+  background-color: var(--st-color-surface-sunken);
+  background-image:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 calc(3 * var(--u)),
+      var(--st-color-divider) 0 calc(4 * var(--u))
+    ),
+    var(--bg-swatch, none);
 }
 
 /* One's own picture: a frame with a plus, chosen from the disk. */

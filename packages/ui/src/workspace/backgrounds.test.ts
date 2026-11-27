@@ -3,10 +3,13 @@ import {
   backgroundDots,
   backgroundKey,
   DOTS_DEFAULT,
+  groundOf,
+  paintGround,
   pictureBackground,
   pictureKey,
   presetBackground,
 } from './backgrounds';
+import type { Pane } from './panes';
 
 describe('a background’s picture and its dots (07 §7.1–7.2)', () => {
   it('keeps one picture whatever its dots: they lie over it, nothing is made again', () => {
@@ -36,5 +39,48 @@ describe('a background’s picture and its dots (07 §7.1–7.2)', () => {
     expect(backgroundDots(null)).toBe(DOTS_DEFAULT);
     expect(backgroundDots(presetBackground('dust', 0))).toBe(0);
     expect(presetBackground('dust').dots).toBe(DOTS_DEFAULT);
+  });
+});
+
+describe('a canvas’s ground (07 §7.4, ADR-0015)', () => {
+  it('is the network’s own, else the workspace’s, else «Туман»', () => {
+    const dusk = presetBackground('dusk');
+    const dust = presetBackground('dust');
+    expect(groundOf({ background: dust, workspace_background: dusk })).toBe(dust);
+    expect(groundOf({ workspace_background: dusk })).toBe(dusk);
+    expect(groundOf({})).toBeNull();
+    expect(groundOf(null)).toBeNull();
+  });
+
+  it('is painted once per picture: a canvas made active again fades nothing in', async () => {
+    const pictures: number[] = [];
+    const dots: number[] = [];
+    const view = {
+      background: { container: { visible: true } },
+      setBackgroundDots: (d: number) => dots.push(d),
+      setBackground: () => pictures.push(1),
+    };
+    const p = { view, ground: null } as unknown as Pane;
+    const asset = () => Promise.reject(new Error('no pictures here'));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // The readable mode's plain ground: no canvas of the page needed (07 §11.4).
+    paintGround(p, presetBackground('dusk'), true, asset);
+    await settle();
+    expect(pictures).toHaveLength(1);
+    // The same picture with other dots: the dots only.
+    paintGround(p, presetBackground('dusk', 0.8), true, asset);
+    await settle();
+    expect(pictures).toHaveLength(1);
+    expect(dots).toEqual([DOTS_DEFAULT, 0.8]);
+    // Another picture is painted.
+    paintGround(p, presetBackground('dust'), true, asset);
+    await settle();
+    expect(pictures).toHaveLength(2);
+    // Without the background layer (`&plain`) nothing is.
+    view.background.container.visible = false;
+    paintGround(p, presetBackground('depth'), true, asset);
+    await settle();
+    expect(pictures).toHaveLength(2);
+    expect(dots).toHaveLength(3);
   });
 });

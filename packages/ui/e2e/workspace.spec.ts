@@ -5972,6 +5972,23 @@ test.describe('a workspace on the core', () => {
     await expect
       .poll(async () => (await graphNow(page)).edges, { timeout: 15_000 })
       .toContain('Идеи→Цель');
+    // Esc lets the field go, the keys to the board's scene, the window stays.
+    // The note stays chosen there — Excalidraw's canvas takes the first
+    // click on a widget — so the next Esc is Excalidraw's, as after its own
+    // text; then nothing is chosen, and Esc closes the floating window (06 §13.2).
+    const busy = () => page.evaluate(() => window.__strataWs?.board?.busy());
+    await note.click();
+    await page.keyboard.press('Escape');
+    await expect(win.locator('.excalidraw')).toBeFocused();
+    await expect(win).toBeVisible();
+    expect(await busy()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(busy).toBe(false);
+    await expect(win).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
+    await open();
     // «To-do»: a first item, Enter adds the next, a tick.
     await win.getByRole('button', { name: 'To-do' }).click();
     const todo = win.locator('.board-widget[data-widget="todo"]');

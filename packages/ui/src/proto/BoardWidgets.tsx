@@ -36,6 +36,18 @@ function undoKeys(e: KeyboardEvent, undo: UndoManager): boolean {
   return true;
 }
 
+/**
+ * `Esc` in a widget's field (06 §13.2): the field lets go, the keys go to
+ * the board's scene; the next `Esc` is the board's — what is chosen goes,
+ * then the board. The field's own use of it (a composition) comes first.
+ */
+function leaveField(e: KeyboardEvent<HTMLElement>): boolean {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return false;
+  e.preventDefault();
+  e.currentTarget.closest<HTMLElement>('.excalidraw')?.focus();
+  return true;
+}
+
 /** Re-reads `read` when the document changes: another tab, an undo. */
 function useDoc<T>(doc: LoroDoc, read: () => T): T {
   const [value, setValue] = useState(read);
@@ -48,7 +60,7 @@ function useDoc<T>(doc: LoroDoc, read: () => T): T {
 /**
  * «Заметка» (ADR-0006 item 4): a short text on the board, Golos Text; what
  * is typed merges by character with what others type. The note's own
- * undo while the focus is in it.
+ * undo while the focus is in it; `Esc` leaves it for the board.
  */
 function NoteWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: UndoManager }) {
   const { doc, id } = props;
@@ -70,7 +82,7 @@ function NoteWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
-        undoKeys(e, props.undo);
+        if (!undoKeys(e, props.undo)) leaveField(e);
       }}
     />
   );
@@ -79,7 +91,8 @@ function NoteWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
 /**
  * «To-do» (ADR-0006 item 4, ☑ Q-15-9): simple ticks, not Strata's tasks.
  * `Enter` adds an item below, `Backspace` on an empty one removes it, the
- * arrows walk the items; the widget's own undo while the focus is in it.
+ * arrows walk the items, `Esc` leaves for the board; the widget's own undo
+ * while the focus is in it.
  */
 function TodoWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: UndoManager }) {
   const { doc, id, locale } = props;
@@ -91,7 +104,7 @@ function TodoWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
     );
   const key = (e: KeyboardEvent<HTMLInputElement>, i: number) => {
     e.stopPropagation();
-    if (undoKeys(e, props.undo)) return;
+    if (undoKeys(e, props.undo) || leaveField(e)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       addTodo(doc, id, i + 1);

@@ -4044,6 +4044,19 @@ export function WorkspaceScreen(props: {
         onSelect: () => setColorPick({ ids: ed.flagTargets(n.id), x: ctx?.x ?? 0, y: ctx?.y ?? 0 }),
       },
     );
+    // Two nodes chosen and more: the palette's lines of 06 §9.1, by this node.
+    if (ed.selected.length > 1) {
+      const line = (action: 'alignRow' | 'alignColumn' | 'distributeX' | 'distributeY') => ({
+        label: t(locale, `cmd.canvas.${action}` as const),
+        onSelect: () => ed.act(action),
+      });
+      items.push(
+        { ...line('alignRow'), separated: true },
+        line('alignColumn'),
+        line('distributeX'),
+        line('distributeY'),
+      );
+    }
     // 09 §4.6: its canonical path and a [[link]] to it, to the clipboard.
     if (treeById.has(n.id)) {
       items.push(

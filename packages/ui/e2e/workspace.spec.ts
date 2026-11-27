@@ -7385,6 +7385,123 @@ test.describe('a workspace on the core', () => {
     expect(await seen()).toEqual({ canvas: [[], []], core: [[], []], dots: [] });
   });
 
+  test('Shift held while dragging moves a bubble along one axis, the core keeps it; let go halfway, it is free at once (06 §3)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'По оси');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 200, c.y + 200, 'Опора');
+    await createNode(page, c.x + 420, c.y + 330, 'Тянем');
+    const id = await idOf(page, 'Тянем');
+    const placed = () =>
+      page.evaluate(async (id) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const n = ws.graph()?.nodes.get(id);
+        const views = (await ws.core.view(ws.net())).nodes as {
+          id: string;
+          x?: number;
+          y?: number;
+        }[];
+        const v = views.find((x) => x.id === id);
+        return {
+          canvas: n ? { x: n.x, y: n.y } : null,
+          core: v ? { x: v.x, y: v.y } : null,
+          zoom: ws.view.camera.zoom,
+        };
+      }, id);
+    const was = await placed();
+    // Sideways with `Shift`: y stays to the last bit, here and in the core.
+    const p = await at(page, 'Тянем');
+    await page.mouse.move(p.x, p.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(p.x + 12 * i, p.y + i);
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    const now = await placed();
+    expect(now.canvas?.y).toBe(was.canvas?.y);
+    expect((now.canvas?.x ?? 0) - (was.canvas?.x ?? 0)).toBeGreaterThan(100 / was.zoom);
+    expect(now.core).toEqual(now.canvas);
+    // `Shift` let go before the drop, the cursor still: free at once. `X`
+    // held: no snapping, it lands where the cursor took it.
+    const q = await at(page, 'Тянем');
+    await page.mouse.move(q.x, q.y);
+    await page.keyboard.down('x');
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(q.x - 6 * i, q.y + 2 * i);
+    await page.keyboard.up('Shift');
+    await page.mouse.up();
+    await page.keyboard.up('x');
+    const free = await placed();
+    expect(free.canvas?.x).toBeCloseTo((now.canvas?.x ?? 0) - 60 / was.zoom, 3);
+    expect(free.canvas?.y).toBeCloseTo((now.canvas?.y ?? 0) + 20 / was.zoom, 3);
+    expect(free.core).toEqual(free.canvas);
+  });
+
+  test("two nodes chosen: the node's menu has the palette's lines, «Выровнять в строку» is one step of undo (06 §9.1)", async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'В строку');
+    const c = await box(page, '.proto-canvas');
+    await createNode(page, c.x + 200, c.y + 200, 'Левый');
+    await createNode(page, c.x + 420, c.y + 330, 'Правый');
+    const ids = [await idOf(page, 'Левый'), await idOf(page, 'Правый')];
+    const where = () =>
+      page.evaluate(async (ids) => {
+        const ws = window.__strataWs as WsHook;
+        await ws.settled();
+        const g = ws.graph();
+        const views = (await ws.core.view(ws.net())).nodes as {
+          id: string;
+          x?: number;
+          y?: number;
+        }[];
+        return {
+          canvas: ids.map((id) => [g?.nodes.get(id)?.x, g?.nodes.get(id)?.y]),
+          core: ids.map((id) => {
+            const v = views.find((x) => x.id === id);
+            return [v?.x, v?.y];
+          }),
+        };
+      }, ids);
+    const before = await where();
+    const menu = page.locator('.context-menu');
+    const lines = [
+      'Выровнять в строку',
+      'Выровнять в столбец',
+      'Распределить по горизонтали',
+      'Распределить по вертикали',
+    ];
+    // One node chosen: none of them.
+    const r = await at(page, 'Правый');
+    await page.mouse.click(r.x, r.y, { button: 'right' });
+    await expect(menu).toBeVisible();
+    for (const name of lines) await expect(menu.getByRole('menuitem', { name })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    // Both chosen, the menu of «Правый»: the row through it.
+    const l = await at(page, 'Левый');
+    await page.mouse.click(l.x, l.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(r.x, r.y);
+    await page.keyboard.up('Shift');
+    await page.mouse.click(r.x, r.y, { button: 'right' });
+    for (const name of lines) await expect(menu.getByRole('menuitem', { name })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Выровнять в строку' }).click();
+    const row = [[before.canvas[0]?.[0], before.canvas[1]?.[1]], before.canvas[1]];
+    await expect.poll(async () => (await where()).canvas).toEqual(row);
+    expect((await where()).core).toEqual(row);
+    // One step of undo puts «Левый» back.
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await where()).canvas).toEqual(before.canvas);
+    expect((await where()).core).toEqual(before.canvas);
+  });
+
   test("a background: the workspace's on the root, a network's own, one's own picture; one step each (07 §7.4)", async ({
     page,
   }) => {

@@ -120,6 +120,7 @@ export const HELP: readonly HelpGroup[] = [
       row('help.arrange', ['A', '@drag']),
       row('help.align', ['Shift', 'A', '@drag']),
       row('help.distribute', ['Alt', 'A', '@drag']),
+      row('help.axis', ['Shift', '@drag']),
       row('help.noSnap', ['X', '@drag']),
     ],
   },

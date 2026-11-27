@@ -25,6 +25,7 @@ import {
   distribute,
   GRID_STEP,
   inSight,
+  lockAxis,
   SNAP_PX,
   type SnapMode,
   snapToGrid,
@@ -1255,6 +1256,8 @@ export class Editor {
     );
     on(window, 'keyup', (e) => {
       this.held.delete(e.code);
+      // `Shift` let go: dragged bubbles go free at once (06 §3).
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.shiftChanged(e.shiftKey);
       if (e.code === 'Digit8') this.view.invalidate();
       if (e.code === 'KeyY' || e.code === 'KeyJ') this.strokeCursor();
     });
@@ -1770,24 +1773,58 @@ export class Editor {
 
   private dragTo(m: Extract<Mode, { t: 'drag' }>, sx: number, sy: number, e: PointerEvent) {
     m.client = { x: e.clientX, y: e.clientY };
-    const out = this.events.out ? this.elsewhere(e.clientX, e.clientY) : null;
+    this.placeDragged(m, sx, sy, e.shiftKey);
+    const single = m.ids.length === 1 ? m.ids[0] : undefined;
+    if (single === undefined) return;
+    // Shake: the node comes out of its chains, still on the cursor (06 §6.7).
+    const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    for (const s of samples.length > 0 ? samples : [e]) {
+      const p = this.local(s);
+      if (m.shaker?.feed(p.sx, p.sy, s.timeStamp)) this.shakeOut(m, single);
+    }
+    this.aimDrop(m, single);
+  }
+
+  /**
+   * `Shift` pressed or let go while bubbles are dragged (06 §3): they go
+   * along one axis or free at once, where the cursor is, not at its next move.
+   */
+  private shiftChanged(shift: boolean) {
+    const m = this.mode;
+    if (m.t !== 'drag') return;
+    this.placeDragged(m, this.pointer.sx, this.pointer.sy, shift);
+    const single = m.ids.length === 1 ? m.ids[0] : undefined;
+    if (single !== undefined) this.aimDrop(m, single);
+  }
+
+  /** The dragged bubbles where the cursor at (sx, sy) takes them; `shift` — along one axis. */
+  private placeDragged(m: Extract<Mode, { t: 'drag' }>, sx: number, sy: number, shift: boolean) {
+    const out = this.events.out ? this.elsewhere(m.client.x, m.client.y) : null;
     if (out !== m.out) {
       m.out = out;
       this.view.invalidate();
     }
     const w = this.view.camera.toWorld(sx, sy);
-    let dx = w.x - m.grabX;
-    let dy = w.y - m.grabY;
+    // `Shift` held: along the axis the drag went further along from the grab
+    // (06 §3, as Figma has it), asked at every move — pressed or let go
+    // halfway, it counts at once. Not for an appearance (`Alt+Ctrl+Shift`),
+    // nor over another canvas.
+    const lock =
+      shift && m.how !== 'appear' && !m.out ? lockAxis(w.x - m.grabX, w.y - m.grabY) : null;
+    let dx = lock ? lock.dx : w.x - m.grabX;
+    let dy = lock ? lock.dy : w.y - m.grabY;
+    const freeX = lock?.along !== 'y';
+    const freeY = lock?.along !== 'x';
     // The grabbed bubble snaps (06 §3): to its neighbours' centres or the
-    // grid, as «Настройки» say; `X` held — not now, nor over another canvas.
+    // grid, as «Настройки» say, along a free axis only; `X` held — not now,
+    // nor over another canvas.
     m.guides = { x: null, y: null };
     const lead = m.origin.get(m.lead);
     if (lead && !m.out && this.snap !== 'off' && !this.held.has('KeyX')) {
       const at = { x: lead.x + dx, y: lead.y + dy };
+      let g: { x: number; y: number; gx: number | null; gy: number | null };
       if (this.snap === 'grid') {
-        const g = snapToGrid(at);
-        dx += g.x - at.x;
-        dy += g.y - at.y;
+        g = { ...snapToGrid(at), gx: null, gy: null };
       } else {
         const moved = new Set(m.ids);
         const cam = this.view.camera;
@@ -1800,11 +1837,11 @@ export class Editor {
           // What is in sight pulls; a bubble off the screen does not (06 §3).
           if (inSight(p, seen)) others.push(p);
         }
-        const g = snapToNodes(at, others, SNAP_PX / cam.zoom);
-        dx += g.x - at.x;
-        dy += g.y - at.y;
-        m.guides = { x: g.gx, y: g.gy };
+        g = snapToNodes(at, others, SNAP_PX / cam.zoom);
       }
+      if (freeX) dx += g.x - at.x;
+      if (freeY) dy += g.y - at.y;
+      m.guides = { x: freeX ? g.gx : null, y: freeY ? g.gy : null };
     }
     for (const [id, o] of m.origin) {
       this.view.place(id, o.x + dx, o.y + dy);
@@ -1817,15 +1854,10 @@ export class Editor {
       }
     }
     this.updateInto(m, sx, sy);
-    const single = m.ids.length === 1 ? m.ids[0] : undefined;
-    if (single === undefined) return;
-    // Shake: the node comes out of its chains, still on the cursor (06 §6.7).
-    const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    for (const s of samples.length > 0 ? samples : [e]) {
-      const p = this.local(s);
-      if (m.shaker?.feed(p.sx, p.sy, s.timeStamp)) this.shakeOut(m, single);
-    }
-    // Over a folder's bubble or another canvas the drag goes there, not into a wire.
+  }
+
+  /** Over a folder's bubble or another canvas the drag goes there, not into a wire. */
+  private aimDrop(m: Extract<Mode, { t: 'drag' }>, single: string) {
     if (m.into || m.out || m.how === 'appear') m.candidate = null;
     else this.updateCandidate(m, single);
   }
@@ -2448,6 +2480,11 @@ export class Editor {
           this.events.change();
         }
         this.view.invalidate();
+        return;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        // Bubbles dragged go along one axis at once (06 §3), not at the next move.
+        if (!e.repeat) this.shiftChanged(e.shiftKey);
         return;
       case 'Period': {
         // `.` over a wire: a dot there (06 §6.6).

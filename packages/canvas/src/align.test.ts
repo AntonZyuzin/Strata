@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { alignTo, distribute, GRID_STEP, inSight, snapToGrid, snapToNodes } from './align';
+import {
+  alignTo,
+  distribute,
+  GRID_STEP,
+  inSight,
+  lockAxis,
+  snapToGrid,
+  snapToNodes,
+} from './align';
 
 describe('snapping a dragged bubble (06 §3)', () => {
   it("snaps x and y each to the nearest neighbour's centre within reach", () => {
@@ -40,6 +48,25 @@ describe('snapping a dragged bubble (06 §3)', () => {
   it('snaps to the grid of the nudge and the dot grid', () => {
     expect(snapToGrid({ x: 37, y: -13 })).toEqual({ x: 2 * GRID_STEP, y: -GRID_STEP });
     expect(snapToGrid({ x: 11, y: 13 })).toEqual({ x: 0, y: GRID_STEP });
+  });
+});
+
+describe('a drag along one axis, Shift held (06 §3)', () => {
+  it('keeps the motion along the axis it went further along, either way', () => {
+    expect(lockAxis(40, 7)).toEqual({ dx: 40, dy: 0, along: 'x' });
+    expect(lockAxis(-40, 7)).toEqual({ dx: -40, dy: 0, along: 'x' });
+    expect(lockAxis(3, -25)).toEqual({ dx: 0, dy: -25, along: 'y' });
+    expect(lockAxis(-3, 25)).toEqual({ dx: 0, dy: 25, along: 'y' });
+  });
+
+  it('goes along x on a tie and when nothing moved yet', () => {
+    expect(lockAxis(12, -12)).toEqual({ dx: 12, dy: 0, along: 'x' });
+    expect(lockAxis(0, 0)).toEqual({ dx: 0, dy: 0, along: 'x' });
+  });
+
+  it('turns to the other axis as soon as the motion along it is the larger', () => {
+    expect(lockAxis(20, 19.9).along).toBe('x');
+    expect(lockAxis(20, 20.1).along).toBe('y');
   });
 });
 

@@ -64,6 +64,15 @@ export function inSight(p: { x: number; y: number; r: number }, seen: Seen): boo
   );
 }
 
+/**
+ * A drag with `Shift` held (06 §3, ☑ Q-06-28 as reviewed 2026-11-27): the
+ * motion from the grab along one axis only — the one it went further along,
+ * x on a tie; the other's motion is dropped. `along` — the axis it keeps.
+ */
+export function lockAxis(dx: number, dy: number): { dx: number; dy: number; along: 'x' | 'y' } {
+  return Math.abs(dx) >= Math.abs(dy) ? { dx, dy: 0, along: 'x' } : { dx: 0, dy, along: 'y' };
+}
+
 /** The point `p` snapped to the grid of `step`. */
 export function snapToGrid(
   p: { x: number; y: number },

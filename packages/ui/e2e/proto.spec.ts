@@ -1265,6 +1265,86 @@ test.describe('gestures', () => {
     expect(xs[1]).toBeCloseTo(((xs[0] ?? 0) + (xs[2] ?? 0)) / 2, 6);
   });
 
+  test('Shift held while dragging: the bubble goes along one axis, snapping along it only; pressed or let go halfway, at once (06 §3)', async ({
+    page,
+  }) => {
+    await open(page);
+    const spot = await emptySpot(page, 120, 110);
+    // B 3 px below A's row: within the snapping's reach of it (06 §3).
+    const a = await createNote(page, spot.x - 50, spot.y, 'Опора');
+    await page.keyboard.press('Escape');
+    const b = await createNote(page, spot.x + 45, spot.y + 3, 'Груз');
+    await page.keyboard.press('Escape');
+    const world = (id: string) =>
+      page.evaluate((id) => {
+        const n = (window.__strataProto as Hook).graph.nodes.get(id);
+        return { x: n?.x as number, y: n?.y as number };
+      }, id);
+    const drawn = (id: string) =>
+      page.evaluate((id) => {
+        const p = (window.__strataProto as Hook).view.nodeAt(id);
+        return { x: p?.x as number, y: p?.y as number };
+      }, id);
+    // Where B stands once an undo's glide is over: drawn where the graph has it.
+    const still = async () => {
+      await expect
+        .poll(() =>
+          page.evaluate((id) => {
+            const { view, graph } = window.__strataProto as Hook;
+            const v = view.nodeAt(id);
+            const n = graph.nodes.get(id) as { x: number; y: number } | undefined;
+            return !!v && !!n && v.x === n.x && v.y === n.y;
+          }, b),
+        )
+        .toBe(true);
+      return screenOf(page, b);
+    };
+    const drag = async (by: { x: number; y: number }, keys: string[]) => {
+      const p = await still();
+      await page.mouse.move(p.x, p.y);
+      for (const k of keys) await page.keyboard.down(k);
+      await page.mouse.down();
+      await glide(page, p, { x: p.x + by.x, y: p.y + by.y });
+      await page.mouse.up();
+      for (const k of keys) await page.keyboard.up(k);
+    };
+    const zoom = await page.evaluate(() => (window.__strataProto as Hook).view.camera.zoom);
+    const was = await world(b);
+    expect(Math.abs(was.y - (await world(a)).y)).toBeLessThan(6 / zoom);
+    // Sideways with `Shift`: y stays to the last bit — neither moved nor
+    // snapped to A's row — and x goes with the cursor.
+    await drag({ x: 70, y: 4 }, ['Shift']);
+    let now = await world(b);
+    expect(now.y).toBe(was.y);
+    expect(now.x - was.x).toBeGreaterThan(60 / zoom);
+    await page.keyboard.press('Control+z');
+    // Up and down with `Shift`: x stays.
+    await drag({ x: 4, y: 70 }, ['Shift']);
+    now = await world(b);
+    expect(now.x).toBe(was.x);
+    expect(now.y - was.y).toBeGreaterThan(60 / zoom);
+    await page.keyboard.press('Control+z');
+    // Pressed halfway, it holds the axis at once, the cursor still; let go,
+    // it is free again. `X` held: no snapping, B is where the cursor takes it.
+    const p = await still();
+    await page.mouse.move(p.x, p.y);
+    await page.keyboard.down('x');
+    await page.mouse.down();
+    await glide(page, p, { x: p.x + 60, y: p.y + 30 });
+    expect((await drawn(b)).y).toBeCloseTo(was.y + 30 / zoom, 3);
+    await page.keyboard.down('Shift');
+    expect((await drawn(b)).y).toBe(was.y);
+    await page.keyboard.up('Shift');
+    expect((await drawn(b)).y).toBeCloseTo(was.y + 30 / zoom, 3);
+    await page.keyboard.down('Shift');
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('x');
+    now = await world(b);
+    expect(now.y).toBe(was.y);
+    expect(now.x).toBeCloseTo(was.x + 60 / zoom, 3);
+  });
+
   test('a bubble an undo glides back is hit where it comes to rest, the cursor moving on the way (15 §4.1)', async ({
     page,
   }) => {

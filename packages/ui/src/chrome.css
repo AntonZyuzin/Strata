@@ -1157,7 +1157,7 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 
-.map-card-value:not(:has(.map-card-kind)) {
+.map-card-value:not(:has(.map-card-kind, .map-card-names)) {
   display: block;
 }
 
@@ -1165,6 +1165,26 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: calc(2 * var(--u));
+}
+
+/* «Входы» and «Выходы» (08 §6.2): the names cut with an ellipsis, those
+   past them counted on a plate «+N» that keeps its width. */
+.map-card-value:has(.map-card-names) {
+  gap: calc(4 * var(--u));
+}
+
+.map-card-names {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.map-card-rest {
+  flex: none;
+  padding: 0 calc(3 * var(--u));
+  background: var(--st-color-surface-sunken);
+  color: var(--st-color-text-muted);
 }
 
 .proto-top {

@@ -17,8 +17,8 @@ import {
 /**
  * A note's window (06 §13.1): a retro window with the editor of ADR-0007 on
  * the note's content document — beside its bubble, docked right or over the
- * canvas (06 §2.2). `Esc` gives the keyboard back to the canvas and leaves
- * the window open; × closes it.
+ * canvas (06 §2.2). `Esc` the editor has no use for (no selection to drop,
+ * no completion to close) is the window's: `onEscape`; × closes it.
  */
 export function NoteWindow(props: {
   locale: Locale;
@@ -88,8 +88,11 @@ export function NoteWindow(props: {
       className="window note-window"
       {...modeProps(props.mode ?? 'float', props.dock ?? null, float)}
       aria-label={t(locale, 'note.label', { name: title })}
+      // Its `Esc` from the title's buttons too: the canvas leaves it (06 §13.1).
+      data-keys="Escape"
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        // The editor has it first: a selection dropped is `Esc` used.
+        if (e.key === 'Escape' && !e.defaultPrevented) {
           e.stopPropagation();
           props.onEscape();
         }

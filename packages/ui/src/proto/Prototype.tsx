@@ -424,6 +424,19 @@ export function Prototype(props: {
   const contrast = p95 === null ? [] : sceneContrast(p95);
   const ratio = (v: number) => formatNumber(locale, v, v >= 10 ? 0 : 1);
 
+  /** A window's ×, or its `Esc`: what it wrote is kept, the keys go back to the canvas. */
+  const closeBoard = () => {
+    notes.current?.flush();
+    setBoard(null);
+    setBoardFocus(false);
+    host.current?.querySelector('canvas')?.focus();
+  };
+  const closeNote = () => {
+    notes.current?.flush();
+    setNote(null);
+    host.current?.querySelector('canvas')?.focus();
+  };
+
   const g = graph.current;
   const nodes: MenuNode[] = g
     ? [...g.nodes.values()].map((n) => ({ id: n.id, name: n.name, kind: n.kind }))
@@ -728,12 +741,9 @@ export function Prototype(props: {
               .__strataProto;
             if (debug) debug.board = handle;
           }}
-          onClose={() => {
-            notes.current?.flush();
-            setBoard(null);
-            setBoardFocus(false);
-            host.current?.querySelector('canvas')?.focus();
-          }}
+          // The prototype's windows float: `Esc` closes them (06 §13.1).
+          onEscape={closeBoard}
+          onClose={closeBoard}
         />
       ) : null}
       {note && notes.current ? (
@@ -744,12 +754,8 @@ export function Prototype(props: {
           doc={notes.current.doc(note.id)}
           at={note.at}
           onChange={(text) => notes.current?.changed(note.id, text)}
-          onEscape={() => host.current?.querySelector('canvas')?.focus()}
-          onClose={() => {
-            notes.current?.flush();
-            setNote(null);
-            host.current?.querySelector('canvas')?.focus();
-          }}
+          onEscape={closeNote}
+          onClose={closeNote}
         />
       ) : null}
       {name ? (

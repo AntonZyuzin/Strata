@@ -43,11 +43,14 @@ import { SHAKE_SWING_PX, ShakeDetector } from './shake';
 import {
   arrowStep,
   branchOf,
-  chainStep,
+  chosenCurrent,
+  currentAmong,
   type Dir,
-  siblingStep,
+  nearestTo,
+  pageStep,
   wiredStep,
   wireStep,
+  wiresFrom,
 } from './traverse';
 import { type CanvasView, NORMAL_WIRE } from './view';
 import type { WireStyle } from './wires';
@@ -581,6 +584,12 @@ export class Editor {
   readonly selection = new Set<string>();
   /** The overview at the canvas's bottom right, `O` (06 §10.3). */
   readonly minimap: Minimap;
+  /**
+   * The current node (06 §11): while anything is chosen, one of it — what
+   * `Enter`, `I`, `F2` act on, where the arrows, `PgUp` / `PgDn` and a new
+   * node start (`settleCurrent`, `currentChosen`). `Esc` and a click on the
+   * empty canvas keep it unchosen, for `P` alone to bring its panel back.
+   */
   current: string | null = null;
   wheelMode: WheelMode = /Mac/.test(navigator.platform) ? 'trackpad' : 'mouse';
   /** What a dragged bubble snaps to (06 §3), as «Настройки» say: its neighbours by default. */
@@ -675,8 +684,10 @@ export class Editor {
         // redraws it; asking the Chrome to read the core again would loop.
         if (e.type === 'look') return;
         this.indexDirty = true;
+        const before = this.selection.size;
         for (const id of this.selection) if (!graph.nodes.has(id)) this.selection.delete(id);
         if (this.current && !graph.nodes.has(this.current)) this.current = null;
+        if (this.selection.size < before) this.settleCurrent();
         if (this.selectedDot && !graph.dots.has(this.selectedDot)) this.selectedDot = null;
         this.events.change();
       }),
@@ -700,7 +711,7 @@ export class Editor {
   /**
    * Where a paste lands (06 §12.1, 13 §3.9), in world coordinates, or null
    * while a menu or input owns the keyboard: at the cursor over the canvas,
-   * else beside the current node, else mid-view.
+   * else beside the current node while it is chosen, else mid-view.
    */
   pasteSpot(): { x: number; y: number } | null {
     if (this.overlayOpen || this.mode.t !== 'idle') return null;
@@ -785,6 +796,12 @@ export class Editor {
   /** The selection, for a search to give back on `Esc` (09 §3.3). */
   get selected(): string[] {
     return [...this.selection];
+  }
+
+  /** The one node chosen, whose panel is open (06 §11); none or several — null. */
+  get chosen(): string | null {
+    const [id, more] = this.selection;
+    return id !== undefined && more === undefined ? id : null;
   }
 
   /** Selects a node the core made and keeps it in view, at the zoom one has (a template's copy). */
@@ -875,9 +892,11 @@ export class Editor {
       case 'deleteEverywhere':
         this.deleteSelection(true);
         return;
-      case 'rename':
-        if (this.current) this.openName(this.current, false);
+      case 'rename': {
+        const id = this.currentChosen();
+        if (id) this.openName(id, false);
         return;
+      }
       case 'fitAll':
         this.fitAll();
         return;
@@ -906,9 +925,11 @@ export class Editor {
       case 'up':
         this.events.up?.();
         return;
-      case 'open':
-        if (this.current) this.events.open?.(this.current);
+      case 'open': {
+        const id = this.currentChosen();
+        if (id) this.events.open?.(id);
         return;
+      }
       case 'zoomIn':
         zoom(1.25);
         return;
@@ -1531,7 +1552,9 @@ export class Editor {
         if (this.selection.has(hit.id)) this.selection.delete(hit.id);
         else this.selection.add(hit.id);
       } else this.select([hit.id]);
-      this.current = hit.id;
+      // The node clicked is the current one, unless `Ctrl` took it out (06 §11).
+      if (this.selection.has(hit.id)) this.current = hit.id;
+      else this.settleCurrent();
       this.selectedWire = null;
       this.events.change();
       this.view.invalidate();
@@ -2181,10 +2204,17 @@ export class Editor {
       .map((h) => h.id)
       .filter((id) => !this.graph.nodes.get(id)?.ghostOf);
     if (m.mode === 'set') this.selection.clear();
+    const added: GraphNode[] = [];
     for (const id of hits) {
       if (m.mode === 'sub') this.selection.delete(id);
-      else this.selection.add(id);
+      else if (!this.selection.has(id)) {
+        this.selection.add(id);
+        const n = this.graph.nodes.get(id);
+        if (n) added.push(n);
+      }
     }
+    // The band takes its nodes in at once: the last one is the nearest to the hand.
+    this.settleCurrent(nearestTo(this.view.camera.toWorld(m.sx1, m.sy1), added));
     this.afterGesture();
   }
 
@@ -2427,10 +2457,10 @@ export class Editor {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     // A button's `Enter`, a list's arrows, `Tab` on through the Chrome: the
     // focused control's own, not the canvas's too (06 §1.1).
-    if (takenByFocus(t, e.key, this.view.canvas)) return;
+    const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
+    if (takenByFocus(t, e.key, this.view.canvas, e.code, plain)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (!e.repeat) this.held.add(e.code);
-    const cam = this.view.camera;
     switch (e.code) {
       case 'Tab': {
         e.preventDefault();
@@ -2549,7 +2579,7 @@ export class Editor {
         if (mod || e.altKey) return;
         // `Shift+I` keeps the card of the node under the cursor, else of the current one (06 §4.4).
         if (e.shiftKey) {
-          const id = this.hoverNode() ?? this.current;
+          const id = this.hoverNode() ?? this.currentChosen();
           if (!id) return;
           e.preventDefault();
           this.endHoverCard();
@@ -2557,7 +2587,7 @@ export class Editor {
           return;
         }
         // `I` dives in as `Enter` does (06 §10.1).
-        if (!this.current) return;
+        if (!this.currentChosen()) return;
         e.preventDefault();
         this.act('open');
         return;
@@ -2580,12 +2610,14 @@ export class Editor {
         this.act('up');
         return;
       case 'Enter':
-      case 'NumpadEnter':
-        if (!this.current || e.altKey) return;
+      case 'NumpadEnter': {
+        const id = this.currentChosen();
+        if (!id || e.altKey) return;
         e.preventDefault();
         // 06 §13.1: `Shift+Enter` — over the canvas, `Ctrl+Enter` — docked right.
-        this.events.open?.(this.current, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
+        this.events.open?.(id, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
         return;
+      }
       case 'KeyG':
       case 'KeyF':
         if (mod) return;
@@ -2604,20 +2636,18 @@ export class Editor {
         return;
       case 'PageUp':
       case 'PageDown': {
-        if (mod || !this.current) return;
+        if (mod) return;
         e.preventDefault();
         const down = e.code === 'PageDown';
         // `Alt`: the outgoing or the incoming wire, again — the next (06 §6.1).
         if (e.altKey) {
-          if (!e.shiftKey) this.stepWire(this.current, down);
+          const id = wiresFrom(this.selection, this.current, this.selectedWire);
+          if (id && !e.shiftKey) this.stepWire(id, down);
           return;
         }
-        // Along the chain; with Shift — to the neighbours (06 §10.3).
-        this.step(
-          e.shiftKey
-            ? siblingStep(this.graph, this.current, down)
-            : chainStep(this.graph, this.current, !down),
-        );
+        // Along the chain; with Shift — to the neighbours; none chosen — the
+        // node in the middle of the view, as the arrows (06 §10.3).
+        this.step(pageStep(this.graph, this.currentChosen(), down, e.shiftKey, this.middle()));
         return;
       }
       case 'ArrowLeft':
@@ -2635,15 +2665,14 @@ export class Editor {
         }
         // To the nearest node that way (06 §10.3), with `Shift` — to a node wired
         // to this one (owner 2026-11-15; `Shift` panned before); none chosen —
-        // the one in the middle.
+        // the one in the middle of the view, not the current one left unchosen.
         e.preventDefault();
         const dir = ARROWS[e.code] ?? 'right';
-        const middle = cam.toWorld(this.seen() / 2, this.view.height / 2);
-        const from = this.current && this.graph.nodes.has(this.current) ? this.current : null;
+        const from = this.currentChosen();
         this.step(
           e.shiftKey && from
             ? wiredStep(this.graph, from, dir)
-            : arrowStep(this.graph, this.current, dir, middle),
+            : arrowStep(this.graph, from, dir, this.middle()),
         );
         return;
       }
@@ -2709,9 +2738,15 @@ export class Editor {
     });
   }
 
+  /**
+   * Where a new node, a paste or a palette goes (06 §5.4, §12.1): the cursor
+   * over the canvas, else the current node while it is chosen, else the
+   * middle of the view — after `Esc` too, not the node left unchosen.
+   */
   private anchorScreen(): { sx: number; sy: number } {
     if (this.pointer.inside) return { sx: this.pointer.sx, sy: this.pointer.sy };
-    const p = this.current ? this.view.nodeAt(this.current) : null;
+    const id = this.currentChosen();
+    const p = id ? this.view.nodeAt(id) : null;
     if (p) {
       const s = this.view.camera.toScreen(p.x, p.y);
       return { sx: s.x, sy: s.y };
@@ -2996,10 +3031,30 @@ export class Editor {
     const nodes = ids.filter((id) => !this.graph.nodes.get(id)?.ghostOf);
     this.selection.clear();
     for (const id of nodes) this.selection.add(id);
-    this.current = nodes.at(-1) ?? null;
+    // Chosen again (`Ctrl+A`, a search's matches), the current node stays.
+    this.settleCurrent(nodes.at(-1) ?? null);
     this.selectedWire = null;
     this.events.change();
     this.view.invalidate();
+  }
+
+  /**
+   * The current node among the chosen after a gesture changed them (06
+   * §11, `currentAmong`). `Esc` and a click on the empty canvas do not come
+   * here: they leave it unchosen, for `P`.
+   */
+  private settleCurrent(added: string | null = null): void {
+    this.current = currentAmong(this.selection, this.current, added);
+  }
+
+  /** The current node while it is chosen: what the keys act on and start from (06 §11). */
+  private currentChosen(): string | null {
+    return chosenCurrent(this.selection, this.current);
+  }
+
+  /** The middle of the canvas one sees, world units: the keys start there with none chosen. */
+  private middle(): { x: number; y: number } {
+    return this.view.camera.toWorld(this.seen() / 2, this.view.height / 2);
   }
 
   // ── Placement and camera ──────────────────────────────────────────

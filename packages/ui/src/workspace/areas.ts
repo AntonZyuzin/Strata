@@ -15,6 +15,14 @@ export interface Area {
 const WINDOWS = '.note-window, .board-window, .asset-window';
 const CONTROLS = 'button:not([disabled]), input, textarea, select, [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Where a content window takes the keys (06 §1.1): a note's editor, a
+ * board's scene, else the window itself — a viewer, a board still loading.
+ */
+export function windowKeys(w: Element): Element {
+  return w.querySelector('.cm-content') ?? w.querySelector('.excalidraw') ?? w;
+}
+
 /** The areas there are now, in reading order. */
 export function areasOf(screen: Element, canvas: HTMLElement | null): Area[] {
   const out: Area[] = [];
@@ -31,10 +39,7 @@ export function areasOf(screen: Element, canvas: HTMLElement | null): Area[] {
   if (canvas) out.push({ box: canvas, target: canvas });
   const path = screen.querySelector('.ws-path');
   add(path, path?.querySelector(CONTROLS));
-  for (const w of screen.querySelectorAll(WINDOWS)) {
-    // A note's editor; a board or a viewer takes the focus on its window.
-    add(w, w.querySelector('.cm-content') ?? w);
-  }
+  for (const w of screen.querySelectorAll(WINDOWS)) add(w, windowKeys(w));
   const panel = screen.querySelector('.ws-inspector');
   add(panel, panel?.querySelector(CONTROLS));
   return out;

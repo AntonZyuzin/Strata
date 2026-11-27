@@ -96,6 +96,12 @@ export interface BoardHandle {
   elements(): BoardElement[];
   /** Excalidraw's active tool. */
   activeTool(): string;
+  /**
+   * Excalidraw has a use for `Esc` (06 §13.2): something is selected, a
+   * text is being typed, a shape or a line is being drawn. Not busy, `Esc`
+   * leaves the board.
+   */
+  busy(): boolean;
   /** Ids of the files (images) the scene holds. */
   files(): string[];
   /**
@@ -324,6 +330,15 @@ export function BoardCanvas(props: {
           },
           elements: () => a.getSceneElements() as unknown as BoardElement[],
           activeTool: () => a.getAppState().activeTool.type,
+          busy: () => {
+            const st = a.getAppState();
+            return (
+              Object.values(st.selectedElementIds).some(Boolean) ||
+              st.editingTextElement !== null ||
+              st.newElement !== null ||
+              st.multiElement !== null
+            );
+          },
           files: () => Object.keys(a.getFiles()),
           view: (x, y, zoom, gesture = false) => {
             const st = a.getAppState();

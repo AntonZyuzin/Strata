@@ -67,6 +67,30 @@ describe('keys the focused control takes (06 §1.1)', () => {
     expect(takenByFocus(edge, 'Enter', canvas)).toBe(false);
   });
 
+  it('gives a control the keys it names, by their place on the keyboard (06 §17)', () => {
+    const row = add('<nav><button data-keys="F2 KeyC" data-focus>Арт</button></nav>');
+    expect(takenByFocus(row, 'F2', canvas, 'F2')).toBe(true);
+    // `C` in the Russian layout is still the row's colour.
+    expect(takenByFocus(row, 'с', canvas, 'KeyC')).toBe(true);
+    expect(takenByFocus(row, 'Enter', canvas, 'Enter')).toBe(true);
+    expect(takenByFocus(row, 'Delete', canvas, 'Delete')).toBe(false);
+    expect(takenByFocus(row, 'i', canvas, 'KeyI')).toBe(false);
+    // With a modifier the key is a shortcut, the canvas's: `Ctrl+C`, `Shift+C`.
+    expect(takenByFocus(row, 'c', canvas, 'KeyC', false)).toBe(false);
+    expect(takenByFocus(row, 'Enter', canvas, 'Enter', false)).toBe(true);
+    // From anything inside it too.
+    const inner = add('<div data-keys="F2"><span tabindex="-1" data-focus>Арт</span></div>');
+    expect(takenByFocus(inner, 'F2', canvas, 'F2')).toBe(true);
+    expect(takenByFocus(inner, 'Escape', canvas, 'Escape')).toBe(false);
+    // A content window's `Esc` is its own from its title's buttons (06 §13.1);
+    // the rest goes on to the canvas.
+    const tool = add(
+      '<section data-keys="Escape"><header><button data-focus>×</button></header></section>',
+    );
+    expect(takenByFocus(tool, 'Escape', canvas, 'Escape')).toBe(true);
+    expect(takenByFocus(tool, 'Delete', canvas, 'Delete')).toBe(false);
+  });
+
   it('gives Tab to any control, and nothing else to a plain one', () => {
     const plain = add('<section tabindex="-1" data-focus></section>');
     expect(takenByFocus(plain, 'Tab', canvas)).toBe(true);

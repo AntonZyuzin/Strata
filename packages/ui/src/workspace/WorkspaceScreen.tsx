@@ -51,6 +51,7 @@ import {
   type IconPreset,
   iconPresets,
   type MenuTarget,
+  type OpenAs,
   type Pixels,
   processBackdrop,
   type StyleParams,
@@ -104,7 +105,7 @@ import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
-import { areasOf, nextArea } from './areas';
+import { areasOf, nextArea, windowKeys } from './areas';
 import { BackgroundPalette } from './BackgroundPalette';
 import {
   backgroundDots,
@@ -206,14 +207,31 @@ interface Beside {
 interface WindowState {
   note: ({ id: string; doc: LoroDoc; at: Beside } & Moded) | null;
   board: ({ id: string; doc: LoroDoc } & Moded) | null;
-  /** An asset in its viewer (06 §13.4): its file's URL once loaded. */
+  /**
+   * An asset in its viewer (06 §13.4): the file it shows — its SHA-256 and
+   * type, as its node has them — and the file's URL once loaded.
+   */
   viewer:
-    | ({ id: string; type: Viewable; url: string | null; file: Blob | null; at: Beside } & Moded)
+    | ({
+        id: string;
+        type: Viewable;
+        sha: string;
+        mime: string;
+        url: string | null;
+        file: Blob | null;
+        at: Beside;
+      } & Moded)
     | null;
 }
 
 type WindowKind = keyof WindowState;
 const WINDOW_KINDS: readonly WindowKind[] = ['note', 'board', 'viewer'];
+const WINDOW_CLASS: Record<WindowKind, string> = {
+  note: '.note-window',
+  board: '.board-window',
+  viewer: '.asset-window',
+};
+/** Opens a window; the node's window open already takes the keys. */
 type OpenWindow = <K extends WindowKind>(kind: K, w: NonNullable<WindowState[K]>) => void;
 
 interface Toast {
@@ -1066,12 +1084,12 @@ export function WorkspaceScreen(props: {
         const y = hostEl.offsetTop + Math.max(8, Math.min(s.y - 120, v.height - 320));
         const at = { side, x, y } as const;
         if (type !== null && viewable(type)) {
+          // A file to view (assetType); the viewer reads it once open.
           const sha = n.attrs.asset;
-          openWindowRef.current('viewer', { id, type, url: null, file: null, at, ...mode });
-          if (!sha) return;
-          viewerFile(sha, n.attrs.mime ?? '')
-            .then((f) => setViewer((w) => (w?.id === id ? { ...w, ...f } : w)))
-            .catch(refused);
+          if (sha) {
+            const file = { sha, mime: n.attrs.mime ?? '', url: null, file: null };
+            openWindowRef.current('viewer', { id, type, ...file, at, ...mode });
+          }
           return;
         }
         d.doc(id).then((doc) => openWindowRef.current('note', { id, doc, at, ...mode }), refused);
@@ -1874,17 +1892,14 @@ export function WorkspaceScreen(props: {
           if (fresh) followLinks(activePane(panes.current), g, nv);
         })
         .catch(() => undefined);
-      const ed = editor.current;
-      const id = ed && ed.selection.size === 1 ? ed.current : null;
+      // The panel is the one node chosen's (06 §11).
+      const id = editor.current?.chosen ?? null;
       const ticket = ++asked;
       if (!id) {
         setDetails(null);
         return;
       }
-      const still = () => {
-        const now = editor.current;
-        return ticket === asked && now?.selection.size === 1 && now.selection.has(id);
-      };
+      const still = () => ticket === asked && editor.current?.chosen === id;
       void (sync.current?.settled() ?? Promise.resolve())
         .then(() => core.node(id))
         .then((d) => {
@@ -3082,6 +3097,27 @@ export function WorkspaceScreen(props: {
   const urlRef = useRef(urlOf);
   urlRef.current = urlOf;
 
+  // The viewer's file (06 §13.4), read for what it shows: when it opens and
+  // when its node gets another file.
+  const viewerId = viewer?.id;
+  const viewerSha = viewer?.sha;
+  const viewerMime = viewer?.mime;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by the file shown; the reader and the toast are the workspace's
+  useEffect(() => {
+    if (viewerId === undefined || viewerSha === undefined || viewerMime === undefined) return;
+    let live = true;
+    viewerFile(viewerSha, viewerMime)
+      .then((f) => {
+        if (live) setViewer((w) => (w?.id === viewerId ? { ...w, ...f } : w));
+      })
+      .catch((e: unknown) => {
+        if (live) failed(e);
+      });
+    return () => {
+      live = false;
+    };
+  }, [viewerId, viewerSha, viewerMime]);
+
   // The selected asset's file for the panel; a link's preview picture.
   useEffect(() => {
     // A link asset is a link whatever file it holds (assetType).
@@ -3243,11 +3279,19 @@ export function WorkspaceScreen(props: {
 
   /**
    * A layer chosen (owner, 2026-10-24: like Figma): the node selected on
-   * the canvas — in its own network, gone into first; `open` opens it too.
+   * the canvas — in its own network, gone into first; `open` opens it too,
+   * as `Enter` there would (06 §13.1).
    */
-  const selectLayer = async (id: string, open: boolean) => {
+  const selectLayer = async (id: string, open?: OpenAs) => {
     const item = tree.find((x) => x.id === id);
     if (!item) return;
+    // The row of the network on the canvas, where `F6` lands: it is open
+    // already, the keys go to it. Out to its parent and back in would load
+    // the canvas twice and leave the parent in the history (09 §6.1).
+    if (open && id === netRef.current && view3d === '2d') {
+      focusCanvas();
+      return;
+    }
     leaveRef.current();
     if (!item.parent) {
       await loadRef.current(id);
@@ -3255,7 +3299,7 @@ export function WorkspaceScreen(props: {
     }
     if (item.parent !== netRef.current) await loadRef.current(item.parent);
     editor.current?.focusNode(id);
-    if (open) eventsRef.current?.open?.(id);
+    if (open) eventsRef.current?.open?.(id, open);
   };
 
   /**
@@ -3293,6 +3337,26 @@ export function WorkspaceScreen(props: {
   const treeById = useMemo(() => new Map(tree.map((i) => [i.id, i])), [tree]);
   const nets = useMemo(() => childNetworks(tree), [tree]);
   const collator = useMemo(() => new Intl.Collator(locale), [locale]);
+
+  // The viewer's node got another file — replaced in its panel, or that
+  // undone (06 §13.4): the viewer shows the one the core's tree has; with
+  // nothing left to view large, it closes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on the tree's change only — a viewer just opened has the canvas's file, which the tree may not have yet
+  useEffect(() => {
+    const item = viewer ? treeById.get(viewer.id) : undefined;
+    if (!viewer || !item) return;
+    const mime = item.mime ?? '';
+    if (item.asset === viewer.sha && mime === viewer.mime) return;
+    const type = assetType(item);
+    if (item.asset && viewable(type)) {
+      const file = { type, sha: item.asset, mime, url: null, file: null };
+      setViewer((w) => (w?.id === item.id ? { ...w, ...file } : w));
+    } else {
+      setViewer(null);
+      setViewerFocus(false);
+      if (lastWindow.current === 'viewer') lastWindow.current = null;
+    }
+  }, [treeById]);
 
   // An entry path a step took away a placement from, or a network of, gives
   // way to the canonical path (05 §9.3).
@@ -3349,6 +3413,14 @@ export function WorkspaceScreen(props: {
     }
   };
   const openWindow: OpenWindow = (kind, w) => {
+    // Open already (06 §13.1): the keys go to it; `Enter` leaves its mode,
+    // `Shift+Enter` and `Ctrl+Enter` ask for theirs.
+    if (windowsNow[kind]?.id === w.id) {
+      if (w.mode !== 'float') setWindowMode(kind, w.mode);
+      focusWindow(kind);
+      lastWindow.current = kind;
+      return;
+    }
     (setters[kind] as Dispatch<SetStateAction<typeof w | null>>)(w);
     yieldTo(kind, w.mode);
     lastWindow.current = kind;
@@ -3378,10 +3450,22 @@ export function WorkspaceScreen(props: {
     if (windowsNow[kind]?.mode === 'full') setWindowMode(kind, 'back');
     void goNode(id, false);
   };
-  /** `Esc` in a window: the keys to the canvas; from over the canvas, back where it was. */
+  /**
+   * `Esc` its editor has no use for (06 §13.1, ☑ 2026-11-27): a floating
+   * window closes, a docked one gives the keys to the canvas, one over the
+   * canvas goes back where it was and keeps them.
+   */
   const escapeWindow = (kind: WindowKind) => {
-    if (windowsNow[kind]?.mode === 'full') setWindowMode(kind, 'back');
-    focusCanvas();
+    const mode = windowsNow[kind]?.mode;
+    if (mode === 'full') setWindowMode(kind, 'back');
+    else if (mode === 'float') closeWindow(kind);
+    else focusCanvas();
+  };
+  /** The keys to `kind`'s window: its editor, its scene, else itself. */
+  const focusWindow = (kind: WindowKind) => {
+    const w = host.current?.closest('.workspace')?.querySelector(WINDOW_CLASS[kind]);
+    const target = w ? windowKeys(w) : null;
+    if (target instanceof HTMLElement) target.focus();
   };
   const dockWidth = (width: number) => setDock(width);
   // The dock's width kept on the device once the edge rests (05 §13).
@@ -3584,6 +3668,7 @@ export function WorkspaceScreen(props: {
             setDetails(null);
             focusCanvas();
           },
+          toCanvas: focusCanvas,
           focus: (id) => {
             leaveRef.current();
             if (g.nodes.has(id)) {
@@ -3784,13 +3869,9 @@ export function WorkspaceScreen(props: {
       return true;
     }
     const type = item.kind === 'asset' ? assetType(item) : null;
-    if (type === null || !viewable(type)) return false;
-    openWindow('viewer', { id, type, url: null, file: null, at: place, ...float });
-    if (item.asset) {
-      viewerFile(item.asset, item.mime ?? '')
-        .then((f) => setViewer((w) => (w?.id === id ? { ...w, ...f } : w)))
-        .catch(failed);
-    }
+    if (type === null || !viewable(type) || !item.asset) return false;
+    const file = { sha: item.asset, mime: item.mime ?? '', url: null, file: null };
+    openWindow('viewer', { id, type, ...file, at: place, ...float });
     return true;
   };
 
@@ -4011,7 +4092,9 @@ export function WorkspaceScreen(props: {
     const n = g.nodes.get(at.id);
     if (!n) return [];
     const done = n.attrs.status === 'done';
-    const openable = ['network', 'project', 'note', 'board'].includes(n.kind);
+    const type = n.kind === 'asset' ? assetType(n.attrs) : null;
+    const openable =
+      ['network', 'project', 'note', 'board'].includes(n.kind) || (type !== null && viewable(type));
     const items: MenuEntry[] = [];
     if (openable) {
       items.push({
@@ -4207,7 +4290,7 @@ export function WorkspaceScreen(props: {
   const commandContext: CommandContext = {
     view: view3d === '2d' ? '2d' : '3d',
     selected: ed?.selection.size ?? 0,
-    current: ed && ed.selection.size === 1 ? ed.current : null,
+    current: ed?.chosen ?? null,
     canUndo,
     canRedo,
     canBack: navState.back,
@@ -4251,11 +4334,11 @@ export function WorkspaceScreen(props: {
     },
     // The node the panel shows, else the network on the canvas (09 §4.6).
     copyPath: () => {
-      const id = (ed && ed.selection.size === 1 ? ed.current : null) ?? net?.net;
+      const id = ed?.chosen ?? net?.net;
       if (id && treeById.has(id)) copy(pathText(pathTo(tree, id)));
     },
     copyLink: () => {
-      const id = (ed && ed.selection.size === 1 ? ed.current : null) ?? net?.net;
+      const id = ed?.chosen ?? net?.net;
       const name = id ? treeById.get(id)?.name : undefined;
       if (name !== undefined) copy(`[[${name}]]`);
     },
@@ -4424,8 +4507,9 @@ export function WorkspaceScreen(props: {
           current={net.net}
           selected={new Set(ed?.selection ?? [])}
           trash={trash ?? []}
-          onSelect={(id) => void selectLayer(id, false)}
-          onOpen={(id) => void selectLayer(id, true)}
+          onSelect={(id) => void selectLayer(id)}
+          onOpen={(id, as) => void selectLayer(id, as)}
+          onFiltered={(id) => void selectLayer(id).then(focusCanvas)}
           onRename={renameNode}
           onColor={(id, x, y) =>
             setColorPick({
@@ -4997,6 +5081,7 @@ export function WorkspaceScreen(props: {
             onPictureLink={pictureLink}
             onChange={() => undefined}
             onFocus={setBoardFocus}
+            onEscape={() => escapeWindow('board')}
             onReady={(handle) => {
               // For e2e: the scene of the open board.
               const hook = (window as unknown as { __strataWs?: Record<string, unknown> })

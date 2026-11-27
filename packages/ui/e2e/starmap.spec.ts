@@ -108,6 +108,15 @@ async function createNode(page: Page, x: number, y: number, name: string, kind?:
   await page.keyboard.press('Escape');
 }
 
+/**
+ * Node `name` chosen again by its row in «Ноды», the keys on the canvas:
+ * `createNode` left nothing chosen, and `Enter` opens only the chosen (06 §11).
+ */
+async function choose(page: Page, name: string) {
+  await page.locator('.ws-layers .layer-name', { hasText: name }).click();
+  await ws(page, 'focus');
+}
+
 async function toMap(page: Page) {
   await ws(page, 'settled');
   await ws(page, 'focus');
@@ -158,6 +167,7 @@ test.describe('the star map without 2D (04 S6, 08 §1.2)', () => {
     // «Проекты», a folder with «Плейтест» and «Диздок»; «Идея» at the root.
     await createNode(page, 500, 300, 'Проекты', 'Папка');
     await ws(page, 'settled');
+    await choose(page, 'Проекты');
     await page.keyboard.press('Enter');
     await expect(view).toHaveAttribute('data-depth', '2');
     await createNode(page, 640, 400, 'Плейтест');
@@ -349,6 +359,7 @@ test.describe('the star map without 2D (04 S6, 08 §1.2)', () => {
     const view = page.locator('.workspace');
     await createNode(page, 500, 300, 'Арт', 'Папка');
     await ws(page, 'settled');
+    await choose(page, 'Арт');
     await page.keyboard.press('Enter');
     await expect(view).toHaveAttribute('data-depth', '2');
     await createNode(page, 640, 400, 'Эскиз');

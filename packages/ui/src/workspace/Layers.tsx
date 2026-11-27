@@ -1,4 +1,5 @@
 import { hasCanvas, isFinal, type Placeable, type TrashItem, type TreeItem } from '@strata/backend';
+import type { OpenAs } from '@strata/canvas';
 import { people } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import type { SearchClient } from '@strata/search';
@@ -31,11 +32,13 @@ interface RowDrag {
  * itself is not a row — it is the whole board. A click selects
  * the node on the canvas (going into its network when needed), a double
  * click on its name renames it there, as in Figma (owner 2026-11-15), one
- * on its icon opens it; the triangle folds a branch. The filter on top keeps the
- * nodes whose names match, by the search engine (09 §2: typos and the other
- * layout too), with the way to each; `Enter` goes to the first, `Esc`
- * clears it. The trash is the panel's foot: «Корзина (N)» folds its rows,
- * «Очистить корзину» stands on its line (06 §12.4).
+ * on its icon opens it; the triangle folds a branch. A row's own keys (06
+ * §17): `Enter` opens as on the canvas, `F2` renames, `C` colours. The
+ * filter on top keeps the nodes whose names match, by the search engine
+ * (09 §2: typos and the other layout too), with the way to each; `Enter`
+ * goes to the first, `Esc` clears it. The trash is the panel's foot:
+ * «Корзина (N)» folds its rows, «Очистить корзину» stands on its line (06
+ * §12.4).
  */
 export function Layers(props: {
   locale: Locale;
@@ -45,7 +48,10 @@ export function Layers(props: {
   selected: ReadonlySet<string>;
   trash: TrashItem[];
   onSelect: (id: string) => void;
-  onOpen: (id: string) => void;
+  /** Opened, as `Enter` on the canvas opens it (06 §13.1): beside, docked or over the canvas. */
+  onOpen: (id: string, as: OpenAs) => void;
+  /** `Enter` in the filter chose a node: the keys go to the canvas, to work with it there. */
+  onFiltered: (id: string) => void;
   /** A name typed in the row: the node's new name, one step (05 §4.1). */
   onRename: (id: string, name: string) => void;
   /** «Цвет…» of a row, or `C` on it: the colour palette at (x, y), page px (06 §17). */
@@ -268,11 +274,19 @@ export function Layers(props: {
                   onDoubleClick={(e) => {
                     const onName = (e.target as Element).closest('.layer-label') !== null;
                     if (onName) setRenaming(it.id);
-                    else props.onOpen(it.id);
+                    else props.onOpen(it.id, 'float');
                   }}
+                  // The canvas leaves plain `F2` and `C` to the row (`takenByFocus`);
+                  // `Enter` is a button's.
+                  data-keys="F2 KeyC"
                   onKeyDown={(e) => {
-                    if (e.key === 'F2') setRenaming(it.id);
-                    else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    const mod = e.ctrlKey || e.metaKey;
+                    const plain = !mod && !e.altKey && !e.shiftKey;
+                    if (e.key === 'Enter' && !e.altKey) {
+                      // As on the canvas (06 §13.1): `Shift` — over it, `Ctrl` — docked right.
+                      props.onOpen(it.id, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
+                    } else if (e.key === 'F2' && plain) setRenaming(it.id);
+                    else if (e.code === 'KeyC' && plain) {
                       const r = e.currentTarget.getBoundingClientRect();
                       props.onColor(it.id, r.left + r.width / 2, r.bottom);
                     } else return;
@@ -327,7 +341,7 @@ export function Layers(props: {
           onChange={(e) => setFilter(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') setFilter('');
-            else if (e.key === 'Enter' && matches?.[0]) props.onSelect(matches[0]);
+            else if (e.key === 'Enter' && matches?.[0]) props.onFiltered(matches[0]);
             else return;
             e.preventDefault();
           }}
@@ -348,7 +362,11 @@ export function Layers(props: {
           y={menu.y}
           label={items.find((i) => i.id === menu.id)?.name || t(locale, 'note.untitled')}
           items={[
-            { label: t(locale, 'ctx.open'), hint: 'Enter', onSelect: () => props.onOpen(menu.id) },
+            {
+              label: t(locale, 'ctx.open'),
+              hint: 'Enter',
+              onSelect: () => props.onOpen(menu.id, 'float'),
+            },
             { label: t(locale, 'ctx.rename'), hint: 'F2', onSelect: () => setRenaming(menu.id) },
             {
               label: t(locale, 'ctx.color'),

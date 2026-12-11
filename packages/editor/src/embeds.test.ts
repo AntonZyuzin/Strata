@@ -172,6 +172,63 @@ describe('embed widgets', () => {
     ed.destroy();
   });
 
+  it('takes a new title of the same picture: another name or language', async () => {
+    const targets: Record<string, EmbedTarget | null> = {
+      'x.png': { id: 'n1', kind: 'asset', name: 'x.png', type: 'image', file: 'sha1', title: 'A' },
+    };
+    const src = fake(targets);
+    const { ed, parent } = await editorWith('a\n![[x.png]]\nb', src);
+    expect(parent.querySelector<HTMLElement>('.cm-st-embed-image')?.title).toBe('A');
+    targets['x.png'] = {
+      id: 'n1',
+      kind: 'asset',
+      name: 'x.png',
+      type: 'image',
+      file: 'sha1',
+      title: 'B',
+    };
+    src.tell();
+    await flush();
+    expect(parent.querySelector<HTMLElement>('.cm-st-embed-image')?.title).toBe('B');
+    ed.destroy();
+  });
+
+  it('opens the picture on a double click whose second press lands on text', async () => {
+    // The first press shows the line's source: the text may wrap anew under the pointer.
+    const src = fake({
+      'x.png': { id: 'n1', kind: 'asset', name: 'x.png', type: 'image', file: 'sha1' },
+    });
+    const { ed, parent } = await editorWith('a\n![[x.png]]\nb', src);
+    const box = parent.querySelector('.cm-st-embed-image');
+    const line = parent.querySelector('.cm-line');
+    // No focus or selection left by the tests before: happy-dom reports them mid-update.
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.getSelection()?.removeAllRanges();
+    box?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 }));
+    line?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 2 }));
+    line?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    expect(src.open).toHaveBeenCalledWith('x.png', expect.anything());
+    ed.destroy();
+  });
+
+  it('opens nothing on a double click on text after a press on a picture', async () => {
+    const src = fake({
+      'x.png': { id: 'n1', kind: 'asset', name: 'x.png', type: 'image', file: 'sha1' },
+    });
+    const { ed, parent } = await editorWith('a\n![[x.png]]\nb', src);
+    const box = parent.querySelector('.cm-st-embed-image');
+    const line = parent.querySelector('.cm-line');
+    // No focus or selection left by the tests before: happy-dom reports them mid-update.
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.getSelection()?.removeAllRanges();
+    box?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 }));
+    line?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 }));
+    line?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 2 }));
+    line?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    expect(src.open).not.toHaveBeenCalled();
+    ed.destroy();
+  });
+
   it('opens the picture on a double click on its box', async () => {
     const src = fake({
       'x.png': { id: 'n1', kind: 'asset', name: 'x.png', type: 'image', file: 'sha1' },

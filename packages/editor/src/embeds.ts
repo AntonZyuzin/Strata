@@ -402,6 +402,7 @@ class MediaWidget extends WidgetType {
       o.t.id === this.t.id &&
       o.t.file === this.t.file &&
       o.t.type === this.t.type &&
+      o.t.title === this.t.title &&
       o.ref.width === this.ref.width &&
       o.ref.height === this.ref.height &&
       o.ref.alt === this.ref.alt
@@ -457,10 +458,7 @@ class MediaWidget extends WidgetType {
       },
       () => broken(),
     );
-    box.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      this.source.open(this.link, box.getBoundingClientRect());
-    });
+    pressable(view, box, this.link, this.source);
     return box;
   }
 
@@ -494,11 +492,12 @@ class ChipWidget extends WidgetType {
       o.t.type === this.t.type &&
       o.t.name === this.t.name &&
       o.t.icon === this.t.icon &&
+      o.t.title === this.t.title &&
       o.ref.alt === this.ref.alt
     );
   }
 
-  override toDOM(): HTMLElement {
+  override toDOM(view: EditorView): HTMLElement {
     const chip = document.createElement('span');
     chip.className = 'cm-st-embed-chip';
     chip.dataset.type = this.t.type ?? '';
@@ -515,16 +514,43 @@ class ChipWidget extends WidgetType {
     name.className = 'cm-st-embed-name';
     name.textContent = this.ref.alt || this.t.name;
     chip.appendChild(name);
-    chip.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      this.source.open(this.link, chip.getBoundingClientRect());
-    });
+    pressable(view, chip, this.link, this.source);
     return chip;
   }
 
   override ignoreEvent(e: Event): boolean {
     return e.type !== 'mousedown';
   }
+}
+
+/**
+ * The embed a first press landed on, per editor. That press puts the cursor
+ * on the embed's line, its source shows and the text may wrap anew, so the
+ * second press of a double click can land on text: the double click still
+ * opens what the first press chose (06 §13.4).
+ */
+const pressed = new WeakMap<EditorView, { link: string; rect: DOMRect }>();
+
+/** A widget's double click opens its embed; its first press is remembered. */
+function pressable(view: EditorView, el: HTMLElement, link: string, source: EmbedSource): void {
+  el.addEventListener('mousedown', (e) => {
+    if (e.detail <= 1) pressed.set(view, { link, rect: placeOf(el) });
+  });
+  el.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    pressed.delete(view);
+    source.open(link, placeOf(el));
+  });
+}
+
+/**
+ * Where an embed is, for its viewer: its own top and height across the
+ * editor's width, so the viewer opens beside the text, not over it.
+ */
+function placeOf(el: HTMLElement): DOMRect {
+  const own = el.getBoundingClientRect();
+  const ed = el.closest('.cm-editor')?.getBoundingClientRect();
+  return ed ? new DOMRect(ed.left, own.top, ed.width, own.height) : own;
 }
 
 /** Files dropped or pasted become assets; one dispatch — one step of undo. */
@@ -557,6 +583,21 @@ async function insertFiles(
 
 function fileHandlers(source: EmbedSource) {
   return EditorView.domEventHandlers({
+    mousedown(e, view) {
+      // A first press off the embeds forgets the one pressed before.
+      const on =
+        e.target instanceof Element && e.target.closest('.cm-st-embed-box, .cm-st-embed-chip');
+      if (e.detail <= 1 && !on) pressed.delete(view);
+      return false;
+    },
+    dblclick(e, view) {
+      const p = pressed.get(view);
+      if (!p) return false;
+      pressed.delete(view);
+      e.preventDefault();
+      source.open(p.link, p.rect);
+      return true;
+    },
     drop(e, view) {
       const files = [...(e.dataTransfer?.files ?? [])];
       if (files.length === 0) return false;

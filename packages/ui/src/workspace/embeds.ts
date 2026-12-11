@@ -34,9 +34,13 @@ export class NoteResolver implements EmbedSource {
     this.deps = deps;
   }
 
+  /** The last answer about `link`; asked again once per `reset`, the old one stays meanwhile. */
   target(link: string): EmbedTarget | null | undefined {
-    if (this.cache.has(link)) return this.cache.get(link);
-    if (this.asked.has(link)) return undefined;
+    if (!this.asked.has(link)) this.ask(link);
+    return this.cache.get(link);
+  }
+
+  private ask(link: string): void {
     this.asked.add(link);
     const gen = this.generation;
     this.deps.linkTargets(this.deps.note, link).then(
@@ -44,16 +48,20 @@ export class NoteResolver implements EmbedSource {
         if (gen !== this.generation) return;
         const id = r.chosen ?? r.targets[0]?.id;
         const item = id === undefined ? undefined : this.deps.item(id);
-        this.cache.set(link, item ? this.toTarget(item) : null);
-        this.notify();
+        this.keep(link, item ? this.toTarget(item) : null);
       },
       () => {
         if (gen !== this.generation) return;
-        this.cache.set(link, null);
-        this.notify();
+        this.keep(link, null);
       },
     );
-    return undefined;
+  }
+
+  /** A notice only for a new answer: the same one again redraws nothing. */
+  private keep(link: string, t: EmbedTarget | null): void {
+    const was = this.cache.get(link);
+    this.cache.set(link, t);
+    if (was === undefined || !same(was, t)) this.notify();
   }
 
   async url(link: string): Promise<string> {
@@ -81,10 +89,13 @@ export class NoteResolver implements EmbedSource {
     };
   }
 
-  /** Forgets every answer: a wire, the tree or the text changed. */
+  /**
+   * A wire, the tree or the text changed: every link is asked again when
+   * next shown. The old answers stay until the new ones come, so a picture
+   * does not blink or change the text's height meanwhile.
+   */
   reset(): void {
     this.generation++;
-    this.cache.clear();
     this.asked.clear();
     this.notify();
   }
@@ -127,6 +138,19 @@ export class NoteResolver implements EmbedSource {
       for (const cb of [...this.listeners]) cb();
     });
   }
+}
+
+function same(a: EmbedTarget | null, b: EmbedTarget | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.id === b.id &&
+    a.kind === b.kind &&
+    a.name === b.name &&
+    a.type === b.type &&
+    a.file === b.file &&
+    a.title === b.title &&
+    a.icon === b.icon
+  );
 }
 
 const EXTS: Record<string, string> = {

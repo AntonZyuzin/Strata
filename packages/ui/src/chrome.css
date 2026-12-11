@@ -545,6 +545,61 @@ button:focus-visible {
   box-shadow: var(--st-bevel-sunken);
 }
 
+/* Assets inside a note's text (13 §2.5): a picture or player under its line,
+   a chip for a PDF, a file or a link; a ghost stays dimmed text. */
+.cm-st-embed-box {
+  /* Sides as CodeMirror's `.cm-line` (0 2px 0 6px): the picture starts where the text does. */
+  padding: calc(2 * var(--u)) 2px calc(2 * var(--u)) 6px;
+  line-height: 0;
+}
+
+.cm-st-embed-box img,
+.cm-st-embed-box video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.cm-st-embed-box audio {
+  display: block;
+  max-width: 100%;
+}
+
+.cm-st-embed-broken {
+  outline: var(--u) dashed var(--st-color-frame);
+}
+
+.cm-st-embed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(2 * var(--u));
+  max-width: 100%;
+  padding: 0 calc(3 * var(--u));
+  vertical-align: bottom;
+  border: var(--u) solid var(--st-color-frame);
+  background: var(--st-color-surface-raised);
+  box-shadow: var(--st-bevel-raised);
+}
+
+.cm-st-embed-icon {
+  flex: none;
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  background: var(--glyph) center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
+
+.cm-st-embed-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-st-embed-ghost {
+  color: var(--st-color-text-muted);
+}
+
 /* A floating window's edges and corners size it, its title plate moves it
    (06 §2.2): bands of 6u astride the frame, corners of 10u. */
 .window-grip {

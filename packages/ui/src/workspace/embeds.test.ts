@@ -310,9 +310,50 @@ describe('NoteResolver', () => {
     r.edited(10);
     vi.advanceTimersByTime(5);
     r.edited(10);
-    expect(r.target('x.png')).toBeTruthy();
+    r.target('x.png');
+    expect(deps.linkTargets).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(10);
-    expect(r.target('x.png')).toBeUndefined();
+    // Asked again; the old answer stays until the new one comes.
+    expect(r.target('x.png')).toBeTruthy();
+    expect(deps.linkTargets).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the old answer until a new one comes', async () => {
+    const next = deferred();
+    const deps = makeDeps({
+      linkTargets: vi
+        .fn<ResolverDeps['linkTargets']>()
+        .mockResolvedValueOnce(answer('a1'))
+        .mockReturnValueOnce(next.promise),
+      item: vi.fn((id: string) => asset({ id })) as unknown as ResolverDeps['item'],
+    });
+    const r = new NoteResolver(deps);
+    r.target('x.png');
+    await flush();
+    r.reset();
+    // A picture does not blink while its link is asked again.
+    expect(r.target('x.png')).toMatchObject({ id: 'a1' });
+    next.resolve(answer('a2'));
+    await flush();
+    expect(r.target('x.png')).toMatchObject({ id: 'a2' });
+  });
+
+  it('does not notice an answer that did not change', async () => {
+    const deps = makeDeps({
+      linkTargets: vi.fn(async () => answer('a1')),
+      item: vi.fn(() => asset()) as unknown as ResolverDeps['item'],
+    });
+    const r = new NoteResolver(deps);
+    r.target('x.png');
+    await flush();
+    r.reset();
+    await flush();
+    const sub = vi.fn();
+    r.subscribe(sub);
+    r.target('x.png');
+    await flush();
+    expect(deps.linkTargets).toHaveBeenCalledTimes(2);
+    expect(sub).not.toHaveBeenCalled();
   });
 
   it('stops after dispose', async () => {

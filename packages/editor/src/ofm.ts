@@ -162,3 +162,14 @@ export function wikiTargets(text: string): WikiTarget[] {
   }
   return out;
 }
+
+/**
+ * An embed's size as Obsidian writes it (13 §2.5): `300` — the width,
+ * `640x480` — width and height, CSS px. Anything else is no size.
+ */
+export function sizeOf(s: string): { width: number; height?: number } | null {
+  const m = /^\s*([1-9]\d*)(?:\s*x\s*([1-9]\d*))?\s*$/.exec(s);
+  if (!m) return null;
+  const width = Number(m[1]);
+  return m[2] === undefined ? { width } : { width, height: Number(m[2]) };
+}

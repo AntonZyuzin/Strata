@@ -7,6 +7,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
+import { sizeOf } from './ofm';
 
 /**
  * Live preview (ADR-0007 item 3): the syntax of Markdown and OFM is hidden
@@ -46,7 +47,7 @@ const STYLED: Record<string, string> = {
 };
 
 /** Lines that hold a selection end or the cursor: their syntax shows. */
-function activeLines(state: EditorState): Set<number> {
+export function activeLines(state: EditorState): Set<number> {
   const out = new Set<number>();
   for (const r of state.selection.ranges) {
     const a = state.doc.lineAt(r.from).number;
@@ -87,7 +88,13 @@ export function previewDecorations(view: EditorView): DecorationSet {
         ) {
           const target = node.node.getChild('WikiLinkTarget');
           const alias = node.node.getChild('WikiLinkAlias');
-          if (target && alias) decos.push(hide.range(target.from, alias.from));
+          if (target && alias && name === 'Embed' && sizeOf(state.sliceDoc(alias.from, alias.to))) {
+            // `![[x.png|300]]`: the size is no text to show, the target is;
+            // `\|` of a table cell goes with it.
+            const end =
+              state.sliceDoc(target.to - 1, target.to) === '\\' ? target.to - 1 : target.to;
+            decos.push(hide.range(end, alias.to));
+          } else if (target && alias) decos.push(hide.range(target.from, alias.from));
         }
         const cls = STYLED[name];
         if (cls && node.to > node.from) decos.push(mark(cls).range(node.from, node.to));

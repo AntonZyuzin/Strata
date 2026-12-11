@@ -13,6 +13,7 @@ import {
 } from '@codemirror/view';
 import { LoroSyncPlugin, LoroUndoPlugin, redo, undo } from 'loro-codemirror';
 import { type LoroDoc, type LoroText, UndoManager } from 'loro-crdt';
+import { type EmbedSource, noteEmbeds } from './embeds';
 import { ofm } from './ofm';
 import { livePreview } from './preview';
 
@@ -35,6 +36,8 @@ export interface NoteEditorOptions {
   placeholder?: string;
   /** Called after each change of the text with its new value. */
   onChange?: (text: string) => void;
+  /** What the text's embeds name (13 §2.5): pictures and players in the text, files dropped in. */
+  embeds?: EmbedSource | undefined;
 }
 
 /** Fonts and colours from the tokens (07 §3.2: Golos Text for text, JetBrains Mono for code). */
@@ -116,12 +119,17 @@ export interface NoteEditor {
   destroy(): void;
 }
 
-export function noteExtensions(doc: LoroDoc, undoManager: UndoManager): Extension[] {
+export function noteExtensions(
+  doc: LoroDoc,
+  undoManager: UndoManager,
+  embeds?: EmbedSource,
+): Extension[] {
   return [
     // Lines split on `\n` only: a `\r` of a file with mixed line breaks stays text (source.ts).
     EditorState.lineSeparator.of('\n'),
     markdown({ base: markdownLanguage, extensions: ofm }),
     livePreview,
+    embeds ? noteEmbeds(embeds) : [],
     EditorView.lineWrapping,
     drawSelection(),
     selectedText,
@@ -141,7 +149,7 @@ export function noteExtensions(doc: LoroDoc, undoManager: UndoManager): Extensio
 export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
   // Undo of one's own edits: 100 steps, merged within 1000 ms (10 §9.2).
   const undoManager = new UndoManager(o.doc, { maxUndoSteps: 100, mergeInterval: 1000 });
-  const extensions = noteExtensions(o.doc, undoManager);
+  const extensions = noteExtensions(o.doc, undoManager, o.embeds);
   if (o.placeholder) extensions.push(placeholder(o.placeholder));
   if (o.onChange) {
     const cb = o.onChange;

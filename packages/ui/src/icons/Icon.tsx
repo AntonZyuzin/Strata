@@ -155,6 +155,11 @@ export function nodeIcon(kind: NodeKind, attrs: NodeAttrs = {}, open = false): I
   return kind;
 }
 
+/** An icon's picture as a URL, for DOM drawn outside React (a note's embed chips). */
+export function iconSrc(name: IconName): string {
+  return FILES[fileOf(name)];
+}
+
 /** The file a node shows on the canvas: a key of `nodeIconImages` (view.iconKey). */
 export function nodeIconFile(kind: NodeKind, attrs: NodeAttrs = {}): string {
   return fileOf(nodeIcon(kind, attrs));

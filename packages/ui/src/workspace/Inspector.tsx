@@ -12,7 +12,7 @@ import {
   type TaskRow,
 } from '@strata/backend';
 import { glyphUrl, people as palette } from '@strata/design-tokens';
-import { createNoteEditor } from '@strata/editor';
+import { createNoteEditor, type EmbedSource } from '@strata/editor';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { type CSSProperties, Fragment, useEffect, useRef, useState } from 'react';
@@ -41,6 +41,8 @@ export interface InspectorActions {
   addPerson(name: string): Promise<string>;
   /** The node's own content document: its description, a note's text, a list's items. */
   content(): Promise<LoroDoc | null>;
+  /** What a note's embeds name (13 §2.5); none — its text shows them as text. */
+  embeds?: EmbedSource | undefined;
   /** A list's ticked items of all, as its panel shows them now: the bubble follows. */
   count(c: { done: number; total: number }): void;
   /** An asset's file: stored, its type kept. */
@@ -174,10 +176,16 @@ function Title(props: { locale: Locale; name: string; onRename: (name: string) =
  * The Markdown editor of ADR-0007 on the node's content document. `Esc` the
  * editor has no use for (no selection to drop) leaves it: `onEscape`.
  */
-function Description(props: { load: () => Promise<LoroDoc | null>; onEscape: () => void }) {
+function Description(props: {
+  load: () => Promise<LoroDoc | null>;
+  embeds?: EmbedSource | undefined;
+  onEscape: () => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const load = useRef(props.load);
   load.current = props.load;
+  const embeds = useRef(props.embeds);
+  embeds.current = props.embeds;
   const leave = useRef(props.onEscape);
   leave.current = props.onEscape;
   // The panel is keyed by its node: the editor is made once, not on every new `load`.
@@ -195,7 +203,7 @@ function Description(props: { load: () => Promise<LoroDoc | null>; onEscape: () 
     el?.addEventListener('keydown', key);
     void load.current().then((doc) => {
       if (!live || !doc || !el) return;
-      const ed = createNoteEditor({ parent: el, doc });
+      const ed = createNoteEditor({ parent: el, doc, embeds: embeds.current });
       destroy = () => ed.destroy();
     });
     return () => {
@@ -683,7 +691,7 @@ export function Inspector(props: {
             <h3 className="ins-heading">
               {t(locale, n.kind === 'note' ? 'ins.text' : 'ins.description')}
             </h3>
-            <Description load={a.content} onEscape={a.toCanvas} />
+            <Description load={a.content} embeds={a.embeds} onEscape={a.toCanvas} />
           </section>
         ) : null}
         {n.kind === 'checklist' ? (

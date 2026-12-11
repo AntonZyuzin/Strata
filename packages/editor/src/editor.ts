@@ -1,6 +1,6 @@
 import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorState, type Extension, Prec } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -11,7 +11,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
-import { LoroSyncPlugin, LoroUndoPlugin, redo, undo } from 'loro-codemirror';
+import { LoroSyncPlugin, LoroUndoPlugin } from 'loro-codemirror';
 import { type LoroDoc, type LoroText, UndoManager } from 'loro-crdt';
 import { type EmbedSource, noteEmbeds } from './embeds';
 import { ofm } from './ofm';
@@ -135,15 +135,34 @@ export function noteExtensions(
     selectedText,
     LoroSyncPlugin(doc, noteText),
     LoroUndoPlugin(doc, undoManager, noteText),
+    undoKeys(undoManager),
     keymap.of([
-      { key: 'Mod-z', run: undo, preventDefault: true },
-      { key: 'Mod-y', mac: 'Mod-Shift-z', run: redo, preventDefault: true },
       indentWithTab,
       ...defaultKeymap,
       ...historyKeymap.filter((k) => !/z|y/i.test(k.key ?? '')),
     ]),
     theme,
   ];
+}
+
+/**
+ * `Mod-z` and redo straight on the UndoManager (10 §9.2), above the plugin's
+ * own `Prec.high` keys: its commands undo inside a transaction, the
+ * document's event then dispatches into that update, CodeMirror 6.43 throws
+ * and the view keeps the old text — the keys did nothing in a note.
+ */
+function undoKeys(undoManager: UndoManager): Extension {
+  const step = (back: boolean) => () => {
+    if (back) undoManager.undo();
+    else undoManager.redo();
+    return true;
+  };
+  return Prec.highest(
+    keymap.of([
+      { key: 'Mod-z', run: step(true), preventDefault: true },
+      { key: 'Mod-y', mac: 'Mod-Shift-z', run: step(false), preventDefault: true },
+    ]),
+  );
 }
 
 export function createNoteEditor(o: NoteEditorOptions): NoteEditor {

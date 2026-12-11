@@ -15,7 +15,7 @@ import { glyphUrl, people as palette } from '@strata/design-tokens';
 import { createNoteEditor } from '@strata/editor';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
-import { type CSSProperties, Fragment, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { ASSET_ICONS, Icon, nodeIcon } from '../icons/Icon';
 import type { Clock, DateFormat } from '../prefs';
 import { Glyph, IconButton } from '../TabBar';
@@ -378,6 +378,8 @@ export function Inspector(props: {
   when: { date: DateFormat; clock: Clock };
   onListFocused: () => void;
   onPlacesFocused: () => void;
+  /** Its inner edge, which sizes it (06 §2.1, 07 §8.2). */
+  edge?: ReactNode;
 }) {
   const { locale, node: n, people, actions: a } = props;
   const [adding, setAdding] = useState(false);
@@ -777,6 +779,7 @@ export function Inspector(props: {
           </section>
         ) : null}
       </div>
+      {props.edge}
     </aside>
   );
 }

@@ -795,20 +795,40 @@ button:focus-visible {
   max-width: calc(100% - var(--layers-w) - var(--panel-w) - 320px);
 }
 
-/* The dock's edge: the width dragged, or the arrows on it (06 §2.2). */
-.dock-edge {
+/* An edge that sizes a piece of the screen — the dock's, the panels'
+   (06 §2.1–2.2): a band of 6u astride the edge, dragged or moved by its arrows. */
+.dock-edge,
+.ws-edge {
   position: absolute;
-  z-index: 1;
   top: 0;
   bottom: 0;
-  left: calc(-3 * var(--u));
   width: calc(6 * var(--u));
   cursor: col-resize;
   touch-action: none;
 }
 
+.dock-edge {
+  z-index: 1;
+  left: calc(-3 * var(--u));
+}
+
+/* Placed from inside the panel's 1u border: 4u puts the band's middle on its outer edge. */
+.ws-edge {
+  z-index: 2;
+}
+
+.ws-layers > .ws-edge {
+  right: calc(-4 * var(--u));
+}
+
+.ws-inspector > .ws-edge {
+  left: calc(-4 * var(--u));
+}
+
 .dock-edge:hover,
-.dock-edge:focus-visible {
+.dock-edge:focus-visible,
+.ws-edge:hover,
+.ws-edge:focus-visible {
   background: var(--st-color-accent);
   outline: none;
 }
@@ -1526,23 +1546,28 @@ button:focus-visible {
    of presets as they look on a bubble — ink on paper — eight to a row; the
    one under the keys framed in the accent, the node's own pressed in. The
    workspace's own icons come first, «Свои» (07 §6.5): then each group has
-   its name over it. */
+   its name over it. Its right and bottom edges and their corner add whole
+   cells, and the device keeps the size (07 §8.2). */
 .icon-palette {
   --icon-cell: 5ch;
+  --icon-cols: 8;
+  --icon-rows: 5;
   --icon-gap: calc(2 * var(--u));
-  width: calc(8 * var(--icon-cell) + 7 * var(--icon-gap) + 8 * var(--u));
+  /* A cell and its gap: the step the grid grows by. */
+  --icon-pitch: calc(var(--icon-cell) + var(--icon-gap));
+  width: calc(var(--icon-cols) * var(--icon-pitch) - var(--icon-gap) + 8 * var(--u));
 }
 
 .icon-grid {
   /* Five rows whatever the query finds: the window does not jump while one types. */
-  height: calc(5 * var(--icon-cell) + 4 * var(--icon-gap) + 8 * var(--u));
+  height: calc(var(--icon-rows) * var(--icon-pitch) - var(--icon-gap) + 8 * var(--u));
   padding: calc(4 * var(--u));
   overflow-y: auto;
 }
 
 .icon-cells {
   display: grid;
-  grid-template-columns: repeat(8, var(--icon-cell));
+  grid-template-columns: repeat(var(--icon-cols), var(--icon-cell));
   grid-auto-rows: var(--icon-cell);
   gap: var(--icon-gap);
 }

@@ -3,7 +3,7 @@ import type { OpenAs } from '@strata/canvas';
 import { people } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import type { SearchClient } from '@strata/search';
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu } from '../ContextMenu';
 import { Icon, nodeIcon } from '../icons/Icon';
 import { Glyph, IconButton } from '../TabBar';
@@ -68,6 +68,8 @@ export function Layers(props: {
   placeable: (net: string, ids: readonly string[]) => Placeable | null;
   /** The search engine; the workspace's names are its collection `space`. */
   search: SearchClient;
+  /** Its inner edge, which sizes it (06 §2.1, 07 §8.2). */
+  edge?: ReactNode;
 }) {
   const { locale, items, current, selected, search } = props;
   const [drag, setDrag] = useState<RowDrag | null>(null);
@@ -431,6 +433,7 @@ export function Layers(props: {
           onClose={() => setTrashMenu(null)}
         />
       ) : null}
+      {props.edge}
     </nav>
   );
 }

@@ -1,20 +1,27 @@
-/** Cells in a row of the icon palette's grid (07 §6.3): the arrows move by one or by a row. */
+/** Cells in a row of the icon palette's grid at least (07 §6.3): the arrows move by one or by a row. */
 export const COLS = 8;
+/** Rows the palette's grid shows at least, whatever the query finds (07 §6.3). */
+export const ROWS = 5;
 
 /**
  * The cell `rows` rows away from cell `at`, in its column (07 §6.3): the
- * grid holds groups of so many cells, each from a row of its own, `COLS` to
- * a row. A shorter row gives its last cell; the move stops at the first and
- * the last row.
+ * grid holds groups of so many cells, each from a row of its own, `cols` to
+ * a row — as many as the palette's width holds (07 §8.2). A shorter row
+ * gives its last cell; the move stops at the first and the last row.
  */
-export function rowMove(groups: readonly number[], at: number, rows: number): number {
+export function rowMove(
+  groups: readonly number[],
+  at: number,
+  rows: number,
+  cols: number = COLS,
+): number {
   const starts: number[] = [];
   const lengths: number[] = [];
   let from = 0;
   for (const n of groups) {
-    for (let k = 0; k < n; k += COLS) {
+    for (let k = 0; k < n; k += cols) {
       starts.push(from + k);
-      lengths.push(Math.min(COLS, n - k));
+      lengths.push(Math.min(cols, n - k));
     }
     from += n;
   }

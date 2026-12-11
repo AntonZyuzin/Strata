@@ -80,7 +80,7 @@ import { isTauri, linkPreview, pictureOf } from '../backend';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { copyText } from '../clipboard';
 import { nodeIcon, nodeIconFile, nodeIconImages } from '../icons/Icon';
-import { type Prefs, reading } from '../prefs';
+import { loadSizes, type Prefs, reading, saveSizes } from '../prefs';
 import { BoardWindow } from '../proto/BoardWindow';
 import { Layouter } from '../proto/layouter';
 import {
@@ -138,6 +138,7 @@ import { ExternalList } from './ExternalList';
 import { drawEmoji } from './emoji';
 import { canvasFind, FindBar, type FindTarget, mapFind } from './FindBar';
 import { geckoEvents } from './gecko';
+import { EdgeGrip, LAYERS_CH, PANEL_CH, roomMax } from './grips';
 import { HelpWindow } from './HelpWindow';
 import { HistoryWindow, type RevertResult } from './HistoryWindow';
 import { IconPalette } from './IconPalette';
@@ -558,6 +559,59 @@ export function WorkspaceScreen(props: {
   const [viewer, setViewer] = useState<WindowState['viewer']>(null);
   /** The dock's width on this device (06 §2.2, 05 §13); none — 40 % of the canvas. */
   const [dock, setDock] = useState<number | null>(loadDock);
+  /** Sizes given by hand on this device (06 §2.1, 07 §8.2): «Ноды» and the panel in `ch`, never under their default. */
+  const [sizes, setSizes] = useState(loadSizes);
+  const layersCh = Math.max(LAYERS_CH, sizes.layers ?? LAYERS_CH);
+  const panelCh = Math.max(PANEL_CH, sizes.panel ?? PANEL_CH);
+  /**
+   * A panel's inner edge (06 §2.1): dragged or moved by its arrows — 1 ch, 8 with `Shift`,
+   * `Home` the default, `End` the most — while the canvas keeps `CANVAS_MIN`;
+   * a double click gives the default back.
+   */
+  const panelEdge = (side: 'layers' | 'panel') => {
+    const least = side === 'layers' ? LAYERS_CH : PANEL_CH;
+    // The panel's width is kept for it while it is closed, so opening it never squeezes the canvas.
+    const measure = () => {
+      const screen = host.current?.closest<HTMLElement>('.workspace');
+      const width = (sel: string) =>
+        screen?.querySelector<HTMLElement>(sel)?.getBoundingClientRect().width ?? 0;
+      const piece = screen?.querySelector<HTMLElement>(
+        side === 'layers' ? '.ws-layers' : '.ws-panel-probe',
+      );
+      if (!screen || !piece) return null;
+      const now = piece.getBoundingClientRect().width;
+      const ch = Number.parseFloat(
+        getComputedStyle(screen).getPropertyValue(side === 'layers' ? '--layers-w' : '--panel-w'),
+      );
+      const free =
+        screen.getBoundingClientRect().width -
+        width('.ws-layers') -
+        width('.ws-panel-probe') -
+        width('.window[data-mode="pinned"]');
+      return { now, free, unit: ch > 0 ? now / ch : 0 };
+    };
+    const save = (ch: number | undefined) =>
+      setSizes(saveSizes({ [side]: ch === least ? undefined : ch }));
+    return (
+      <EdgeGrip
+        className="ws-edge"
+        label={t(locale, side === 'layers' ? 'edge.layers' : 'edge.panel')}
+        value={() => (side === 'layers' ? layersCh : panelCh)}
+        min={least}
+        max={() => {
+          const m = measure();
+          return m ? roomMax(m.now, m.free, m.unit, least) : least;
+        }}
+        grow={side === 'layers' ? 'right' : 'left'}
+        unit={() => measure()?.unit ?? 0}
+        step={1}
+        bigStep={8}
+        homeEnd
+        onValue={save}
+        onReset={() => save(undefined)}
+      />
+    );
+  };
   /** The window opened or brought forward last: `Ctrl+W` closes it when the focus is on the canvas. */
   const lastWindow = useRef<WindowKind | null>(null);
   /** Opens a content window, for the canvas's events made with the canvas. */
@@ -4534,7 +4588,13 @@ export function WorkspaceScreen(props: {
       data-background={shownBackground?.source ?? 'preset:fog'}
       data-split={split ? 'on' : 'off'}
       data-active={split?.active ?? 'first'}
-      style={split ? ({ '--split': split.at } as CSSProperties) : undefined}
+      style={
+        {
+          '--layers-w': `${layersCh}ch`,
+          '--panel-w': `${panelCh}ch`,
+          ...(split ? { '--split': split.at } : {}),
+        } as CSSProperties
+      }
     >
       <div className="ws-panel-probe" aria-hidden="true" />
       <div
@@ -4589,6 +4649,7 @@ export function WorkspaceScreen(props: {
       {net ? (
         <Layers
           locale={locale}
+          edge={panelEdge('layers')}
           items={tree}
           current={net.net}
           selected={new Set(ed?.selection ?? [])}
@@ -4675,6 +4736,7 @@ export function WorkspaceScreen(props: {
           when={reading(props.prefs)}
           onListFocused={() => setListFocus(null)}
           onPlacesFocused={() => setPlacesFocus(null)}
+          edge={panelEdge('panel')}
         />
       ) : null}
       {ctx ? (

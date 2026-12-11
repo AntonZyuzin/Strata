@@ -2,6 +2,7 @@ import { type Locale, t } from '@strata/i18n';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Glyph } from '../TabBar';
+import { CANVAS_MIN, dragged, EdgeGrip, type Frame, type Grab, WindowGrips } from './grips';
 
 /**
  * Where a content window stands (06 §2.2): floating beside its bubble,
@@ -28,8 +29,6 @@ export function stepMode<T extends Moded>(w: T, step: ModeStep): T {
 
 /** The dock's least width, CSS px (06 §2.2). */
 export const DOCK_MIN = 320;
-/** The canvas keeps at least this much beside the dock, CSS px. */
-const CANVAS_MIN = 320;
 const DOCK_KEY = 'strata.dock';
 
 /** The dock's width on this device (05 §13), CSS px; none — 40 % of the canvas. */
@@ -106,22 +105,6 @@ export function settleIn(
   return { left, top, max: hi - lo };
 }
 
-/**
- * A floating window's frame given by hand (06 §2.2, owner 2026-11-15):
- * moved by its title plate, sized by its edges and corners; in the offset
- * parent's points, CSS px.
- */
-export interface Frame {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-/** A window's edge or corner its frame is dragged by; `move` — the title plate. */
-type Grab = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
-const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
-
 /** The least frame, CSS px: the title's tools and a few lines of the content. */
 const FRAME_MIN_W = 240;
 const FRAME_MIN_H = 160;
@@ -176,23 +159,6 @@ function within(f: Frame, room: { lo: number; hi: number; top: number; bottom: n
   };
 }
 
-/** `from` dragged by `grab` for (dx, dy): an edge moves, the opposite one stays. */
-function dragged(from: Frame, grab: Grab, dx: number, dy: number): Frame {
-  if (grab === 'move') return { ...from, left: from.left + dx, top: from.top + dy };
-  let { left, top, width, height } = from;
-  if (grab.includes('e')) width = Math.max(FRAME_MIN_W, from.width + dx);
-  if (grab.includes('s')) height = Math.max(FRAME_MIN_H, from.height + dy);
-  if (grab.includes('w')) {
-    width = Math.max(FRAME_MIN_W, from.width - dx);
-    left = from.left + from.width - width;
-  }
-  if (grab.includes('n')) {
-    height = Math.max(FRAME_MIN_H, from.height - dy);
-    top = from.top + from.height - height;
-  }
-  return { left, top, width, height };
-}
-
 /**
  * A floating window's frame by hand (06 §2.2, owner 2026-11-15): the title
  * plate moves it, its edges and corners size it, within the free canvas;
@@ -244,7 +210,15 @@ export function useWindowFrame(
       const target = e.currentTarget as HTMLElement;
       target.setPointerCapture(e.pointerId);
       const move = (m: PointerEvent) =>
-        setFrame(within(dragged(from, how, m.clientX - x0, m.clientY - y0), room));
+        setFrame(
+          within(
+            dragged(from, how, m.clientX - x0, m.clientY - y0, {
+              width: FRAME_MIN_W,
+              height: FRAME_MIN_H,
+            }),
+            room,
+          ),
+        );
       const up = () => {
         target.removeEventListener('pointermove', move);
         target.removeEventListener('pointerup', up);
@@ -280,23 +254,6 @@ export function frameStyle(f: Frame): CSSProperties {
     maxWidth: 'none',
     maxHeight: 'none',
   };
-}
-
-/** The edges and corners of a floating window, each sizing it (06 §2.2). */
-function WindowGrips(props: { onGrab: (how: Grab, e: ReactPointerEvent) => void }) {
-  return (
-    <>
-      {EDGES.map((edge) => (
-        <div
-          key={edge}
-          className="window-grip"
-          data-edge={edge}
-          aria-hidden="true"
-          onPointerDown={(e) => props.onGrab(edge, e)}
-        />
-      ))}
-    </>
-  );
 }
 
 /**
@@ -388,6 +345,7 @@ export function WindowTitle(props: {
 /**
  * The dock's edge (06 §2.2): dragged, or the arrows on it, give the docked
  * window its width — 320 px at least, as much again left to the canvas.
+ * The edge itself is the shared `EdgeGrip`.
  */
 export function DockEdge(props: {
   locale: Locale;
@@ -397,46 +355,18 @@ export function DockEdge(props: {
   room: () => number;
   onWidth: (width: number) => void;
 }) {
-  const start = useRef<{ x: number; width: number } | null>(null);
-  const clamp = (w: number) =>
-    Math.round(Math.max(DOCK_MIN, Math.min(w, props.room() - CANVAS_MIN)));
-  const label = t(props.locale, 'window.width');
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a vertical splitter is no <hr>; it takes the arrows
-    <div
+    <EdgeGrip
       className="dock-edge"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      title={label}
-      aria-valuemin={DOCK_MIN}
-      aria-valuenow={Math.round(props.width())}
-      tabIndex={0}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        start.current = { x: e.clientX, width: props.width() };
-      }}
-      onPointerMove={(e) => {
-        const s = start.current;
-        // The window grows to the left: the pointer going left widens it.
-        if (s) props.onWidth(clamp(s.width + s.x - e.clientX));
-      }}
-      onPointerUp={() => {
-        start.current = null;
-      }}
-      onPointerCancel={() => {
-        start.current = null;
-      }}
-      onKeyDown={(e) => {
-        const step = e.shiftKey ? 64 : 16;
-        if (e.key === 'ArrowLeft') props.onWidth(clamp(props.width() + step));
-        else if (e.key === 'ArrowRight') props.onWidth(clamp(props.width() - step));
-        else return;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
+      label={t(props.locale, 'window.width')}
+      value={props.width}
+      min={DOCK_MIN}
+      max={() => props.room() - CANVAS_MIN}
+      grow="left"
+      unit={() => 1}
+      step={16}
+      bigStep={64}
+      onValue={props.onWidth}
     />
   );
 }

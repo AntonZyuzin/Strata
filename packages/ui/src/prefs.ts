@@ -129,6 +129,71 @@ export function savePrefs(prefs: Prefs): void {
   }
 }
 
+/**
+ * Sizes given by hand on this device (06 §2.1, 07 §8.2): «Ноды» and the properties panel in `ch`, the icon
+ * palette in cells. None — the default; a panel is never narrower than its default, so the callers clamp.
+ */
+export interface Sizes {
+  layers?: number;
+  panel?: number;
+  palette?: { cols: number; rows: number };
+}
+
+const SIZES_KEY = 'strata.sizes';
+
+/** Hand-given sizes of this device; a bad or missing entry simply means the default. */
+export function loadSizes(): Sizes {
+  try {
+    const v = JSON.parse(localStorage.getItem(SIZES_KEY) ?? 'null') as Sizes | null;
+    const out: Sizes = {};
+    if (v !== null && typeof v === 'object') {
+      const layers = v.layers;
+      if (typeof layers === 'number' && Number.isInteger(layers) && layers >= 1 && layers <= 1000) {
+        out.layers = layers;
+      }
+      const panel = v.panel;
+      if (typeof panel === 'number' && Number.isInteger(panel) && panel >= 1 && panel <= 1000) {
+        out.panel = panel;
+      }
+      const p = v.palette;
+      if (p !== null && typeof p === 'object') {
+        const { cols, rows } = p;
+        if (
+          typeof cols === 'number' &&
+          typeof rows === 'number' &&
+          Number.isInteger(cols) &&
+          Number.isInteger(rows) &&
+          cols >= 1 &&
+          cols <= 100 &&
+          rows >= 1 &&
+          rows <= 100
+        ) {
+          out.palette = { cols, rows };
+        }
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Merge `patch` into the sizes of this device; `undefined` puts a size back to its default. */
+export function saveSizes(patch: { [K in keyof Sizes]?: Sizes[K] | undefined }): Sizes {
+  const merged: Sizes = { ...loadSizes() };
+  for (const key of Object.keys(patch) as (keyof Sizes)[]) {
+    const value = patch[key];
+    if (value === undefined) delete merged[key];
+    else Object.assign(merged, { [key]: value } as Sizes);
+  }
+  try {
+    localStorage.setItem(SIZES_KEY, JSON.stringify(merged));
+  } catch {
+    // Private windows may refuse storage: the sizes last for the session.
+  }
+  return merged;
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** `YYYY-MM-DD` → the chosen form, e.g. `26/10/2026`. */

@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaults,
   formatDate,
   formatTime,
   joinWhen,
   loadPrefs,
+  loadSizes,
   parseDate,
   parseTime,
   reading,
   readWhen,
+  saveSizes,
   showWhen,
   splitWhen,
 } from './prefs';
@@ -96,5 +98,81 @@ describe('dates and times of the settings (✅ Q-06-23, 05 §6.1)', () => {
     expect(joinWhen('2026-10-26', '18:30')).toBe('2026-10-26T18:30');
     expect(joinWhen('2026-10-26', '')).toBe('2026-10-26');
     expect(joinWhen('', '18:30')).toBeNull();
+  });
+});
+
+describe('sizes given by hand, kept on the device apart from the settings (06 §2.1, 07 §8.2)', () => {
+  let store: Map<string, string>;
+
+  beforeEach(() => {
+    store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function seedSizes(value: unknown): void {
+    localStorage.setItem('strata.sizes', typeof value === 'string' ? value : JSON.stringify(value));
+  }
+
+  it('read nothing stored and broken JSON as no sizes at all', () => {
+    expect(loadSizes()).toEqual({});
+    seedSizes('{');
+    expect(loadSizes()).toEqual({});
+  });
+
+  it('read the sizes of this device back as they are', () => {
+    seedSizes({ layers: 40, panel: 50, palette: { cols: 10, rows: 6 } });
+    expect(loadSizes()).toEqual({ layers: 40, panel: 50, palette: { cols: 10, rows: 6 } });
+  });
+
+  it('drop a size that is no number, no more than the limit, or a bad palette', () => {
+    seedSizes({ layers: 40.5, panel: 0, palette: { cols: 10, rows: 6 } });
+    expect(loadSizes()).toEqual({ palette: { cols: 10, rows: 6 } });
+
+    seedSizes({ layers: 40, panel: -2 });
+    expect(loadSizes()).toEqual({ layers: 40 });
+
+    seedSizes({ layers: 40, panel: 1001 });
+    expect(loadSizes()).toEqual({ layers: 40 });
+
+    seedSizes({ layers: '40', panel: '50', palette: { cols: 10, rows: 6 } });
+    expect(loadSizes()).toEqual({ palette: { cols: 10, rows: 6 } });
+
+    seedSizes({ layers: 40, palette: { cols: 10 } });
+    expect(loadSizes()).toEqual({ layers: 40 });
+
+    seedSizes({ layers: 40, palette: { cols: 10, rows: 'x' } });
+    expect(loadSizes()).toEqual({ layers: 40 });
+
+    seedSizes({ layers: 40, palette: { cols: 10, rows: 101 } });
+    expect(loadSizes()).toEqual({ layers: 40 });
+  });
+
+  it('keep the sizes already on the device when one is given, and write them all', () => {
+    expect(saveSizes({ layers: 40 })).toEqual({ layers: 40 });
+    expect(saveSizes({ panel: 50 })).toEqual({ layers: 40, panel: 50 });
+    const stored = JSON.parse(localStorage.getItem('strata.sizes') ?? 'null');
+    expect(stored).toEqual({ layers: 40, panel: 50 });
+    expect(loadSizes()).toEqual(stored);
+  });
+
+  it('put a size back to its default when it is given as nothing', () => {
+    seedSizes({ layers: 40, panel: 50 });
+    expect(saveSizes({ layers: undefined })).toEqual({ panel: 50 });
+    expect(loadSizes()).toEqual({ panel: 50 });
+  });
+
+  it('keep the sizes apart from the settings', () => {
+    saveSizes({ layers: 40 });
+    expect(loadSizes()).toEqual({ layers: 40 });
+    expect(localStorage.getItem('strata.prefs')).toBeNull();
   });
 });

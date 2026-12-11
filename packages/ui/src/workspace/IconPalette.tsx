@@ -12,10 +12,12 @@ import {
 } from 'react';
 import type { IconName } from '../icons/Icon';
 import { pointerMoved } from '../pointer';
+import { loadSizes, saveSizes } from '../prefs';
 import type { MenuSearch } from '../proto/menu';
 import { IconButton } from '../TabBar';
 import { emojiIn, withoutEmoji } from './emoji';
-import { rowMove } from './iconGrid';
+import { type Cells, cellsDragged, type Grab, WindowGrips } from './grips';
+import { COLS, ROWS, rowMove } from './iconGrid';
 import { carriesPicture, droppedPicture, OWN_ICON, parseOwnIcon } from './ownIcons';
 
 /** CSS px between the window and the canvas's edges. */
@@ -107,6 +109,55 @@ export function IconPalette(props: {
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: props.x, top: props.y });
+  /** The grid's size in cells, kept on this device; never under the size it had — `COLS` × `ROWS` (07 §8.2). */
+  const [shape, setShape] = useState<Cells>(() => {
+    const p = loadSizes().palette;
+    return { cols: Math.max(COLS, p?.cols ?? COLS), rows: Math.max(ROWS, p?.rows ?? ROWS) };
+  });
+
+  /** The right edge, the bottom edge and their corner add whole cells, within the canvas one sees (07 §8.2). */
+  const grab = (how: Grab, e: React.PointerEvent) => {
+    const el = box.current;
+    const list = el?.querySelector<HTMLElement>('.icon-cells');
+    const cell = list?.querySelector<HTMLElement>('.icon-cell');
+    if (e.button !== 0 || !el || !list || !cell) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // A cell's pitch: its width and the gap after it; no gap — 0, and the drag does nothing.
+    const gap = Number.parseFloat(getComputedStyle(list).columnGap);
+    const pitch = Number.isNaN(gap) ? 0 : cell.getBoundingClientRect().width + gap;
+    const r = el.getBoundingClientRect();
+    const right = (props.bounds?.right ?? window.innerWidth) - MARGIN;
+    const bottom = (props.bounds?.bottom ?? window.innerHeight) - MARGIN;
+    const from = shape;
+    const most =
+      pitch === 0
+        ? from
+        : {
+            cols: from.cols + Math.max(0, Math.floor((right - r.right) / pitch)),
+            rows: from.rows + Math.max(0, Math.floor((bottom - r.bottom) / pitch)),
+          };
+    const least = { cols: COLS, rows: ROWS };
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let last = from;
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => {
+      last = cellsDragged(from, how, m.clientX - x0, m.clientY - y0, pitch, least, most);
+      setShape(last);
+    };
+    // The device keeps the size; at its least the grid has none kept — the default (07 §8.2).
+    const up = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', up);
+      target.removeEventListener('pointercancel', up);
+      saveSizes({ palette: last.cols === COLS && last.rows === ROWS ? undefined : last });
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', up);
+    target.addEventListener('pointercancel', up);
+  };
 
   // Every word of every preset, and whose it is: the engine ranks words.
   const words = useMemo(() => {
@@ -244,16 +295,16 @@ export function IconPalette(props: {
         go(at - 1);
         break;
       case 'ArrowDown':
-        go(rowMove(sizes, at, 1));
+        go(rowMove(sizes, at, 1, shape.cols));
         break;
       case 'ArrowUp':
-        go(rowMove(sizes, at, -1));
+        go(rowMove(sizes, at, -1, shape.cols));
         break;
       case 'PageDown':
-        go(rowMove(sizes, at, PAGE));
+        go(rowMove(sizes, at, PAGE, shape.cols));
         break;
       case 'PageUp':
-        go(rowMove(sizes, at, -PAGE));
+        go(rowMove(sizes, at, -PAGE, shape.cols));
         break;
       case 'Enter':
         if (current) pick(current, e.ctrlKey || e.metaKey);
@@ -333,7 +384,14 @@ export function IconPalette(props: {
         className={dropping ? 'tab-menu icon-palette is-dropping' : 'tab-menu icon-palette'}
         role="dialog"
         aria-label={label}
-        style={{ left: pos.left, top: pos.top }}
+        style={
+          {
+            left: pos.left,
+            top: pos.top,
+            '--icon-cols': shape.cols,
+            '--icon-rows': shape.rows,
+          } as CSSProperties
+        }
         onDragEnter={dragOver}
         onDragOver={dragOver}
         onDragLeave={(e) => {
@@ -440,6 +498,7 @@ export function IconPalette(props: {
             {line}
           </span>
         </div>
+        <WindowGrips edges={['e', 's', 'se']} onGrab={grab} />
       </div>
     </>
   );

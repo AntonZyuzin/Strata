@@ -13,7 +13,7 @@
 
 use super::{
     LIST_ITEMS, Result, STATUSES, Store, Val, Workspace, Writes, engine, invalid, is_date, is_when,
-    links::{Found, drawing_text, segments},
+    links::{Found, drawing_text, from_folder, segments, walk},
 };
 use crate::changeset::{KeyWrite, Label};
 use crate::ops::Op;
@@ -236,6 +236,22 @@ fn is_one_of(key: &str, keys: &[&str]) -> bool {
 
 fn nfc(s: &str) -> String {
     strata_markdown::nfc(s)
+}
+
+/// What an embed in a file of `folder` names, by link keys (13 §2.6): a
+/// path from the file's folder (`./x`, `../x`) becomes one from the vault's
+/// root, as the attachments' own paths are; above the root it names nothing.
+fn embed_keys(folder: &str, target: &str) -> Option<Vec<String>> {
+    let segs = segments(&link_key(target));
+    if !from_folder(&segs) {
+        return Some(segs);
+    }
+    let base = folder
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(link_key)
+        .collect();
+    walk(base, &segs)
 }
 
 /// A name as a node keeps it: control characters and edge spaces off (13 §3.4).
@@ -1323,7 +1339,7 @@ impl<S: Store> Workspace<S> {
                     e.embeds = d
                         .files
                         .iter()
-                        .map(|(_, p)| segments(&link_key(p)))
+                        .filter_map(|(_, p)| embed_keys(&e.folder, p))
                         .collect();
                     e.drawing = Some(d);
                     e.role = Role::Board;
@@ -1381,14 +1397,15 @@ impl<S: Store> Workspace<S> {
             .links
             .into_iter()
             .filter(|l| l.embed)
-            .map(|l| segments(&link_key(&l.target)))
+            .filter_map(|l| embed_keys(&e.folder, &l.target))
             .collect();
         e.text = Some(body.to_owned());
     }
 
     /// Attachments in a shared folder (13 §2.6, `attachmentFolderPath`) lie
     /// where the note that first embeds them lies; those no note embeds, in
-    /// a network of their own. Beside the notes (`./`) they stay in their folders.
+    /// a network of their own. Beside the notes (`./`), or named by a path in
+    /// a note's text, they stay in their folders.
     fn place_attachments(
         &self,
         entries: &mut [Entry],
@@ -1407,11 +1424,13 @@ impl<S: Store> Workspace<S> {
                     && (folder == shared || folder.starts_with(&format!("{shared}/")))
         };
         let keys = |path: &str| -> Vec<String> { path.split('/').map(link_key).collect() };
-        // The first embedder by path: its folder.
-        let mut embedders: Vec<(String, Vec<Vec<String>>)> = entries
+        // The first embedder by path: its folder. With whether its embeds are
+        // links of its text: a drawing takes its pictures in at import
+        // (`files`), no path of it has to hold.
+        let mut embedders: Vec<(String, Vec<Vec<String>>, bool)> = entries
             .iter()
             .filter(|e| !e.embeds.is_empty())
-            .map(|e| (e.path.clone(), e.embeds.clone()))
+            .map(|e| (e.path.clone(), e.embeds.clone(), e.role != Role::Board))
             .collect();
         embedders.sort();
         let folder_of: HashMap<String, String> = entries
@@ -1424,13 +1443,19 @@ impl<S: Store> Workspace<S> {
                 continue;
             }
             let mine = keys(&e.path);
-            let by = embedders.iter().find(|(_, embeds)| {
-                embeds
-                    .iter()
-                    .any(|segs| !segs.is_empty() && mine.ends_with(segs))
-            });
+            let names = |segs: &Vec<String>| !segs.is_empty() && mine.ends_with(segs);
+            // A note's text names it by its path: moved, that link would
+            // break, so it stays in its folder (13 §2.6).
+            if embedders.iter().any(|(_, embeds, text)| {
+                *text && embeds.iter().any(|segs| segs.len() > 1 && names(segs))
+            }) {
+                continue;
+            }
+            let by = embedders
+                .iter()
+                .find(|(_, embeds, _)| embeds.iter().any(names));
             match by {
-                Some((path, _)) => {
+                Some((path, ..)) => {
                     let folder = folder_of[path].clone();
                     if folder != e.folder {
                         e.folder = folder;

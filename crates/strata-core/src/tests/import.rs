@@ -362,6 +362,74 @@ fn import_attachments_are_assets_by_sha256_beside_their_embedder() {
 }
 
 #[test]
+fn import_embeds_by_path_and_relative_find_their_files() {
+    // 13 §2.6, §3.5 (A3-3): `![[assets/x.png]]`, `![](../assets/y.png)` and
+    // `![](./z.png)` name their files. A file a note names by its path stays
+    // in its folder (☑ decision «а»): the path in the text still holds.
+    let png = original("Вложения/схема.png");
+    let vault = Vault::from_files(
+        "Пути",
+        vec![
+            VaultFile::new(
+                ".obsidian/app.json",
+                br#"{"attachmentFolderPath":"assets"}"#.to_vec(),
+            ),
+            VaultFile::new("notes/A.md", b"![[assets/x.png]]\n".to_vec()),
+            VaultFile::new("notes/B.md", b"![](../assets/y.png)\n".to_vec()),
+            VaultFile::new("notes/C.md", b"![](./z.png)\n".to_vec()),
+            VaultFile::new("notes/D.md", b"![](../../w.png)\n".to_vec()),
+            VaultFile::new("assets/x.png", png.clone()),
+            VaultFile::new("assets/y.png", png.clone()),
+            VaultFile::new("notes/z.png", png),
+        ],
+    );
+    let mut w = super::ws();
+    let report = w.import_vault(vault, None, &options()).expect("import");
+    assert_eq!(named(&w, "x.png")[0].2, "assets");
+    assert_eq!(named(&w, "y.png")[0].2, "assets");
+    assert_eq!(named(&w, "z.png")[0].2, "notes");
+    for (note, file) in [("A", "x.png"), ("B", "y.png"), ("C", "z.png")] {
+        let from = id(&w, note, "notes");
+        let to = named(&w, file)[0].0.clone();
+        assert_eq!(origins(&w, &from, &to), vec!["text"], "{note} → {file}");
+    }
+    // Above the vault's root there is nothing: a ghost, the only one.
+    let ghosts: Vec<&str> = lines(&report, "ghost")
+        .iter()
+        .map(|i| i.detail.as_str())
+        .collect();
+    assert!(
+        ghosts.len() == 1 && ghosts[0].contains("w.png"),
+        "{ghosts:?}"
+    );
+}
+
+#[test]
+fn import_a_relative_embed_names_its_path_not_the_nearest_name() {
+    // 13 §3.5: `../other/z.png` names the file at that path, though a
+    // `z.png` lies beside the note and is the nearest by the tree.
+    let png = original("Вложения/схема.png");
+    let vault = Vault::from_files(
+        "Рядом",
+        vec![
+            VaultFile::new("notes/E.md", b"![](../other/z.png)\n".to_vec()),
+            VaultFile::new("notes/z.png", png.clone()),
+            VaultFile::new("other/z.png", png),
+        ],
+    );
+    let mut w = super::ws();
+    let report = w.import_vault(vault, None, &options()).expect("import");
+    let from = id(&w, "E", "notes");
+    assert_eq!(origins(&w, &from, &id(&w, "z.png", "other")), vec!["text"]);
+    assert!(origins(&w, &from, &id(&w, "z.png", "notes")).is_empty());
+    assert!(lines(&report, "ghost").is_empty());
+    // The core's answer to the note window (13 §2.5) is the same file.
+    let t = w.link_targets(&from, "../other/z.png").expect("targets");
+    assert_eq!(t.targets.len(), 1);
+    assert_eq!(t.targets[0].id, id(&w, "z.png", "other"));
+}
+
+#[test]
 fn import_a_canvas_is_a_network_with_its_layout() {
     // 13 §2.7.
     let (mut w, report) = imported();

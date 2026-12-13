@@ -1,6 +1,7 @@
 import type { NodeDetails, TrashPreview } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useRef } from 'react';
+import { Icon } from '../icons/Icon';
 import { Glyph } from '../TabBar';
 import { pathLabel } from './paths';
 
@@ -115,13 +116,15 @@ export function DeleteDialog(props: {
                 {t(locale, 'del.onlyHere')}
               </button>
             ) : null}
+            {/* A dangerous button (07 §8.2–8.3): the operation's icon, then its verb. */}
             <button
               ref={confirm}
               type="button"
-              className="is-default"
+              className="is-default is-danger"
               onClick={() => props.onConfirm(everywhere)}
             >
-              {t(locale, everywhere ? 'del.confirmEverywhere' : 'del.confirmTrash')}
+              <Icon name="trash" />
+              <span>{t(locale, everywhere ? 'del.confirmEverywhere' : 'del.confirmTrash')}</span>
             </button>
           </div>
         </div>

@@ -1,10 +1,14 @@
-import type { Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 // 06 §2.2: a content window is bound to its node — when the node goes to the
 // trash by any path, its window closes, and neither «Вернуть» nor undo opens
 // it again. What the window wrote last reaches the core before the step that
 // takes its node away, so it is there when the node comes back.
+//
+// 07 §8.2–8.3: a dangerous button — «Удалить везде», «В корзину», «Очистить»
+// — is a plain one with the operation's icon before its verb.
 
 interface Hook {
   view: {
@@ -237,3 +241,120 @@ test.describe('windows of nodes in the trash (06 §2.2)', () => {
     await expect(win.locator('.cm-content')).toHaveText('Последнее слово');
   });
 });
+
+/**
+ * The icon and the verb of a dangerous button (07 §8.2): the icon's size in
+ * device pixels over its own 16, the middles' distance, what is cut.
+ */
+async function dangerous(button: Locator) {
+  return button.evaluate((b) => {
+    const icon = b.querySelector<HTMLElement>('.icon, .kind-icon');
+    const verb = b.querySelector<HTMLElement>('span:not(.kind-icon)');
+    if (!icon || !verb) return null;
+    const i = icon.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(verb);
+    const v = range.getBoundingClientRect();
+    return {
+      hidden: icon.getAttribute('aria-hidden'),
+      times: (i.width * devicePixelRatio) / 16,
+      square: i.width === i.height,
+      gap: Math.abs(i.top + i.height / 2 - (v.top + v.height / 2)),
+      before: i.right <= v.left,
+      cut: verb.scrollWidth > verb.clientWidth + 1 || b.scrollWidth > b.clientWidth + 1,
+      height: b.getBoundingClientRect().height,
+    };
+  });
+}
+
+const SHOTS = '/tmp/claude-501/shots/small-ui';
+
+for (const deviceScaleFactor of [1, 2]) {
+  for (const [locale, w] of [
+    [
+      'ru-RU',
+      {
+        folder: 'папка',
+        everywhere: ['Удалить везде?', 'Удалить везде'],
+        trash: ['В корзину?', 'В корзину'],
+        empty: ['Очистить корзину', 'Очистить корзину?', 'Очистить', 'Отмена'],
+      },
+    ],
+    [
+      'en-US',
+      {
+        folder: 'folder',
+        everywhere: ['Delete everywhere?', 'Delete everywhere'],
+        trash: ['To the trash?', 'To the trash'],
+        empty: ['Empty the trash', 'Empty the trash?', 'Empty', 'Cancel'],
+      },
+    ],
+  ] as const) {
+    test.describe(`dangerous buttons @${deviceScaleFactor}x ${locale} (07 §8.2–8.3)`, () => {
+      test.use({ viewport: { width: 1280, height: 800 }, locale, deviceScaleFactor });
+
+      test('«Удалить везде», «В корзину» and «Очистить» carry the trash icon beside their verb', async ({
+        page,
+      }) => {
+        test.setTimeout(60_000);
+        mkdirSync(SHOTS, { recursive: true });
+        const shot = (name: string) =>
+          page.screenshot({ path: `${SHOTS}/${name}-${locale}-dpr${deviceScaleFactor}.png` });
+        await createWorkspace(page, 'Кнопки');
+        await createNode(page, 800, 300, 'Архив', { typed: w.folder, label: FOLDER.label });
+        await select(page, 'Архив');
+        await focusCanvas(page);
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '2');
+        await createNode(page, 600, 380, 'Внутри');
+        await focusCanvas(page);
+        await page.keyboard.press('KeyU');
+        await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '1');
+
+        const check = async (dialogName: string, verb: string, name: string) => {
+          const dialog = page.getByRole('alertdialog', { name: dialogName });
+          await expect(dialog).toBeVisible();
+          const button = dialog.getByRole('button', { name: verb, exact: true });
+          const m = await dangerous(button);
+          expect(m, verb).not.toBeNull();
+          expect(m?.hidden).toBe('true');
+          expect(Number.isInteger(m?.times) && (m?.times ?? 0) >= 1, `${verb} ×${m?.times}`).toBe(
+            true,
+          );
+          expect(m?.square).toBe(true);
+          expect(m?.gap ?? 1, `${verb}: the middles`).toBeLessThanOrEqual(0.5);
+          expect(m?.before).toBe(true);
+          expect(m?.cut).toBe(false);
+          // The control's height, as a button without an icon beside it.
+          const other = await dialog
+            .getByRole('button', { name: w.empty[3], exact: true })
+            .evaluate((b) => b.getBoundingClientRect().height);
+          expect(m?.height).toBe(other);
+          await shot(name);
+          await page.keyboard.press('Escape');
+          await expect(dialog).toHaveCount(0);
+        };
+
+        // A folder with a note inside: `Shift+Del` asks «Удалить везде?», `Del` «В корзину?».
+        await select(page, 'Архив');
+        await focusCanvas(page);
+        await page.keyboard.press('Shift+Delete');
+        await check(w.everywhere[0], w.everywhere[1], 'delete-everywhere');
+        await focusCanvas(page);
+        await page.keyboard.press('Delete');
+        await check(w.trash[0], w.trash[1], 'delete-trash');
+
+        // In the trash, then «Очистить корзину?».
+        await focusCanvas(page);
+        await page.keyboard.press('Delete');
+        await page
+          .getByRole('alertdialog', { name: w.trash[0] })
+          .getByRole('button', { name: w.trash[1], exact: true })
+          .click();
+        await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '0');
+        await page.getByRole('button', { name: w.empty[0], exact: true }).click();
+        await check(w.empty[1], w.empty[2], 'empty-trash');
+      });
+    });
+  }
+}

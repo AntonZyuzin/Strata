@@ -2825,6 +2825,14 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   margin-top: calc(8 * var(--u));
 }
 
+/* A dangerous button (07 §8.2): a plain one with the operation's icon before
+   its verb, their middles on one line; no red, the control's height kept. */
+button.is-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+}
+
 /* «Восстановить из копии» (10 §3.5): the copies in a sunken list, a row
    each, the chosen one inverse as in the Tab menu; eight rows high before
    they load and after, then it scrolls; what failed on one line under it. */

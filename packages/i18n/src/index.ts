@@ -857,6 +857,8 @@ const ru = {
   'proto.change.links': 'Связи из текста',
   'note.untitled': 'Без имени',
   'note.label': 'Заметка «{name}»',
+  // A picture, player or file inside a note's text (13 §2.5): its tooltip.
+  'embed.title': '{name} — двойной щелчок открывает',
   'note.close': 'Закрыть заметку',
   'list.items': 'Пункты',
   'list.item': 'Пункт',
@@ -2040,6 +2042,7 @@ const en: Catalog = {
   'proto.change.links': 'Links from text',
   'note.untitled': 'Untitled',
   'note.label': 'Note «{name}»',
+  'embed.title': '{name} — double-click to open',
   'note.close': 'Close the note',
   'list.items': 'Items',
   'list.item': 'Item',

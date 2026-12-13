@@ -1,4 +1,4 @@
-import { createNoteEditor } from '@strata/editor';
+import { createNoteEditor, type EmbedSource } from '@strata/editor';
 import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -24,6 +24,8 @@ export function NoteWindow(props: {
   locale: Locale;
   name: string;
   doc: LoroDoc;
+  /** What the text's embeds name (13 §2.5); stable for the note: the editor is made once. */
+  embeds?: EmbedSource | undefined;
   /** Screen point of the bubble's side and which side the window opens on. */
   at: { x: number; y: number; side: 'left' | 'right' };
   mode?: WindowMode | undefined;
@@ -42,7 +44,7 @@ export function NoteWindow(props: {
   onEscape: () => void;
   onClose: () => void;
 }) {
-  const { locale, doc, onChange } = props;
+  const { locale, doc, embeds, onChange } = props;
   const box = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const change = useRef(onChange);
@@ -54,11 +56,12 @@ export function NoteWindow(props: {
     const ed = createNoteEditor({
       parent: el,
       doc,
+      embeds,
       onChange: (text) => change.current(text),
     });
     ed.view.focus();
     return () => ed.destroy();
-  }, [doc]);
+  }, [doc, embeds]);
 
   // Beside the bubble, then settled inside the canvas one sees: between
   // «Ноды» and the panel, which it covered when its 80ch did not fit.

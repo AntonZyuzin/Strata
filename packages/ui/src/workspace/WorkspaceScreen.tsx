@@ -79,7 +79,7 @@ import { flushSync } from 'react-dom';
 import { isTauri, linkPreview, pictureOf } from '../backend';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { copyText } from '../clipboard';
-import { nodeIcon, nodeIconFile, nodeIconImages } from '../icons/Icon';
+import { iconSrc, nodeIcon, nodeIconFile, nodeIconImages } from '../icons/Icon';
 import { loadSizes, type Prefs, reading, saveSizes } from '../prefs';
 import { BoardWindow } from '../proto/BoardWindow';
 import { Layouter } from '../proto/layouter';
@@ -135,6 +135,7 @@ import { CoreDocs } from './docs';
 import { dueWord } from './due';
 import { EmptyTrashDialog } from './EmptyTrashDialog';
 import { ExternalList } from './ExternalList';
+import { assetName, embedLink, freeName, NoteResolver, nameKey } from './embeds';
 import { drawEmoji } from './emoji';
 import { canvasFind, FindBar, type FindTarget, mapFind } from './FindBar';
 import { geckoEvents } from './gecko';
@@ -722,6 +723,8 @@ export function WorkspaceScreen(props: {
   const urls = useRef(new Map<string, string>());
   /** The file behind each object URL: pdf.js reads it, the CSP lets no fetch of `blob:` (ADR-0013). */
   const blobs = useRef(new Map<string, Blob>());
+  /** Object URLs being made: a second asker waits for the same one (13 §2.5). */
+  const making = useRef(new Map<string, Promise<string>>());
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
   /** Fetches the previews of these link assets (✅ Q-13-16); set with the canvas. */
@@ -1977,7 +1980,9 @@ export function WorkspaceScreen(props: {
       new CoreDocs(
         core,
         () => {
-          // The core rewired a note's links: its wires and ghosts follow, outside undo.
+          // The core rewired a note's links: its wires and ghosts follow, outside
+          // undo, and its embeds ask again what they name (13 §2.5).
+          for (const r of resolvers.current.values()) r.reset();
           void core.view(netRef.current).then((nv) => {
             const g = graph.current;
             if (!g || cancelled || nv.net !== netRef.current) return;
@@ -2132,6 +2137,7 @@ export function WorkspaceScreen(props: {
       if (trashTimer) clearTimeout(trashTimer);
       window.removeEventListener('pagehide', leave);
       void docs.current?.flush().finally(() => docs.current?.destroy());
+      for (const r of resolvers.current.values()) r.dispose();
       map3d.current?.destroy();
       map3d.current = null;
       layouter.current?.destroy();
@@ -2662,6 +2668,8 @@ export function WorkspaceScreen(props: {
     cameras.current.clear();
     docs.current?.destroy();
     docs.current = makeDocs.current();
+    for (const r of resolvers.current.values()) r.dispose();
+    resolvers.current.clear();
     setNote(null);
     setBoard(null);
     setViewer(null);
@@ -3200,17 +3208,30 @@ export function WorkspaceScreen(props: {
     setPlacesFocus((f) => (f === details?.id ? f : null));
   }, [details?.id]);
 
-  /** An asset's file as an object URL, typed so the browser can show it; made once. */
-  const urlOf = async (sha: string, mime: string) => {
+  /**
+   * An asset's file as an object URL, typed so the browser can show it; made
+   * once. Askers at once share the making: the pictures of one file in a
+   * note's text are drawn together, and each would read the file and leave
+   * an object URL no one revokes.
+   */
+  const urlOf = (sha: string, mime: string): Promise<string> => {
     const key = `${sha}|${mime}`;
     const known = urls.current.get(key);
-    if (known) return known;
-    const bytes = await core.asset(sha);
-    const blob = new Blob([new Uint8Array(bytes)], { type: mime });
-    const url = URL.createObjectURL(blob);
-    urls.current.set(key, url);
-    blobs.current.set(url, blob);
-    return url;
+    if (known) return Promise.resolve(known);
+    const going = making.current.get(key);
+    if (going) return going;
+    const made = core
+      .asset(sha)
+      .then((bytes) => {
+        const blob = new Blob([new Uint8Array(bytes)], { type: mime });
+        const url = URL.createObjectURL(blob);
+        urls.current.set(key, url);
+        blobs.current.set(url, blob);
+        return url;
+      })
+      .finally(() => making.current.delete(key));
+    making.current.set(key, made);
+    return made;
   };
   /** An asset's file for its viewer: the object URL, and the file itself for pdf.js (ADR-0013). */
   const viewerFile = async (sha: string, mime: string) => {
@@ -3463,6 +3484,177 @@ export function WorkspaceScreen(props: {
   const treeRef = useRef(tree);
   treeRef.current = tree;
   const treeById = useMemo(() => new Map(tree.map((i) => [i.id, i])), [tree]);
+
+  /**
+   * The assets a note's text embeds (13 §2.5): one resolver per note, made
+   * once, so its editor is made once too; each forgets its answers when a
+   * wire, the tree or the text changes.
+   */
+  const resolvers = useRef(new Map<string, NoteResolver>());
+
+  type TreeAttrs = NonNullable<Parameters<typeof nodeIcon>[1]>;
+
+  /** Only what the tree item has, so no `undefined` reaches an optional attr. */
+  const attrsOf = (item: TreeItem): TreeAttrs => {
+    const a: TreeAttrs = {};
+    if (item.asset !== undefined) a.asset = item.asset;
+    if (item.mime !== undefined) a.mime = item.mime;
+    if (item.url !== undefined) a.url = item.url;
+    if (item.icon !== undefined) a.icon = item.icon;
+    return a;
+  };
+
+  /** The asset's viewer beside the embed, as a double click on its bubble opens it. */
+  const openEmbed = (id: string, rect: DOMRect): void => {
+    const item = treeRef.current.find((i) => i.id === id);
+    if (item?.kind !== 'asset' || !item.asset) return;
+    const type = assetType(item);
+    if (!viewable(type)) return;
+    const root = host.current?.parentElement;
+    if (!root) return;
+    const r = root.getBoundingClientRect();
+    const side = rect.left + rect.width / 2 < r.left + r.width / 2 ? 'right' : 'left';
+    const x = side === 'right' ? rect.right - r.left + 16 : rect.left - r.left - 16;
+    const y = Math.max(8, rect.top - r.top);
+    openWindowRef.current('viewer', {
+      id,
+      type,
+      sha: item.asset,
+      mime: item.mime ?? '',
+      url: null,
+      file: null,
+      at: { side, x, y },
+      mode: 'float',
+      was: 'float',
+    });
+  };
+
+  /**
+   * Files dropped or pasted into a note become assets in the note's own
+   * network beside it (13 §3.9, §2.6): put in the core first, then named in
+   * the text, so the text never points at a file the core lacks.
+   */
+  const noteFiles = async (
+    note: string,
+    files: File[],
+    how: 'drop' | 'paste',
+  ): Promise<string[]> => {
+    try {
+      return await placeFiles(note, files, how);
+    } catch (e) {
+      failed(e);
+      return [];
+    }
+  };
+
+  const placeFiles = async (
+    note: string,
+    files: File[],
+    how: 'drop' | 'paste',
+  ): Promise<string[]> => {
+    const net = treeRef.current.find((i) => i.id === note)?.parent;
+    if (!net) return [];
+    const taken = new Set(
+      treeRef.current.filter((i) => i.parent === net).map((i) => nameKey(i.name)),
+    );
+    const now = new Date();
+    const made: { id: string; name: string; sha: string; mime: string }[] = [];
+    for (const f of files) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const sha = await core.putAsset(bytes);
+      const name = freeName(assetName(f, how, now), (k) => taken.has(k));
+      taken.add(nameKey(name));
+      made.push({ id: newId(), name, sha, mime: f.type || sniffMime(bytes) || '' });
+    }
+    const first = made[0];
+    if (!first) return [];
+
+    const g = graph.current;
+    const v = viewRef.current;
+    if (g && v && netRef.current === net && g.nodes.has(note)) {
+      // The note's network is on the active canvas: one change for all of them.
+      const spots =
+        editor.current?.spotsBeside(
+          note,
+          made.map(() => ({ kind: 'asset' as const, incoming: false })),
+        ) ?? [];
+      g.transaction({ key: 'proto.change.create', params: { name: first.name } }, (tx) => {
+        for (let i = 0; i < made.length; i++) {
+          const m = made[i];
+          if (!m) continue;
+          const at = spots[i];
+          tx.add(
+            newNode({
+              id: m.id,
+              name: m.name,
+              kind: 'asset',
+              icon: v.iconFor('asset'),
+              x: at?.x ?? 0,
+              y: at?.y ?? 0,
+            }),
+          );
+          tx.attr(m.id, 'asset', m.sha);
+          if (m.mime !== '') tx.attr(m.id, 'mime', m.mime);
+        }
+      });
+      // The core has the assets before the text names them.
+      await sync.current?.settled();
+    } else {
+      // Another network: place them in the core's own view of it.
+      const view = await core.view(net);
+      const placed: Parameters<typeof placeIn>[0][number][] = [...view.nodes];
+      const ops: CoreOp[] = [];
+      for (const m of made) {
+        const at = placeIn(placed, view.edges, note, 'asset');
+        placed.push({ id: m.id, kind: 'asset', x: at.x, y: at.y });
+        ops.push({
+          op: 'createNode',
+          id: m.id,
+          kind: 'asset',
+          name: m.name,
+          net,
+          x: at.x,
+          y: at.y,
+        });
+        ops.push({ op: 'setAttr', id: m.id, key: 'asset', value: m.sha });
+        if (m.mime !== '') ops.push({ op: 'setAttr', id: m.id, key: 'mime', value: m.mime });
+      }
+      await coreStep(ops, 'proto.change.create', { name: first.name });
+    }
+    return made.map((m) => embedLink(m.name));
+  };
+
+  const embedOpenRef = useRef(openEmbed);
+  const noteFilesRef = useRef(noteFiles);
+  embedOpenRef.current = openEmbed;
+  noteFilesRef.current = noteFiles;
+
+  const resolverFor = (note: string): NoteResolver => {
+    const known = resolvers.current.get(note);
+    if (known) return known;
+    const made = new NoteResolver({
+      note,
+      linkTargets: (n, link) => core.linkTargets(n, link),
+      item: (id) => treeRef.current.find((i) => i.id === id),
+      urlOf: (sha, mime) => urlRef.current(sha, mime),
+      open: (id, rect) => embedOpenRef.current(id, rect),
+      files: (n, fs, how) => noteFilesRef.current(n, fs, how),
+      // A viewable asset (assetType → viewable) says the double click opens it; others — the name.
+      title: (item) =>
+        item.kind === 'asset' && viewable(assetType(item))
+          ? t(localeRef.current, 'embed.title', { name: item.name })
+          : item.name,
+      icon: (item) => iconSrc(nodeIcon(item.kind, attrsOf(item))),
+    });
+    resolvers.current.set(note, made);
+    return made;
+  };
+
+  // A new tree: names, files and places may have changed; another language — the titles.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the tree and the language are the triggers
+  useEffect(() => {
+    for (const r of resolvers.current.values()) r.reset();
+  }, [tree, locale]);
   const nets = useMemo(() => childNetworks(tree), [tree]);
   const collator = useMemo(() => new Intl.Collator(locale), [locale]);
 
@@ -3774,6 +3966,7 @@ export function WorkspaceScreen(props: {
             return id;
           },
           content: async () => docs.current?.doc(details.id) ?? null,
+          embeds: details.kind === 'note' ? resolverFor(details.id) : undefined,
           count: ({ done, total }) => g.setFold(details.id, { done, total, burning: null }),
           file: (file) =>
             void file
@@ -5289,6 +5482,7 @@ export function WorkspaceScreen(props: {
             frameKey={`note:${note.id}`}
             name={nameOf(note.id)}
             doc={note.doc}
+            embeds={resolverFor(note.id)}
             at={note.at}
             mode={note.mode}
             dock={dock}
@@ -5296,7 +5490,7 @@ export function WorkspaceScreen(props: {
             onMode={(step) => setWindowMode('note', step)}
             onLocate={() => locateWindow('note', note.id)}
             onDock={dockWidth}
-            onChange={() => undefined}
+            onChange={() => resolvers.current.get(note.id)?.edited()}
             onEscape={() => escapeWindow('note')}
             onClose={() => closeWindow('note')}
           />

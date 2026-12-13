@@ -149,6 +149,26 @@ pub(super) fn segments(key: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a link's path walks from its note's folder: `./x`, `../x` (13 §3.5).
+pub(super) fn from_folder(segs: &[String]) -> bool {
+    segs.first().is_some_and(|s| s == "." || s == "..")
+}
+
+/// `segs` walked from the networks `base`: `.` stays, `..` goes up; above
+/// the root there is nothing (13 §3.5).
+pub(super) fn walk(mut base: Vec<String>, segs: &[String]) -> Option<Vec<String>> {
+    for s in segs {
+        match s.as_str() {
+            "." => {}
+            ".." => {
+                base.pop()?;
+            }
+            _ => base.push(s.clone()),
+        }
+    }
+    Some(base)
+}
+
 /// The path of a Markdown link `[text](path#anchor "title")` within the
 /// link's text: its offset, its length, and whether it is in `<…>` (where
 /// spaces are written as they are).
@@ -335,7 +355,8 @@ impl<S: Store> Workspace<S> {
     /// The nodes a link of `src` may name (13 §3.5 steps 1–2), or the one
     /// its wire holds already. A link to `X.canvas` or `X.excalidraw` names
     /// the network or the board the import made of that file: its name has
-    /// no extension (13 §2.5, §3.4).
+    /// no extension (13 §2.5, §3.4). A path from the note's folder (`./x`,
+    /// `../x`) names the node at that very path, as Obsidian reads it.
     pub(super) fn candidates(
         &self,
         src: NodeId,
@@ -344,14 +365,32 @@ impl<S: Store> Workspace<S> {
         names: &HashMap<String, Vec<NodeId>>,
         was: &Before,
     ) -> Found {
+        let relative = from_folder(segs);
+        let walked;
+        let segs = if relative {
+            let mut here = self.path_keys(src, was);
+            here.pop();
+            match walk(here, segs) {
+                Some(path) if !path.is_empty() => {
+                    walked = path;
+                    &walked[..]
+                }
+                // Above the root, or the root itself: no node.
+                _ => return Found::Some(Vec::new()),
+            }
+        } else {
+            segs
+        };
         let Some(last) = segs.last() else {
             return Found::Some(Vec::new());
         };
         // A bare name — most links — is answered by the name alone: no walk
         // up the tree for its path.
-        let bare_name = segs.len() == 1;
+        let bare_name = segs.len() == 1 && !relative;
         let answers = |n: NodeId| {
-            if bare_name {
+            if relative {
+                self.path_keys(n, was) == segs
+            } else if bare_name {
                 link_key(&self.name_as(n, was)) == *last
             } else {
                 self.path_keys(n, was).ends_with(segs)

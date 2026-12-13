@@ -115,6 +115,39 @@ describe('Loro binding (10 §15 item 1)', () => {
     eb.destroy();
   });
 
+  it('undoes and redoes by the keys (Mod-z, Mod-y / Mod-Shift-z)', async () => {
+    const doc = new LoroDoc();
+    noteText(doc).insert(0, 'start');
+    doc.commit();
+    const ed = await editorFor(doc);
+    ed.view.dispatch({ changes: { from: 5, insert: ' abc' } });
+    await Promise.resolve();
+    const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+    const key = (shift: boolean) =>
+      new KeyboardEvent('keydown', {
+        key: shift ? 'Z' : 'z',
+        code: 'KeyZ',
+        shiftKey: shift,
+        ctrlKey: !mac,
+        metaKey: mac,
+        bubbles: true,
+        cancelable: true,
+      });
+    ed.view.contentDOM.dispatchEvent(key(false));
+    await Promise.resolve();
+    // The view and the document agree: the undo reached both.
+    expect(ed.view.state.doc.toString()).toBe('start');
+    expect(noteText(doc).toString()).toBe('start');
+    const redo = mac
+      ? key(true)
+      : new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ctrlKey: true, bubbles: true });
+    ed.view.contentDOM.dispatchEvent(redo);
+    await Promise.resolve();
+    expect(ed.view.state.doc.toString()).toBe('start abc');
+    expect(noteText(doc).toString()).toBe('start abc');
+    ed.destroy();
+  });
+
   it('undoes only own edits', async () => {
     const a = new LoroDoc();
     const b = new LoroDoc();

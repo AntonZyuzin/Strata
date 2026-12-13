@@ -1,6 +1,6 @@
 import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorState, type Extension, Prec } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -11,8 +11,9 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
-import { LoroSyncPlugin, LoroUndoPlugin, redo, undo } from 'loro-codemirror';
+import { LoroSyncPlugin, LoroUndoPlugin } from 'loro-codemirror';
 import { type LoroDoc, type LoroText, UndoManager } from 'loro-crdt';
+import { type EmbedSource, noteEmbeds } from './embeds';
 import { ofm } from './ofm';
 import { livePreview } from './preview';
 
@@ -35,6 +36,8 @@ export interface NoteEditorOptions {
   placeholder?: string;
   /** Called after each change of the text with its new value. */
   onChange?: (text: string) => void;
+  /** What the text's embeds name (13 §2.5): pictures and players in the text, files dropped in. */
+  embeds?: EmbedSource | undefined;
 }
 
 /** Fonts and colours from the tokens (07 §3.2: Golos Text for text, JetBrains Mono for code). */
@@ -116,20 +119,24 @@ export interface NoteEditor {
   destroy(): void;
 }
 
-export function noteExtensions(doc: LoroDoc, undoManager: UndoManager): Extension[] {
+export function noteExtensions(
+  doc: LoroDoc,
+  undoManager: UndoManager,
+  embeds?: EmbedSource,
+): Extension[] {
   return [
     // Lines split on `\n` only: a `\r` of a file with mixed line breaks stays text (source.ts).
     EditorState.lineSeparator.of('\n'),
     markdown({ base: markdownLanguage, extensions: ofm }),
     livePreview,
+    embeds ? noteEmbeds(embeds) : [],
     EditorView.lineWrapping,
     drawSelection(),
     selectedText,
     LoroSyncPlugin(doc, noteText),
     LoroUndoPlugin(doc, undoManager, noteText),
+    undoKeys(undoManager),
     keymap.of([
-      { key: 'Mod-z', run: undo, preventDefault: true },
-      { key: 'Mod-y', mac: 'Mod-Shift-z', run: redo, preventDefault: true },
       indentWithTab,
       ...defaultKeymap,
       ...historyKeymap.filter((k) => !/z|y/i.test(k.key ?? '')),
@@ -138,10 +145,30 @@ export function noteExtensions(doc: LoroDoc, undoManager: UndoManager): Extensio
   ];
 }
 
+/**
+ * `Mod-z` and redo straight on the UndoManager (10 §9.2), above the plugin's
+ * own `Prec.high` keys: its commands undo inside a transaction, the
+ * document's event then dispatches into that update, CodeMirror 6.43 throws
+ * and the view keeps the old text — the keys did nothing in a note.
+ */
+function undoKeys(undoManager: UndoManager): Extension {
+  const step = (back: boolean) => () => {
+    if (back) undoManager.undo();
+    else undoManager.redo();
+    return true;
+  };
+  return Prec.highest(
+    keymap.of([
+      { key: 'Mod-z', run: step(true), preventDefault: true },
+      { key: 'Mod-y', mac: 'Mod-Shift-z', run: step(false), preventDefault: true },
+    ]),
+  );
+}
+
 export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
   // Undo of one's own edits: 100 steps, merged within 1000 ms (10 §9.2).
   const undoManager = new UndoManager(o.doc, { maxUndoSteps: 100, mergeInterval: 1000 });
-  const extensions = noteExtensions(o.doc, undoManager);
+  const extensions = noteExtensions(o.doc, undoManager, o.embeds);
   if (o.placeholder) extensions.push(placeholder(o.placeholder));
   if (o.onChange) {
     const cb = o.onChange;

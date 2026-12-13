@@ -3226,7 +3226,8 @@ button.is-danger {
 }
 
 /* A line and its fix (13 §3.6): the fix's column as wide as its longest
-   word in either language, a tick in its place once fixed. */
+   label in either language — «Choose a file…» (13 §2.5) — a tick in its
+   place once fixed. */
 .import-line {
   display: flex;
   align-items: center;
@@ -3236,7 +3237,7 @@ button.is-danger {
 .import-act,
 .import-fixed {
   flex: none;
-  width: 12ch;
+  width: 16ch;
 }
 
 .import-act {

@@ -1,4 +1,5 @@
 import {
+  fileGhost,
   IMPORT_SECTIONS,
   type ImportCounts,
   type ImportItem,
@@ -42,23 +43,30 @@ export function itemText(locale: Locale, item: ImportItem): string {
 
 /**
  * What a line of the report can fix (13 §3.6), each one step of undo: a
- * ghost's note made beside the note that links to it; a ghost bound to the
- * owner of the alias it matches; an ambiguous link pinned to the node the
- * user chooses (S1 step 8).
+ * ghost's note made beside the note that links to it; a file's ghost the
+ * asset of the file the user picks (13 §2.5); a ghost bound to the owner of
+ * the alias it matches; an ambiguous link pinned to the node the user
+ * chooses (S1 step 8).
  */
 export interface ReportActions {
   create(item: ImportItem): Promise<void>;
+  /**
+   * The picker opens in the click itself — WebKit opens it only in a
+   * gesture; the promise settles once the asset stands where the ghost
+   * stood, and a cancelled pick leaves it waiting: no step, no tick.
+   */
+  pick(item: ImportItem): Promise<void>;
   bind(item: ImportItem): Promise<void>;
   targets(item: ImportItem): Promise<LinkTargets>;
   choose(item: ImportItem, target: string): Promise<void>;
 }
 
 /** What a line can do, by its message. */
-type Act = 'create' | 'bind' | 'choose';
+type Act = 'create' | 'pick' | 'bind' | 'choose';
 
 function actOf(item: ImportItem): Act | null {
   if (!item.node || !item.link) return null;
-  if (item.code === 'ghost') return 'create';
+  if (item.code === 'ghost') return fileGhost(item.link) ? 'pick' : 'create';
   if (item.code === 'ghostAlias' && item.target) return 'bind';
   if (item.code === 'ambiguous') return 'choose';
   return null;
@@ -97,6 +105,7 @@ export function ImportReportWindow(props: {
     const fixed = () => props.onDone?.(index);
     const kind = actOf(item);
     if (kind === 'create') void actions.create(item).then(fixed);
+    if (kind === 'pick') void actions.pick(item).then(fixed);
     if (kind === 'bind') void actions.bind(item).then(fixed);
     if (kind === 'choose') {
       void actions.targets(item).then((t) =>

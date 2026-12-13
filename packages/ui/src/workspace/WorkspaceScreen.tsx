@@ -8,6 +8,7 @@ import {
   CoreSync,
   type ExternalWire,
   type Flag,
+  fileGhost,
   flagsOf,
   followExternal,
   followFolds,
@@ -19,10 +20,12 @@ import {
   type History,
   type HomeBackend,
   hasCanvas,
+  type ImportItem,
   type ImportProgress,
   type ImportReport,
   isTask,
   linkOf,
+  mimeOfName,
   type NetworkView,
   type NodeDetails,
   type NodeKind,
@@ -880,6 +883,34 @@ export function WorkspaceScreen(props: {
       .catch(() => undefined);
   }, [core]);
 
+  /** The hidden input of a ghost's file (13 §2.5) and what waits for its pick. */
+  const ghostInput = useRef<HTMLInputElement>(null);
+  const ghostPicked = useRef<((file: File) => void) | null>(null);
+  /**
+   * The system's file picker, opened at once — in the click that asks for
+   * it, as WebKit and WKWebView open it only in a gesture of the user (13
+   * §2.5). The promise settles with the file picked; a cancelled pick
+   * leaves it waiting, and nothing changes: no step, no toast.
+   */
+  const pickFile = (accept: string) =>
+    new Promise<File>((resolve) => {
+      const input = ghostInput.current;
+      if (!input) return;
+      ghostPicked.current = resolve;
+      input.accept = accept;
+      input.value = '';
+      input.click();
+    });
+  /** A file as an asset's attributes (05 §4.4): its bytes in the store, its type. */
+  const fileAttrs = async (file: File): Promise<[AttrKey, string][]> => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sha = await core.putAsset(bytes);
+    const mime = file.type || sniffMime(bytes) || mimeOfName(file.name);
+    const attrs: [AttrKey, string][] = [['asset', sha]];
+    if (mime) attrs.push(['mime', mime]);
+    return attrs;
+  };
+
   // One canvas per opened workspace; its callbacks read refs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the canvas is set up once
   useEffect(() => {
@@ -1064,6 +1095,18 @@ export function WorkspaceScreen(props: {
       // The shortcut of an appearance (06 §12.2): the node is chosen, its
       // panel shows «Где размещена».
       places: (e) => setPlacesFocus(e.id),
+      // A file's ghost (13 §2.5, 06 §14): the picker opens in the click; the
+      // file picked becomes the asset in the ghost's place, one step of undo.
+      ghostFile: (e) => {
+        void pickFile(e.accept)
+          .then(fileAttrs)
+          .then((attrs) => {
+            if (!pane.editor?.materializeGhost(e.from, e.name, attrs)) {
+              toast('ws.refused', { message: e.name });
+            }
+          })
+          .catch(refused);
+      },
       // The star map is the first canvas's view (ADR-0015): one canvas first.
       map: () => toMapRef.current(),
       minimap: (open) => {
@@ -2843,20 +2886,32 @@ export function WorkspaceScreen(props: {
   }, [opened.workspace.id]);
 
   /**
-   * The report's fixes (13 §3.6), each one step of undo: a ghost's note
-   * where the ghost stands, as a click on it makes; a link written as the
-   * path to the node it is to name (S1 step 8).
+   * A ghost of the report made a node where the ghost stands, as a click on
+   * it makes: a note, or with `asset` the asset of the file picked (13 §2.5).
+   */
+  const materialize = async (item: ImportItem, asset?: [AttrKey, string][]) => {
+    if (!item.node || !item.link) return;
+    const d = await core.node(item.node);
+    if (d.parent && d.parent !== netRef.current) await loadRef.current(d.parent);
+    editor.current?.flyTo([item.node]);
+    if (!editor.current?.materializeGhost(item.node, item.link, asset)) {
+      toast('ws.refused', { message: item.link });
+      throw new Error('no ghost');
+    }
+  };
+  /**
+   * The report's fixes (13 §3.6), each one step of undo: a ghost's note or,
+   * for a file's ghost, its asset; a link written as the path to the node
+   * it is to name (S1 step 8).
    */
   const reportActions: ReportActions = {
-    create: async (item) => {
-      if (!item.node || !item.link) return;
-      const d = await core.node(item.node);
-      if (d.parent && d.parent !== netRef.current) await loadRef.current(d.parent);
-      editor.current?.flyTo([item.node]);
-      if (!editor.current?.materializeGhost(item.node, item.link)) {
-        toast('ws.refused', { message: item.link });
-        throw new Error('no ghost');
-      }
+    create: (item) => materialize(item),
+    // The picker in the click itself (WebKit), the network after the pick.
+    pick: async (item) => {
+      const file = item.link ? fileGhost(item.link) : null;
+      if (!file) return;
+      const attrs = await pickFile(file.accept).then(fileAttrs);
+      await materialize(item, attrs);
     },
     bind: async (item) => {
       if (!item.node || !item.link || !item.target) return;
@@ -4905,6 +4960,20 @@ export function WorkspaceScreen(props: {
       }
     >
       <div className="ws-panel-probe" aria-hidden="true" />
+      <input
+        ref={ghostInput}
+        className="sr-only"
+        type="file"
+        tabIndex={-1}
+        aria-label={t(locale, 'ins.pickFile')}
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          const then = ghostPicked.current;
+          ghostPicked.current = null;
+          e.currentTarget.value = '';
+          if (file && then) then(file);
+        }}
+      />
       <div
         ref={host}
         className={split?.active === 'first' ? 'proto-canvas is-active' : 'proto-canvas'}

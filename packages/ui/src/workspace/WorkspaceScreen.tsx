@@ -169,8 +169,10 @@ import { PathBar, type PathChildren } from './PathBar';
 import {
   activePane,
   allPanes,
+  besideOf,
   besidePane,
   type Camera,
+  dropStep,
   newPane,
   type Pane,
   type Panes,
@@ -756,14 +758,24 @@ export function WorkspaceScreen(props: {
   const host2 = useRef<HTMLDivElement>(null);
   /** The second canvas's network, way and camera as it closed: `Ctrl+\` opens it there again. */
   const lastSecond = useRef<{ net: string; entry: string[]; camera: Camera | null } | null>(null);
+  /** A network asked for the second canvas before it is made: «Открыть во втором холсте» (B6.1). */
+  const besideAsk = useRef<{ net: string; way: string[] } | null>(null);
   /** `activate` for the canvas's own callbacks, which are made once. */
   const activateRef = useRef<(which: 'first' | 'second') => void>(() => undefined);
   /** To the star map, set below. */
   const toMapRef = useRef<() => void>(() => undefined);
-  /** Makes the second canvas in its element and lets it go; set with the first. */
-  const splitRef = useRef<{ open: (el: HTMLDivElement) => Promise<void>; close: () => void }>({
+  /**
+   * Makes the second canvas in its element and lets it go; shows a network on
+   * a canvas there and makes it active (B6.1). Set with the first.
+   */
+  const splitRef = useRef<{
+    open: (el: HTMLDivElement) => Promise<void>;
+    close: () => void;
+    show: (which: 'first' | 'second', net: string, way: string[]) => Promise<void>;
+  }>({
     open: async () => undefined,
     close: () => undefined,
+    show: async () => undefined,
   });
   /** Where one has been, and the quick marks, on this device (09 §6.1–6.2). */
   const navRef = useRef(NavHistory.load(readLocal(navKey(opened.workspace.id))));
@@ -1728,16 +1740,15 @@ export function WorkspaceScreen(props: {
               ? { op: 'place', id: n.id, net: e.net, x, y }
               : { op: 'relocate', id: n.id, from: from.net, to: e.net, x, y };
           });
-          const params = { n: go.length, to: nameOf(e.net) };
-          const label =
-            e.how === 'appear'
-              ? { key: 'ws.change.placeIn', params }
-              : e.how === 'copy'
-                ? { key: 'proto.change.copy', params }
-                : { key: 'ws.change.relocate', params };
-          await core.apply(ops, label, e.amend);
-          if (e.how !== 'appear') {
-            wasHere(go.filter((n) => p.here.includes(n.id)).length);
+          // Into the network both canvases show: a move to where they were dropped (B6.1).
+          const step = dropStep(e.how, from.net, e.net);
+          await core.apply(
+            ops,
+            { key: step.key, params: { n: go.length, to: nameOf(e.net) } },
+            e.amend,
+          );
+          if (step.sayHere) wasHere(go.filter((n) => p.here.includes(n.id)).length);
+          if (step.left) {
             leftClip(
               from.net,
               go.map((n) => n.id),
@@ -2047,7 +2058,10 @@ export function WorkspaceScreen(props: {
       opening = true;
       try {
         const from = activePane(panes.current);
-        const last = lastSecond.current;
+        // A network asked for it comes first, framed afresh; then where it closed.
+        const asked = besideAsk.current;
+        besideAsk.current = null;
+        const last = asked ? null : lastSecond.current;
         const [v, icons] = await Promise.all([
           CanvasView.create(hostEl),
           nodeIconImages(readableRef.current),
@@ -2057,18 +2071,19 @@ export function WorkspaceScreen(props: {
           return;
         }
         const ground = dress(v, icons);
-        const p = newPane(last?.net ?? from.net);
+        const p = newPane(asked?.net ?? last?.net ?? from.net);
         p.host = hostEl;
         p.view = v;
         p.ground = ground;
-        const camera =
-          last?.camera ??
-          (from.view
-            ? { x: from.view.camera.x, y: from.view.camera.y, zoom: from.view.camera.zoom }
-            : null);
+        const camera = asked
+          ? null
+          : (last?.camera ??
+            (from.view
+              ? { x: from.view.camera.x, y: from.view.camera.y, zoom: from.view.camera.zoom }
+              : null));
         if (camera) p.cameras.set(p.net, camera);
         panes.current.second = p;
-        await queue(() => showIn(p, p.net, last?.entry ?? from.entry, true));
+        await queue(() => showIn(p, p.net, asked?.way ?? last?.entry ?? from.entry, true));
         activateRef.current('second');
         p.view?.canvas.focus();
       } catch (e: unknown) {
@@ -2093,6 +2108,18 @@ export function WorkspaceScreen(props: {
       p.sync?.destroy();
       v?.destroy();
       ps.second = null;
+    };
+    /** Network `net` on canvas `which`, which becomes the active one (B6.1). */
+    splitRef.current.show = async (which, net, way) => {
+      const p = which === 'second' ? panes.current.second : panes.current.first;
+      if (!p || cancelled) return;
+      try {
+        await queue(() => showIn(p, net, way, true));
+        activateRef.current(which);
+        p.view?.canvas.focus();
+      } catch (e: unknown) {
+        toast('ws.unopened', { message: e instanceof Error ? e.message : String(e) });
+      }
     };
 
     Promise.all([CanvasView.create(el), nodeIconImages(readableRef.current)])
@@ -2315,6 +2342,29 @@ export function WorkspaceScreen(props: {
     if (panes.current.second) closeSplit();
     else setSplit((s) => s ?? { active: 'first', at: 0.5 });
   }, [closeSplit]);
+
+  /**
+   * «Открыть во втором холсте» of a folder or project (B6.1): with one canvas
+   * a second one is made with its network, with two the one not active shows
+   * it; either becomes active. `way` — the entry path to it (05 §9.3).
+   */
+  const openBeside = (id: string, way: string[]) => {
+    const ps = panes.current;
+    const which = besideOf(ps.active, ps.second !== null);
+    if (which === 'second' && !ps.second) {
+      // The second canvas is being made: this one asks nothing of it.
+      if (split) return;
+      besideAsk.current = { net: id, way };
+      setSplit({ active: 'first', at: 0.5 });
+      return;
+    }
+    void splitRef.current.show(which, id, way);
+  };
+  /** The item of «Открыть во втором холсте», as the canvases are now. */
+  const openBesideKey = (): MessageKey =>
+    besideOf(split?.active ?? 'first', split !== null) === 'first'
+      ? 'ctx.openFirst'
+      : 'ctx.openSecond';
 
   // The second canvas is made once its element is there.
   useEffect(() => {
@@ -4435,6 +4485,12 @@ export function WorkspaceScreen(props: {
       return [
         { label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => ed.createAt(sx, sy) },
         { label: t(locale, 'ctx.showAll'), hint: 'H', onSelect: () => ed.fitAll() },
+        // The second canvas by the mouse too (B6.1, ADR-0015).
+        {
+          label: t(locale, split ? 'ctx.splitClose' : 'ctx.split'),
+          hint: 'Ctrl+\\',
+          onSelect: toggleSplit,
+        },
         // What was cut or copied goes where the menu was opened (06 §12.1).
         ...pasteItems(() => at),
         // The network's wire styles (06 §6.2): the one they have is ticked,
@@ -4497,6 +4553,13 @@ export function WorkspaceScreen(props: {
         label: t(locale, 'ctx.open'),
         hint: 'Enter',
         onSelect: () => eventsRef.current?.open?.(n.id),
+      });
+    }
+    // A folder's or project's network on the other canvas (B6.1), the way through this one.
+    if (n.kind === 'network' || n.kind === 'project') {
+      items.push({
+        label: t(locale, openBesideKey()),
+        onSelect: () => openBeside(n.id, [...entryRef.current, n.id]),
       });
     }
     items.push({
@@ -4901,6 +4964,14 @@ export function WorkspaceScreen(props: {
           trash={trash ?? []}
           onSelect={(id) => void selectLayer(id)}
           onOpen={(id, as) => void selectLayer(id, as)}
+          beside={{
+            label: openBesideKey(),
+            open: (id) =>
+              openBeside(
+                id,
+                pathTo(tree, id).map(([pid]) => pid),
+              ),
+          }}
           onFiltered={(id) => void selectLayer(id).then(focusCanvas)}
           onRename={renameNode}
           onColor={(id, x, y) =>

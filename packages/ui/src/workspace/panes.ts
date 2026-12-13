@@ -1,5 +1,5 @@
 import type { CoreSync, Graph, NetworkView } from '@strata/backend';
-import type { CanvasView, Editor, EditorEvents } from '@strata/canvas';
+import type { CanvasView, DropHow, Editor, EditorEvents } from '@strata/canvas';
 import { useState } from 'react';
 
 /** Where a canvas looks: the world point in its middle and the zoom. */
@@ -88,6 +88,39 @@ export function allPanes(p: Panes): Pane[] {
 export function besidePane(p: Panes, pane: Pane): Pane | null {
   if (!p.second) return null;
   return pane === p.first ? p.second : p.first;
+}
+
+/**
+ * The canvas «Открыть во втором холсте» shows a network on (B6.1): with one
+ * canvas, a second one made for it; with two, the one not active — «Открыть
+ * в первом холсте» while the second is active. It becomes the active one.
+ */
+export function besideOf(active: 'first' | 'second', two: boolean): 'first' | 'second' {
+  return two && active === 'second' ? 'first' : 'second';
+}
+
+/** What a drop onto the canvas beside writes and says (ADR-0015, B6.1). */
+export interface DropStep {
+  /** The step's label, with `n` and `to`. */
+  key: 'ws.change.placeIn' | 'proto.change.copy' | 'proto.change.moveMany' | 'ws.change.relocate';
+  /** Nodes that lay in the network already are named by a toast (05 §5). */
+  sayHere: boolean;
+  /** The nodes left their network: no longer cut there (☑ Q-06-17). */
+  left: boolean;
+}
+
+/**
+ * A drop from network `from` onto the canvas beside, showing `to`: an
+ * appearance, a copy with `Alt`, else a move. Into the same network — both
+ * canvases show it — the nodes only move to where they were dropped: the
+ * core relocates them within it, nothing lay there «already».
+ */
+export function dropStep(how: DropHow, from: string, to: string): DropStep {
+  if (how === 'appear') return { key: 'ws.change.placeIn', sayHere: false, left: false };
+  if (how === 'copy') return { key: 'proto.change.copy', sayHere: false, left: false };
+  return from === to
+    ? { key: 'proto.change.moveMany', sayHere: false, left: false }
+    : { key: 'ws.change.relocate', sayHere: true, left: true };
 }
 
 /**

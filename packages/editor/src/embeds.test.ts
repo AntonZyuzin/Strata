@@ -291,6 +291,28 @@ describe('paste and drop of files', () => {
     ed.destroy();
   });
 
+  it('lands where it was pasted though the text changed while the files were put', async () => {
+    const src = fake({});
+    let put: (links: string[]) => void = () => {};
+    vi.mocked(src.files).mockImplementation(
+      () =>
+        new Promise<string[]>((resolve) => {
+          put = resolve;
+        }),
+    );
+    const { ed, doc } = await editorWith('one two', src);
+    ed.view.dispatch({ selection: { anchor: 4 } });
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    ed.view.contentDOM.dispatchEvent(filesEvent('paste', [file], ''));
+    // Typed while the asset is put: before the place, then at it.
+    ed.view.dispatch({ changes: { from: 0, insert: 'zero ' } });
+    ed.view.dispatch({ changes: { from: 9, insert: 'and ' } });
+    put(['![[a.png]]']);
+    await flush();
+    expect(noteText(doc).toString()).toBe('zero one ![[a.png]]and two');
+    ed.destroy();
+  });
+
   it('leaves a paste without files alone', async () => {
     const src = fake({});
     const { ed, doc } = await editorWith('start', src);

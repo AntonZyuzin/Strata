@@ -669,6 +669,8 @@ export function WorkspaceScreen(props: {
   const urls = useRef(new Map<string, string>());
   /** The file behind each object URL: pdf.js reads it, the CSP lets no fetch of `blob:` (ADR-0013). */
   const blobs = useRef(new Map<string, Blob>());
+  /** Object URLs being made: a second asker waits for the same one (13 §2.5). */
+  const making = useRef(new Map<string, Promise<string>>());
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
   /** Fetches the previews of these link assets (✅ Q-13-16); set with the canvas. */
@@ -3152,17 +3154,30 @@ export function WorkspaceScreen(props: {
     setPlacesFocus((f) => (f === details?.id ? f : null));
   }, [details?.id]);
 
-  /** An asset's file as an object URL, typed so the browser can show it; made once. */
-  const urlOf = async (sha: string, mime: string) => {
+  /**
+   * An asset's file as an object URL, typed so the browser can show it; made
+   * once. Askers at once share the making: the pictures of one file in a
+   * note's text are drawn together, and each would read the file and leave
+   * an object URL no one revokes.
+   */
+  const urlOf = (sha: string, mime: string): Promise<string> => {
     const key = `${sha}|${mime}`;
     const known = urls.current.get(key);
-    if (known) return known;
-    const bytes = await core.asset(sha);
-    const blob = new Blob([new Uint8Array(bytes)], { type: mime });
-    const url = URL.createObjectURL(blob);
-    urls.current.set(key, url);
-    blobs.current.set(url, blob);
-    return url;
+    if (known) return Promise.resolve(known);
+    const going = making.current.get(key);
+    if (going) return going;
+    const made = core
+      .asset(sha)
+      .then((bytes) => {
+        const blob = new Blob([new Uint8Array(bytes)], { type: mime });
+        const url = URL.createObjectURL(blob);
+        urls.current.set(key, url);
+        blobs.current.set(url, blob);
+        return url;
+      })
+      .finally(() => making.current.delete(key));
+    making.current.set(key, made);
+    return made;
   };
   /** An asset's file for its viewer: the object URL, and the file itself for pdf.js (ADR-0013). */
   const viewerFile = async (sha: string, mime: string) => {

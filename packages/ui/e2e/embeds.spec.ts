@@ -248,6 +248,35 @@ test('a dropped PNG gets an asset and a wire beside the note; undo takes text an
     .toEqual(expect.arrayContaining(['Скетч.png']));
 });
 
+test('the pictures of one file share one object URL, its file read once', async ({ page }) => {
+  test.setTimeout(90_000);
+  await importVault(page);
+  await openNote(page, 'Входящие');
+  await page.locator('.note-window .cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  // Two embeds of a picture the workspace lacks yet: ghosts, no file asked for.
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('![[Скетч.png]]');
+  }
+  await page.keyboard.press('Enter');
+  await settled(page);
+  await expect(page.locator('.note-window .cm-st-embed-ghost')).toHaveCount(2);
+  // The file dropped in: its embeds turn pictures together and ask for its URL at once.
+  await pngIn(page, '.note-window .cm-content', 'drop', 'Скетч.png');
+  const pictures = page.locator('.note-window .cm-st-embed-image img[alt="Скетч.png"]');
+  await expect(pictures).toHaveCount(3);
+  await expect
+    .poll(() =>
+      pictures.evaluateAll(
+        (els) => els.filter((e) => (e as HTMLImageElement).naturalWidth > 0).length,
+      ),
+    )
+    .toBe(3);
+  const urls = await pictures.evaluateAll((els) => els.map((e) => (e as HTMLImageElement).src));
+  expect(new Set(urls).size).toBe(1);
+});
+
 test('a picture pasted from the clipboard gets Obsidian’s name', async ({ page }) => {
   test.setTimeout(90_000);
   await importVault(page);

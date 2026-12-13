@@ -553,6 +553,41 @@ function placeOf(el: HTMLElement): DOMRect {
   return ed ? new DOMRect(ed.left, own.top, ed.width, own.height) : own;
 }
 
+/** A place files go once they are assets, or the end of the wait for them. */
+const holdAt = StateEffect.define<{ key: object; from: number; to: number }>();
+const letGo = StateEffect.define<object>();
+
+/**
+ * Where files being made assets will go, followed through the edits made
+ * while they are put: typing goes on meanwhile, and a place taken before
+ * the wait would land the links inside the new text.
+ */
+const held = StateField.define<ReadonlyMap<object, { from: number; to: number }>>({
+  create: () => new Map(),
+  update(value, tr) {
+    let next = value;
+    if (tr.docChanged && next.size > 0) {
+      const moved = new Map<object, { from: number; to: number }>();
+      for (const [key, r] of next) {
+        // Typed at the place: after the links, as it was typed after the drop.
+        const from = tr.changes.mapPos(r.from, -1);
+        moved.set(key, { from, to: Math.max(from, tr.changes.mapPos(r.to, -1)) });
+      }
+      next = moved;
+    }
+    for (const e of tr.effects) {
+      if (e.is(holdAt)) {
+        next = new Map(next).set(e.value.key, { from: e.value.from, to: e.value.to });
+      } else if (e.is(letGo)) {
+        const rest = new Map(next);
+        rest.delete(e.value);
+        next = rest;
+      }
+    }
+    return next;
+  },
+});
+
 /** Files dropped or pasted become assets; one dispatch — one step of undo. */
 async function insertFiles(
   view: EditorView,
@@ -562,20 +597,25 @@ async function insertFiles(
   from: number,
   to: number,
 ): Promise<void> {
-  let links: string[];
+  const key = {};
+  view.dispatch({ effects: holdAt.of({ key, from, to: Math.max(from, to) }) });
+  let links: string[] = [];
   try {
     links = await source.files(files, how);
   } catch {
+    links = [];
+  }
+  if (!view.dom.isConnected) return;
+  const place = view.state.field(held).get(key);
+  if (links.length === 0 || !place) {
+    view.dispatch({ effects: letGo.of(key) });
     return;
   }
-  if (links.length === 0 || !view.dom.isConnected) return;
-  const end = view.state.doc.length;
-  const a = Math.min(Math.max(from, 0), end);
-  const b = Math.min(Math.max(to, a), end);
   const insert = links.join('\n');
   view.dispatch({
-    changes: { from: a, to: b, insert },
-    selection: { anchor: a + insert.length },
+    changes: { from: place.from, to: place.to, insert },
+    selection: { anchor: place.from + insert.length },
+    effects: letGo.of(key),
     userEvent: how === 'drop' ? 'input.drop' : 'input.paste',
     scrollIntoView: true,
   });
@@ -620,5 +660,5 @@ function fileHandlers(source: EmbedSource) {
 /** Assets shown inside the text (ADR-0007 item 3, 13 §2.5): widgets and drop/paste of files. */
 export function noteEmbeds(source: EmbedSource): Extension {
   const field = embedField(source);
-  return [field, embedPlugin(source, field), Prec.highest(fileHandlers(source))];
+  return [field, held, embedPlugin(source, field), Prec.highest(fileHandlers(source))];
 }

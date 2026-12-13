@@ -558,6 +558,9 @@ export function WorkspaceScreen(props: {
   const [note, setNote] = useState<WindowState['note']>(null);
   const [board, setBoard] = useState<WindowState['board']>(null);
   const [viewer, setViewer] = useState<WindowState['viewer']>(null);
+  /** The windows as now, for answers of the core that come after a render. */
+  const windowsRef = useRef<WindowState>({ note, board, viewer });
+  windowsRef.current = { note, board, viewer };
   /** The dock's width on this device (06 §2.2, 05 §13); none — 40 % of the canvas. */
   const [dock, setDock] = useState<number | null>(loadDock);
   /** Sizes given by hand on this device (06 §2.1, 07 §8.2): «Ноды» and the panel in `ch`, never under their default. */
@@ -1433,7 +1436,11 @@ export function WorkspaceScreen(props: {
       // The keys are the active canvas's (ADR-0015).
       if (!active) ed.setOverlayOpen(true);
       p.editor = ed;
-      p.sync = new CoreSync(core, g, id, refused, setHistory);
+      // A step waits for the windows' edits: one that takes a window's node
+      // to the trash finds its text written (06 §2.2).
+      p.sync = new CoreSync(core, g, id, refused, setHistory, () =>
+        docs.current ? docs.current.flush() : Promise.resolve(),
+      );
       if (first) {
         if (keep && map3d.current) {
           map3d.current.adopt(g);
@@ -2423,6 +2430,51 @@ export function WorkspaceScreen(props: {
       setViewerFocus(false);
     }
   }, [view3d]);
+
+  // A window's node gone to the trash by any path — `Del`, «Удалить везде»,
+  // its network's cascade, an undo, «Откатить», the star map, the canvas
+  // beside (06 §2.2): its window closes, as at «Очистить», and «Вернуть» does
+  // not open it again. The tree has live nodes only; a node missing from it is
+  // asked of the core, so the window of a node made after that tree was read
+  // stays. Its document is let go: the core refuses it now (10 §2.4).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on a new tree only
+  useEffect(() => {
+    const live = new Set(tree.map((i) => i.id));
+    const asked = [note?.id, board?.id, viewer?.id].filter(
+      (id): id is string => id !== undefined && !live.has(id),
+    );
+    if (asked.length === 0) return;
+    let stale = false;
+    void Promise.all(
+      asked.map((id) =>
+        core.node(id).then(
+          () => null,
+          // Refused: no such node, or one in the trash.
+          (e: unknown) => (e instanceof CoreError && e.invalid ? id : null),
+        ),
+      ),
+    ).then((answers) => {
+      const went = new Set(answers.filter((id): id is string => id !== null));
+      if (stale || went.size === 0) return;
+      docs.current?.forget(went);
+      // The keys go back to the canvas only from a window that goes.
+      const held = WINDOW_KINDS.some((k) => {
+        const w = windowsRef.current[k];
+        return w !== null && went.has(w.id) && document.activeElement?.closest(WINDOW_CLASS[k]);
+      });
+      const close = <W extends { id: string }>(w: W | null) => (w && went.has(w.id) ? null : w);
+      setNote(close);
+      setBoard(close);
+      setViewer(close);
+      const { board: b, viewer: v } = windowsRef.current;
+      if (b && went.has(b.id)) setBoardFocus(false);
+      if (v && went.has(v.id)) setViewerFocus(false);
+      if (held) focusCanvas();
+    });
+    return () => {
+      stale = true;
+    };
+  }, [tree]);
 
   // A search of one view closes with it (2D ↔ 3D) — in the commit that
   // changes the view: after paint it would close a `Ctrl+F` typed at once.

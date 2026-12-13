@@ -1,4 +1,4 @@
-import type { Core } from '@strata/backend';
+import { type Core, CoreError } from '@strata/backend';
 import { LoroDoc } from 'loro-crdt';
 
 /**
@@ -96,7 +96,16 @@ export class CoreDocs {
           const id = name.slice('content/'.length);
           const e = this.open.get(id);
           if (!e) continue;
-          const update = await this.core.pullDoc(name, e.doc.oplogVersion().encode());
+          let update: Uint8Array;
+          try {
+            update = await this.core.pullDoc(name, e.doc.oplogVersion().encode());
+          } catch (err) {
+            // Its node went to the trash (06 §2.2): the core refuses its
+            // document now, so it is let go and the others are still read.
+            if (!(err instanceof CoreError && err.invalid)) throw err;
+            this.forget([id]);
+            continue;
+          }
           if (update.length === 0) continue;
           e.doc.import(update);
           // What came from the core is not to be sent back.
@@ -120,9 +129,10 @@ export class CoreDocs {
   }
 
   /**
-   * The documents of nodes gone for good (10 §10.4): the core has them no
-   * more, so nothing is sent for them or asked of it. Their edits not sent
-   * go with them; the screen flushes before the purge.
+   * The documents of nodes gone for good (10 §10.4) or to the trash (06
+   * §2.2): the core refuses them, so nothing is sent for them or asked of it;
+   * one opened again comes from the core afresh. Their edits not sent go with
+   * them: the screen flushes before the purge, a step waits for the flush.
    */
   forget(ids: Iterable<string>): void {
     for (const id of ids) {

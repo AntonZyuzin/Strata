@@ -244,6 +244,12 @@ export class CoreSync {
     private readonly onError: (e: unknown) => void,
     /** The core's undo and redo after each step: the session's, across networks. */
     private readonly onHistory: (h: History) => void = () => undefined,
+    /**
+     * What reaches the core before each step: the content windows' edits
+     * (10 §2.4), so a step that takes a window's node to the trash finds the
+     * text typed a moment before it written (06 §2.2).
+     */
+    private readonly before: () => Promise<void> = () => Promise.resolve(),
   ) {
     this.off = graph.subscribe((e) => this.follow(e));
   }
@@ -261,6 +267,8 @@ export class CoreSync {
     // After a refusal the steps queued behind it no longer match the core:
     // they are dropped, and the caller starts over from the core's network.
     this.queue = this.queue.then(async () => {
+      if (this.broken) return;
+      await this.before();
       if (!this.broken) this.onHistory(await f());
     });
     this.queue = this.queue.catch((e: unknown) => {

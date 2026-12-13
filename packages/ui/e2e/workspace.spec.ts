@@ -3251,8 +3251,8 @@ test.describe('a workspace on the core', () => {
     await expect(dialog).toHaveCount(0);
     await expect(summary).toHaveText('Корзина (1)');
     // One more to the trash, its toast with «Отменить» fresh, its note's
-    // window open: a window stays with its node (06 §2.2) till it goes for
-    // good. `Tab` goes round inside the dialog (06 §1.1).
+    // window open: the window closes with its node at the trash (06 §2.2).
+    // `Tab` goes round inside the dialog (06 §1.1).
     await select(page, 'Черновик');
     await page.keyboard.press('Enter');
     const noteWindow = page.locator('.note-window');
@@ -3260,7 +3260,7 @@ test.describe('a workspace on the core', () => {
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Delete');
     await expect(summary).toHaveText('Корзина (2)');
-    await expect(noteWindow).toBeVisible();
+    await expect(noteWindow).toHaveCount(0);
     const undoToast = page.locator('.toasts').getByRole('button', { name: 'Отменить' });
     await expect(undoToast.last()).toBeVisible();
     await empty.click();
@@ -3282,7 +3282,7 @@ test.describe('a workspace on the core', () => {
       page.locator('.tabbar-tools').getByRole('button', { name: 'Отменить', exact: true }),
     ).toBeDisabled();
     await expect(undoToast).toHaveCount(0);
-    // The window of what went closes; the core refused nothing.
+    // No window of what went is left; the core refused nothing.
     await expect(noteWindow).toHaveCount(0);
     await expect(page.locator('.toast', { hasText: 'Ядро не приняло шаг' })).toHaveCount(0);
     // `Ctrl+O` has nothing in the trash: «Создать» alone, a group without its header.

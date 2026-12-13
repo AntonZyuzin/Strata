@@ -82,6 +82,39 @@ describe('the canvas and the core in step', () => {
     expect(errors).toEqual([]);
   });
 
+  it("sends a step after what must reach the core first: the windows' edits (06 §2.2)", async () => {
+    const home = await browserHome(memoryShelf());
+    const { root } = await home.create('Тест');
+    const g = graphOf(await home.core.view(root), () => 0);
+    const order: string[] = [];
+    const errors: unknown[] = [];
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const sync = new CoreSync(
+      home.core,
+      g,
+      root,
+      (e) => errors.push(e),
+      () => order.push('step'),
+      async () => {
+        order.push('before');
+        await held;
+      },
+    );
+    g.transaction({ key: 't.create' }, (tx) => tx.add(node(A, 'Первая')));
+    await new Promise((r) => setTimeout(r, 20));
+    // Held: nothing of the step is in the core yet.
+    expect(order).toEqual(['before']);
+    expect((await home.core.view(root)).nodes).toEqual([]);
+    release();
+    await sync.settled();
+    expect(order).toEqual(['before', 'step']);
+    expect((await home.core.view(root)).nodes.map((n) => n.name)).toEqual(['Первая']);
+    expect(errors).toEqual([]);
+  });
+
   it("keeps the network's wire style in the core, one step of undo (06 §6.2)", async () => {
     const { home, root, g, sync, errors } = await start();
     expect(g.wireShape).toBe('bezier');

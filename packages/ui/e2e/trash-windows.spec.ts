@@ -1,0 +1,239 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+
+// 06 §2.2: a content window is bound to its node — when the node goes to the
+// trash by any path, its window closes, and neither «Вернуть» nor undo opens
+// it again. What the window wrote last reaches the core before the step that
+// takes its node away, so it is there when the node comes back.
+
+interface Hook {
+  view: {
+    canvas: HTMLCanvasElement;
+    nodeAt(id: string): { x: number; y: number } | null;
+    camera: { toScreen(x: number, y: number): { x: number; y: number } };
+  };
+  graph(): { nodes: Map<string, { id: string; name: string }> } | null;
+  settled(): Promise<void>;
+}
+
+const names = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as unknown as { __strataWs?: Hook }).__strataWs?.graph();
+    return [...(g?.nodes.values() ?? [])].map((n) => n.name).sort();
+  });
+
+const settled = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __strataWs?: Hook }).__strataWs?.settled());
+
+const focusCanvas = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __strataWs?: Hook }).__strataWs?.view.canvas.focus());
+
+/** Where node `name` is drawn, page points. */
+const at = (page: Page, name: string) =>
+  page.evaluate((name) => {
+    const h = (window as unknown as { __strataWs?: Hook }).__strataWs as Hook;
+    const n = [...(h.graph()?.nodes.values() ?? [])].find((x) => x.name === name);
+    const p = n ? h.view.nodeAt(n.id) : null;
+    if (!p) throw new Error(`no ${name} drawn`);
+    const s = h.view.camera.toScreen(p.x, p.y);
+    const r = h.view.canvas.getBoundingClientRect();
+    return { x: r.left + s.x, y: r.top + s.y };
+  }, name);
+
+async function createWorkspace(page: Page, name: string) {
+  await page.goto('/?plain');
+  await page.locator('.home-new').click();
+  await page.locator('.dialog .field').fill(name);
+  await page.locator('.dialog button[type="submit"]').click();
+  await expect(page.locator('.workspace')).toBeVisible();
+  await page.waitForFunction(
+    () => (window as unknown as { __strataWs?: Hook }).__strataWs?.graph() != null,
+  );
+  await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '1', {
+    timeout: 15_000,
+  });
+}
+
+/** Kinds of the Tab menu a test makes: the word typed, the row's label. */
+const FOLDER = { typed: 'папка', label: /^(Папка|Folder)$/ };
+const BOARD = { typed: 'доска', label: /^(Доска|Board)$/ };
+
+/** A node through the Tab menu at (x, y), named; without `kind` — a note. */
+async function createNode(
+  page: Page,
+  x: number,
+  y: number,
+  name: string,
+  kind?: { typed: string; label: RegExp },
+) {
+  const before = (await names(page)).length;
+  await page.mouse.move(x, y);
+  await focusCanvas(page);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.tab-menu')).toBeVisible();
+  if (kind) {
+    await page.keyboard.type(kind.typed);
+    const label = page.locator('.tab-menu-label', { hasText: kind.label });
+    await page.locator('.tab-menu-row', { has: label }).first().click();
+    await expect(page.locator('.name-input')).toBeVisible();
+  }
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', String(before + 1));
+  await settled(page);
+}
+
+async function select(page: Page, name: string) {
+  const p = await at(page, name);
+  await page.mouse.click(p.x, p.y);
+  await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText(name);
+}
+
+/** The core's refusal of a step, as a toast says it (RU). */
+const refusals = (page: Page) => page.locator('.toast', { hasText: 'Ядро не приняло шаг' });
+
+/** «Вернуть» of the trash's row named `name`, at the foot of «Ноды». */
+async function restore(page: Page, name: string) {
+  const trash = page.locator('.layers-trash');
+  if (!(await trash.evaluate((d) => (d as HTMLDetailsElement).open))) {
+    await trash.locator('summary').click();
+  }
+  await trash.locator('li', { hasText: name }).locator('button').click();
+}
+
+test.describe('windows of nodes in the trash (06 §2.2)', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, locale: 'ru-RU' });
+
+  test('a note goes to the trash with `Del`: its window closes, undo brings the node and not the window', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await createWorkspace(page, 'Окна');
+    await createNode(page, 520, 320, 'Черновик');
+    await createNode(page, 780, 460, 'Рядом');
+    await select(page, 'Черновик');
+    await page.keyboard.press('Enter');
+    const win = page.locator('.note-window');
+    const text = win.locator('.cm-content');
+    await expect(text).toBeVisible();
+    await expect(win).toHaveAttribute('data-mode', 'float');
+    await text.click();
+    await page.keyboard.type('Первая строка', { delay: 20 });
+    await settled(page);
+
+    await focusCanvas(page);
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    await expect(win).toHaveCount(0);
+    // Nothing of the window reaches the core for a node it has in the trash.
+    await page.waitForTimeout(400);
+    await expect(refusals(page)).toHaveCount(0);
+
+    // Undo: the node is back, the window is not.
+    await focusCanvas(page);
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '2');
+    await settled(page);
+    await page.waitForTimeout(300);
+    await expect(win).toHaveCount(0);
+    // Opened again, it has its text.
+    await select(page, 'Черновик');
+    await page.keyboard.press('Enter');
+    await expect(text).toHaveText('Первая строка');
+    await expect(refusals(page)).toHaveCount(0);
+  });
+
+  test('a docked board goes with «Удалить везде» from its menu: its window closes', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await createWorkspace(page, 'Доски');
+    await createNode(page, 520, 320, 'Идеи', BOARD);
+    await createNode(page, 780, 460, 'Рядом');
+    await select(page, 'Идеи');
+    await focusCanvas(page);
+    await page.keyboard.press('Control+Enter');
+    const win = page.locator('.board-window');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+
+    const p = await at(page, 'Идеи');
+    await page.mouse.click(p.x, p.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Удалить везде' }).click();
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    await expect(win).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(refusals(page)).toHaveCount(0);
+
+    // «Вернуть» brings the board back, not its window.
+    await restore(page, 'Идеи');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '2');
+    await settled(page);
+    await page.waitForTimeout(300);
+    await expect(win).toHaveCount(0);
+  });
+
+  test('a folder goes to the trash with what is inside: the window of a note inside closes', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await createWorkspace(page, 'Папки');
+    // Right of the middle: the note's floating window opens on the left and does not cover it.
+    await createNode(page, 800, 300, 'Архив', FOLDER);
+    await createNode(page, 700, 600, 'Рядом');
+    await select(page, 'Архив');
+    await focusCanvas(page);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '2');
+    await createNode(page, 600, 380, 'Внутри');
+    await select(page, 'Внутри');
+    await page.keyboard.press('Enter');
+    const win = page.locator('.note-window');
+    await expect(win.locator('.cm-content')).toBeVisible();
+    // Up: the window stays with its node (06 §2.2).
+    await focusCanvas(page);
+    await page.keyboard.press('KeyU');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '1');
+    await expect(win).toBeVisible();
+
+    await select(page, 'Архив');
+    await focusCanvas(page);
+    await page.keyboard.press('Delete');
+    const dialog = page.getByRole('alertdialog', { name: 'В корзину?' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'В корзину', exact: true }).click();
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    await expect(win).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(refusals(page)).toHaveCount(0);
+  });
+
+  test('text typed a moment before `Esc` and `Del` is there after «Вернуть»', async ({ page }) => {
+    test.setTimeout(60_000);
+    await createWorkspace(page, 'Быстро');
+    await createNode(page, 520, 320, 'Набросок');
+    await createNode(page, 780, 460, 'Рядом');
+    await select(page, 'Набросок');
+    await focusCanvas(page);
+    // Docked: `Esc` gives the keys to the canvas and leaves the window open.
+    await page.keyboard.press('Control+Enter');
+    const win = page.locator('.note-window');
+    await expect(win).toHaveAttribute('data-mode', 'pinned');
+    const text = win.locator('.cm-content');
+    await text.click();
+    // One input, then the keys at once: well inside the window's batch of 200 ms.
+    await page.keyboard.insertText('Последнее слово');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    await expect(win).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(refusals(page)).toHaveCount(0);
+
+    await restore(page, 'Набросок');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '2');
+    await settled(page);
+    await select(page, 'Набросок');
+    await page.keyboard.press('Enter');
+    await expect(win.locator('.cm-content')).toHaveText('Последнее слово');
+  });
+});

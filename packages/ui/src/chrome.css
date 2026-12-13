@@ -1559,9 +1559,12 @@ button:focus-visible {
 }
 
 .icon-grid {
-  /* Five rows whatever the query finds: the window does not jump while one types. */
-  height: calc(var(--icon-rows) * var(--icon-pitch) - var(--icon-gap) + 8 * var(--u));
-  padding: calc(4 * var(--u));
+  /* Its rows whatever the query finds: the window does not jump while one types. Whole rows:
+     the space under the last is a margin — a scroller's own padding would show the next
+     row's top in it (07 §8.2). */
+  height: calc(var(--icon-rows) * var(--icon-pitch) - var(--icon-gap) + 4 * var(--u));
+  margin-bottom: calc(4 * var(--u));
+  padding: calc(4 * var(--u)) calc(4 * var(--u)) 0;
   overflow-y: auto;
 }
 

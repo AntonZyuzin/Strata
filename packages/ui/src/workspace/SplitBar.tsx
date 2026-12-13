@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { pressEdge } from './grips';
 
 /** The first canvas's share of the width, at least and at most (ADR-0015). */
 export const SPLIT_MIN = 0.25;
@@ -50,6 +51,7 @@ export function SplitBar(props: {
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
+        pressEdge(e.currentTarget);
         dragging.current = true;
         e.currentTarget.setPointerCapture(e.pointerId);
       }}

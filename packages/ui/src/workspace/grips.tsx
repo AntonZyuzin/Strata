@@ -167,6 +167,18 @@ export interface EdgeGripProps {
   onReset?: () => void;
 }
 
+/**
+ * An edge taken by the pointer (06 §2.2). The press is cancelled, so the focus stays where it
+ * was — a note's text, the canvas — but another edge's focus from the keys ends: else it stays
+ * lit beside the edge in hand, and its arrows still size the other piece.
+ */
+export function pressEdge(edge: Element) {
+  const was = document.activeElement;
+  if (was instanceof HTMLElement && was !== edge && was.getAttribute('role') === 'separator') {
+    was.blur();
+  }
+}
+
 /** The edge a panel is sized by (06 §2.2, 07 §8.2): the docked window's edge, made general. */
 export function EdgeGrip(props: EdgeGripProps) {
   const start = useRef<{ x: number; value: number; unit: number } | null>(null);
@@ -187,6 +199,7 @@ export function EdgeGrip(props: EdgeGripProps) {
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
+        pressEdge(e.currentTarget);
         e.currentTarget.setPointerCapture(e.pointerId);
         sent.current = null;
         start.current = { x: e.clientX, value: props.value(), unit: props.unit() };

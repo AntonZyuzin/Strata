@@ -61,6 +61,32 @@ async function stored(page: Page, key: string): Promise<unknown> {
   }, key);
 }
 
+/** Which of the two edges, «Ноды» and the panel's, wear the accent now. */
+async function lit(page: Page) {
+  return page.evaluate(() =>
+    ['.ws-layers > .ws-edge', '.ws-inspector > .ws-edge'].map((s) => {
+      const el = document.querySelector(s);
+      return !!el && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    }),
+  );
+}
+
+/** The palette's grid as one sees it: the rows shown whole, and the cells shown cut. */
+async function seenRows(page: Page) {
+  return page.locator('.icon-grid').evaluate((grid) => {
+    const g = grid.getBoundingClientRect();
+    const tops = new Set<number>();
+    let cut = 0;
+    for (const cell of grid.querySelectorAll('.icon-cell')) {
+      const r = cell.getBoundingClientRect();
+      if (r.bottom <= g.top || r.top >= g.bottom) continue;
+      if (r.top < g.top - 0.5 || r.bottom > g.bottom + 0.5) cut++;
+      else tops.add(Math.round(r.top));
+    }
+    return { rows: tops.size, cut };
+  });
+}
+
 test('the layers edge sizes the panel by the mouse (06 §2.1, B7)', async ({ page }) => {
   await page.goto('/');
   await createWorkspace(page, 'Ресайз');
@@ -171,6 +197,38 @@ test('the properties panel widens to the left (06 §2.1, B7)', async ({ page }) 
   near(await probeWidth(page), start.width + step);
 });
 
+test('one edge is lit at a time: the one in hand, not the one the keys left (06 §2.2, B7)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await createWorkspace(page, 'Свет');
+  const at = await makeNode(page, 'Узел');
+  await select(page, at);
+  expect(await lit(page)).toEqual([false, false]);
+  // «Ноды» a step wider by the keys: lit while it has the focus.
+  const layers = page.locator('.ws-layers .ws-edge');
+  await layers.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(layers).toHaveAttribute('aria-valuenow', '33');
+  expect(await lit(page)).toEqual([true, false]);
+  // The panel's edge taken by the mouse: it alone is lit, held and dragged.
+  const e = await box(page, '.ws-inspector .ws-edge');
+  const cx = e.x + e.width / 2;
+  const cy = e.y + e.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  expect(await lit(page)).toEqual([false, true]);
+  await page.mouse.move(cx - 60, cy, { steps: 3 });
+  expect(await lit(page)).toEqual([false, true]);
+  await page.mouse.up();
+  await expect(layers).not.toBeFocused();
+  // Let go and the pointer away: none; the arrows are no longer «Нод».
+  await page.mouse.move(at.x, at.y + 120);
+  expect(await lit(page)).toEqual([false, false]);
+  await page.keyboard.press('ArrowRight');
+  await expect(layers).toHaveAttribute('aria-valuenow', '33');
+});
+
 for (const dpr of [1, 2]) {
   test.describe(`DPR ${dpr}`, () => {
     test.use({ deviceScaleFactor: dpr });
@@ -242,6 +300,8 @@ test('the palette grips add whole pitches of cells (07 §8.2, B11)', async ({ pa
   expect(pitch).not.toBeNull();
   expect(pitch as number).toBeGreaterThan(0);
   expect(await grid()).toEqual({ cols: 8, rows: 5 });
+  // Whole rows only: no strip of the next one under the last.
+  expect(await seenRows(page)).toEqual({ rows: 5, cut: 0 });
   const start = await box(page, '.icon-palette');
 
   const se = await box(page, '.icon-palette .window-grip[data-edge="se"]');
@@ -253,6 +313,7 @@ test('the palette grips add whole pitches of cells (07 §8.2, B11)', async ({ pa
   await page.mouse.move(cx + 3 * p, cy + 2 * p, { steps: 5 });
   await page.mouse.up();
   expect(await grid()).toEqual({ cols: 11, rows: 7 });
+  expect(await seenRows(page)).toEqual({ rows: 7, cut: 0 });
   const wide = await box(page, '.icon-palette');
 
   near(wide.width, start.width + 3 * p);
@@ -326,4 +387,10 @@ test('two canvases share what the panels leave (ADR-0015, 06 §2.1, B7)', async 
   near(first.width, second.width);
   // The second canvas is still the active one.
   await expect(page.locator('.workspace')).toHaveAttribute('data-active', 'second');
+  // The boundary taken by the mouse ends «Нод»'s focus from the keys: one edge lit at a time.
+  const split = await box(page, '.ws-split');
+  await page.mouse.move(split.x + split.width / 2, split.y + split.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(edge).not.toBeFocused();
 });

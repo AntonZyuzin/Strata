@@ -106,6 +106,10 @@
   width: 40ch;
 }
 
+.v3 .v3-card-zoom {
+  margin: 0 calc(8 * var(--u)) calc(8 * var(--u));
+}
+
 .v3 .v3-toast {
   position: absolute;
   z-index: 6;

@@ -696,6 +696,7 @@ const ru = {
   'view3d.data.synth': 'Синтетика',
   'view3d.progress': '{done} из {total}',
   'view3d.links': '×{n}',
+  'view3d.zoomTo': 'Приблизить (F)',
   'credits.open': 'Благодарности',
   'credits.title': 'Благодарности',
   'credits.strata':
@@ -1904,6 +1905,7 @@ const en: Catalog = {
   'view3d.data.synth': 'Synthetic',
   'view3d.progress': '{done} of {total}',
   'view3d.links': '×{n}',
+  'view3d.zoomTo': 'Zoom in (F)',
   'credits.open': 'Credits',
   'credits.title': 'Credits',
   'credits.strata':

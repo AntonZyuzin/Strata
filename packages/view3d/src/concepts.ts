@@ -58,6 +58,8 @@ export interface ConceptScene {
   anchors: Anchor[];
   bounds: { x: number; y: number; z: number; r: number };
   bow?: Bow;
+  /** Where to look at a body from, x and z per body: a flight to it comes from that side (S12 §3.3). */
+  view?: Float32Array;
 }
 
 const T = {
@@ -514,6 +516,7 @@ export function loomScene(m: SpaceModel): ConceptScene {
   put(plates.rim, 0, T.paper);
   put(plates.side, 0, LEVELS[1] as Rgb);
   const anchors: Anchor[] = [];
+  const view = new Float32Array(n * 2);
   lay.sections.forEach((sec, i) => {
     const j = i + 1;
     const s = sp[sec.spindle] as (typeof sp)[number];
@@ -535,6 +538,8 @@ export function loomScene(m: SpaceModel): ConceptScene {
     const d = Math.hypot(s.x, s.z) || 1;
     const ux = s.x / d;
     const uz = s.z / d;
+    // A section is seen from outside the ring.
+    view.set([ux, uz], c * 2);
     ends.set([s.x - ux * (s.r + 0.2), (sec.y0 + sec.y1) / 2, s.z - uz * (s.r + 0.2)], c * 3);
     anchors.push({
       body: c,
@@ -562,6 +567,12 @@ export function loomScene(m: SpaceModel): ConceptScene {
     put(beads.side, k, look.side);
     beads.pick[k] = b + 1;
     ends.set([px, py + 0.15, pz], b * 3);
+    // A bead is seen from outside its spindle, not through its neighbours.
+    const own = sp[lay.spindle[b] as number];
+    const ox = px - (own?.x ?? 0);
+    const oz = pz - (own?.z ?? 0);
+    const ol = Math.hypot(ox, oz) || 1;
+    view.set([ox / ol, oz / ol], b * 2);
     anchors.push({
       body: b,
       x: px,
@@ -593,6 +604,7 @@ export function loomScene(m: SpaceModel): ConceptScene {
     anchors,
     bounds: boundsOf(ends, 2),
     bow: 'centre',
+    view,
   };
 }
 

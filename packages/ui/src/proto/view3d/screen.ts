@@ -153,11 +153,15 @@ export class View3dScreen {
   home(ms = 220): void {
     if (!this.scene) return;
     const b = this.scene.bounds;
-    this.view.go({ x: b.x, y: b.y, z: b.z, zoom: this.view.fitZoom(b.r), turn: 0 }, ms);
+    const deg = Math.PI / 180;
+    this.view.go(
+      { x: b.x, y: b.y, z: b.z, dist: this.view.fitDist(b.r), yaw: 30 * deg, pitch: 30 * deg },
+      ms,
+    );
   }
 
   turn(d: number): void {
-    this.view.go({ turn: (((this.view.state.turn + d) % 6) + 6) % 6 });
+    this.view.go({ yaw: this.view.state.yaw + (d * Math.PI) / 6 });
   }
 
   /** `F`: the selected body fills the view. */
@@ -170,7 +174,8 @@ export class View3dScreen {
       x: e[body * 3] as number,
       y: e[body * 3 + 1] as number,
       z: e[body * 3 + 2] as number,
-      zoom: this.view.fitZoom(Math.max(3, r * 1.3)),
+      dist: this.view.fitDist(Math.max(1.5, r * 1.6)),
+      ...this.sideOf(body),
     });
   }
 
@@ -196,15 +201,15 @@ export class View3dScreen {
    */
   measureFrames(frames = 120): { median: number; p95: number } {
     const times: number[] = [];
-    const turn = this.view.state.turn;
+    const yaw = this.view.state.yaw;
     for (let i = 0; i < frames; i++) {
-      this.view.go({ turn: i % 6 }, 0);
+      this.view.go({ yaw: yaw + (i * Math.PI) / 30 }, 0);
       const t0 = performance.now();
       this.view.frame();
       this.view.pick(1, 1);
       times.push(performance.now() - t0);
     }
-    this.view.go({ turn }, 0);
+    this.view.go({ yaw }, 0);
     times.sort((a, b) => a - b);
     return {
       median: times[Math.floor(times.length / 2)] ?? 0,
@@ -301,7 +306,12 @@ export class View3dScreen {
       dd.title = v;
       dl.append(dt, dd);
     }
-    this.card.append(title, dl);
+    const zoom = document.createElement('button');
+    zoom.type = 'button';
+    zoom.className = 'v3-card-zoom';
+    zoom.textContent = t(this.locale, 'view3d.zoomTo');
+    zoom.addEventListener('click', () => this.frameSelected());
+    this.card.append(title, dl, zoom);
     this.card.hidden = false;
   }
 
@@ -374,6 +384,23 @@ export class View3dScreen {
     for (let i = used; i < this.pool.length; i++) (this.pool[i] as HTMLSpanElement).hidden = true;
   }
 
+  /** The side to see a body from, if its scene names one: a low look from there. */
+  private sideOf(body: number): { yaw: number; pitch: number } | Record<string, never> {
+    const v = this.scene?.view;
+    const dx = v?.[body * 2] ?? 0;
+    const dz = v?.[body * 2 + 1] ?? 0;
+    return dx || dz ? { yaw: Math.atan2(dx, dz), pitch: (20 * Math.PI) / 180 } : {};
+  }
+
+  /** The body under CSS x, y as a world point: the wheel zooms towards it. */
+  private pointAt(x: number, y: number): [number, number, number] | undefined {
+    const id = this.view.pick(x, y);
+    const e = this.scene?.ends;
+    if (!id || !e) return undefined;
+    const b = id - 1;
+    return [e[b * 3] as number, e[b * 3 + 1] as number, e[b * 3 + 2] as number];
+  }
+
   private at(e: MouseEvent): [number, number] {
     const r = this.canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
@@ -382,14 +409,14 @@ export class View3dScreen {
   private listen(): void {
     const o = { signal: this.abort.signal };
     const c = this.canvas;
-    let down: { x: number; y: number; moved: boolean } | null = null;
+    let down: { x: number; y: number; moved: boolean; pan: boolean } | null = null;
     let last: [number, number] = [0, 0];
     c.addEventListener(
       'pointerdown',
       (e) => {
-        if (e.button !== 0) return;
+        if (e.button > 2) return;
         c.setPointerCapture(e.pointerId);
-        down = { x: e.clientX, y: e.clientY, moved: false };
+        down = { x: e.clientX, y: e.clientY, moved: false, pan: e.button !== 0 || e.shiftKey };
         last = [e.clientX, e.clientY];
         this.host.focus({ preventScroll: true });
       },
@@ -402,7 +429,10 @@ export class View3dScreen {
           if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 3)
             down.moved = true;
           if (down.moved) {
-            this.view.panBy(e.clientX - last[0], e.clientY - last[1]);
+            const dx = e.clientX - last[0];
+            const dy = e.clientY - last[1];
+            if (down.pan) this.view.panBy(dx, dy);
+            else this.view.orbitBy(dx, dy);
             last = [e.clientX, e.clientY];
           }
           return;
@@ -424,7 +454,7 @@ export class View3dScreen {
       'pointerup',
       (e) => {
         if (!down) return;
-        const click = !down.moved;
+        const click = !down.moved && !down.pan;
         down = null;
         if (click) this.select(this.view.pick(...this.at(e)));
       },
@@ -444,11 +474,13 @@ export class View3dScreen {
         e.preventDefault();
         this.wheel += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
         if (Math.abs(this.wheel) < 50) return;
-        this.view.zoomAt(this.wheel < 0 ? 1 : -1, ...this.at(e));
+        const [px, py] = this.at(e);
+        this.view.zoomAt(this.wheel < 0 ? 1 : -1, px, py, this.pointAt(px, py));
         this.wheel = 0;
       },
       { ...o, passive: false },
     );
+    c.addEventListener('contextmenu', (e) => e.preventDefault(), o);
     this.host.addEventListener(
       'keydown',
       (e) => {
@@ -465,6 +497,8 @@ export class View3dScreen {
         else if (k === 'enter' && this.picked) this.enter(this.picked - 1);
         else if (k === 'arrowleft') this.view.panBy(step, 0);
         else if (k === 'arrowright') this.view.panBy(-step, 0);
+        else if (k === 'arrowup' && e.shiftKey) this.view.orbitBy(0, -40);
+        else if (k === 'arrowdown' && e.shiftKey) this.view.orbitBy(0, 40);
         else if (k === 'arrowup') this.view.panBy(0, step);
         else if (k === 'arrowdown') this.view.panBy(0, -step);
         else return;

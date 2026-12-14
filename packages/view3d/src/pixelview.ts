@@ -8,9 +8,9 @@ import * as THREE from 'three';
  * buffers and fades the far side by ordered dither. Light comes from the
  * top left of the screen, as on a raised bevel (07 §2.5): lit faces take a
  * sparse 45° hatch, shaded ones a dense one, the hatch stuck to the world.
- * The camera is orthographic: six turns of 60°, a fixed tilt, zoom by
- * steps, pan by whole scene pixels — the picture never swims. Frames are
- * drawn on demand only (07 §10.2); no React here (15 §4).
+ * The camera is a narrow perspective orbiting a target: any yaw and pitch,
+ * a smooth zoom; at rest the picture is crisp, in motion its edges may
+ * shimmer. Frames are drawn on demand only (07 §10.2); no React here (15 §4).
  */
 
 export type Rgb = readonly [number, number, number];
@@ -263,6 +263,7 @@ uniform vec3 hoverTone;
 uniform float hoverId;
 uniform float pickId;
 uniform vec2 fogRange;
+uniform vec2 nearFar;
 uniform float fogMax;
 out highp vec4 outFrag;
 
@@ -299,7 +300,8 @@ void main() {
     if (edge) tone = id == pickId ? pickTone : (id == hoverId ? hoverTone : inkTone);
     else if (outer) tone = pickTone;
     if (id > 0.5 && id != pickId) {
-      float f = clamp((d - fogRange.x) / max(fogRange.y - fogRange.x, 1e-5), 0.0, 1.0) * fogMax;
+      float z = nearFar.x * nearFar.y / (nearFar.y - d * (nearFar.y - nearFar.x));
+      float f = clamp((z - fogRange.x) / max(fogRange.y - fogRange.x, 1e-5), 0.0, 1.0) * fogMax;
       ivec2 b = (p + ivec2(panPx)) & 3;
       if (f > bayer(b)) tone = bgTone;
     }
@@ -338,15 +340,16 @@ function prism(flatTop: boolean): THREE.BufferGeometry {
   return g;
 }
 
-/** Zoom steps: scene pixels per world unit (one cell is 1 unit across). */
-export const ZOOMS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64] as const;
-/** The camera's tilt above the ground. */
-const TILT = (30 * Math.PI) / 180;
+/** The lens: a narrow perspective keeps the pixel look and still gives depth. */
+const FOV = 35;
+const HALF = Math.tan(((FOV / 2) * Math.PI) / 180);
+const DEG = Math.PI / 180;
 
+/** The camera orbits a target: yaw round the vertical, pitch above the ground, distance. */
 export interface ViewState {
-  /** Turn: 0…5, 60° each. */
-  turn: number;
-  zoom: number;
+  yaw: number;
+  pitch: number;
+  dist: number;
   x: number;
   y: number;
   z: number;
@@ -357,7 +360,7 @@ export class PixelView {
   private readonly scene = new THREE.Scene();
   private readonly compose = new THREE.Scene();
   private readonly flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 10);
+  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
   private target: THREE.WebGLRenderTarget;
   private readonly composeMat: THREE.RawShaderMaterial;
   private readonly solidMats: THREE.RawShaderMaterial[] = [];
@@ -373,13 +376,11 @@ export class PixelView {
   private scheduled = 0;
   private dead = false;
   /** Where the camera is, and where it goes (an animation of `ms`). */
-  state: ViewState = { turn: 0, zoom: 6, x: 0, y: 0, z: 0 };
+  state: ViewState = { yaw: 30 * DEG, pitch: 30 * DEG, dist: 40, x: 0, y: 0, z: 0 };
   private from: ViewState | null = null;
   private to: ViewState | null = null;
   private t0 = 0;
   private ms = 0;
-  private turnShown = 0;
-  private zoomShown = 6;
   private bounds = { x: 0, y: 0, z: 0, r: 10 };
   private readonly pickBuf = new Uint8Array(4);
   /** Called after each frame: labels follow the camera. */
@@ -451,6 +452,7 @@ export class PixelView {
         hoverId: { value: 0 },
         pickId: { value: 0 },
         fogRange: { value: new THREE.Vector2(0.5, 1) },
+        nearFar: { value: new THREE.Vector2(0.1, 100) },
         fogMax: { value: 0.45 },
       },
     });
@@ -562,114 +564,127 @@ export class PixelView {
     this.invalidate();
   }
 
-  /** The largest zoom step at which a disc of radius `r` fits the view. */
-  fitZoom(r: number): number {
-    const fit = Math.min(this.lowW, this.lowH * 1.6) / (2 * Math.max(r, 1));
-    let best = 0;
-    ZOOMS.forEach((z, i) => {
-      if (z <= fit) best = i;
-    });
-    return best;
+  /** The distance at which a sphere of radius `r` fills the view. */
+  fitDist(r: number): number {
+    const aspect = Math.min(1, this.lowW / Math.max(1, this.lowH));
+    return (Math.max(r, 1) / (HALF * aspect)) * 1.05;
+  }
+
+  /** Where the camera ends up: the animation's end, or now. */
+  private get aim(): ViewState {
+    return { ...this.state, ...(this.to ?? {}) };
   }
 
   /** Go to a view; animated unless reduced motion asks otherwise (07 §11.5). */
-  go(next: Partial<ViewState>, ms = 220): void {
-    const to = { ...this.state, ...(this.to ?? {}), ...next };
-    to.turn = ((to.turn % 6) + 6) % 6;
-    to.zoom = Math.max(0, Math.min(ZOOMS.length - 1, to.zoom));
+  go(next: Partial<ViewState>, ms = 260): void {
+    const to = { ...this.aim, ...next };
+    to.pitch = Math.max(8 * DEG, Math.min(85 * DEG, to.pitch));
+    to.dist = Math.max(1.5, Math.min(this.bounds.r * 8 + 20, to.dist));
     if (this.reduceMotion || ms <= 0) {
       this.state = to;
       this.to = null;
       this.from = null;
-      this.turnShown = to.turn;
-      this.zoomShown = to.zoom;
     } else {
-      this.from = { ...this.state, turn: this.turnShown, zoom: this.zoomShown };
+      this.from = { ...this.state };
       this.to = to;
       this.t0 = performance.now();
       this.ms = ms;
       // The short way round.
-      const dt = to.turn - this.from.turn;
-      if (dt > 3) this.from.turn += 6;
-      if (dt < -3) this.from.turn -= 6;
+      const turn = Math.PI * 2;
+      this.from.yaw = to.yaw + ((((this.from.yaw - to.yaw) % turn) + turn * 1.5) % turn) - turn / 2;
     }
     this.invalidate();
   }
 
-  /** Camera basis for the shown turn: right and up on the screen, and the view direction. */
-  private basis(turn: number) {
-    const a = (turn * 60 + 30) * (Math.PI / 180);
-    const right = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a));
+  /** Camera basis: right and up on the screen, and back towards the camera. */
+  private basis(yaw: number, pitch: number) {
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     const back = new THREE.Vector3(
-      Math.sin(a) * Math.cos(TILT),
-      Math.sin(TILT),
-      Math.cos(a) * Math.cos(TILT),
+      Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      Math.cos(yaw) * Math.cos(pitch),
     );
     const up = new THREE.Vector3().crossVectors(back, right).normalize();
     return { right, up, back };
   }
 
-  /** Pans by CSS pixels on the screen. */
+  /** World units per CSS pixel at the target. */
+  private perCss(dist: number): number {
+    return (2 * dist * HALF) / Math.max(1, this.cssH);
+  }
+
+  /** Drags the world by CSS pixels, at the target's height. */
   panBy(dxCss: number, dyCss: number): void {
-    const s = { ...this.state, ...(this.to ?? {}) };
-    // World units per CSS pixel; up the screen is away over the ground, foreshortened by the tilt.
-    const perCss = this.dpr / ((ZOOMS[s.zoom] as number) * this.k);
-    const { right, back } = this.basis(this.turnShown);
+    const s = this.aim;
+    const k = this.perCss(s.dist);
+    const { right, back } = this.basis(s.yaw, s.pitch);
     const away = new THREE.Vector3(-back.x, 0, -back.z).normalize();
-    const mx = -dxCss * perCss;
-    const mz = (dyCss * perCss) / Math.sin(TILT);
-    this.go({ x: s.x + right.x * mx + away.x * mz, z: s.z + right.z * mx + away.z * mz }, 0);
+    const along = (dyCss * k) / Math.max(0.35, Math.sin(s.pitch));
+    this.go(
+      {
+        x: s.x - right.x * dxCss * k + away.x * along,
+        z: s.z - right.z * dxCss * k + away.z * along,
+      },
+      0,
+    );
   }
 
-  /** The world point on the ground plane y = `level` under CSS x, y. */
+  /** Turns the camera round the target by CSS pixels: across — yaw, along — pitch. */
+  orbitBy(dxCss: number, dyCss: number): void {
+    const s = this.aim;
+    this.go({ yaw: s.yaw - dxCss * 0.3 * DEG, pitch: s.pitch + dyCss * 0.25 * DEG }, 0);
+  }
+
+  /** The world point on the plane y = `level` under CSS x, y. */
   groundAt(cssX: number, cssY: number, level = 0): THREE.Vector3 {
-    const ndc = new THREE.Vector3((cssX / this.cssW) * 2 - 1, -((cssY / this.cssH) * 2 - 1), 0);
-    const p = ndc.clone().unproject(this.camera);
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    const t = (level - p.y) / (dir.y || -1e-6);
-    return p.add(dir.multiplyScalar(t));
+    const ndc = new THREE.Vector2((cssX / this.cssW) * 2 - 1, -((cssY / this.cssH) * 2 - 1));
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const d = ray.ray.direction;
+    const t = (level - ray.ray.origin.y) / (Math.abs(d.y) > 1e-6 ? d.y : -1e-6);
+    return ray.ray.origin.clone().addScaledVector(d, Math.max(0, t));
   }
 
-  /** Zooms a step in (+1) or out (−1) towards CSS x, y. */
-  zoomAt(step: number, cssX?: number, cssY?: number): void {
-    const s = { ...this.state, ...(this.to ?? {}) };
-    const zoom = Math.max(0, Math.min(ZOOMS.length - 1, s.zoom + step));
-    if (zoom === s.zoom) return;
-    if (cssX === undefined || cssY === undefined) {
-      this.go({ zoom });
+  /**
+   * Zooms in (+) or out (−) by steps of 1.25, towards a world point: the body
+   * under the pointer, else the ground under it; the point stays put.
+   */
+  zoomAt(step: number, cssX?: number, cssY?: number, at?: readonly [number, number, number]): void {
+    const s = this.aim;
+    const dist = Math.max(1.5, Math.min(this.bounds.r * 8 + 20, s.dist / 1.25 ** step));
+    const f = dist / s.dist;
+    const p = at
+      ? new THREE.Vector3(...at)
+      : cssX !== undefined && cssY !== undefined
+        ? this.groundAt(cssX, cssY, s.y)
+        : null;
+    if (!p) {
+      this.go({ dist }, 160);
       return;
     }
-    const at = this.groundAt(cssX, cssY, s.y);
-    const k = (ZOOMS[s.zoom] as number) / (ZOOMS[zoom] as number);
-    this.go({ zoom, x: at.x + (s.x - at.x) * k, z: at.z + (s.z - at.z) * k });
+    this.go(
+      { dist, x: p.x + (s.x - p.x) * f, y: p.y + (s.y - p.y) * f, z: p.z + (s.z - p.z) * f },
+      160,
+    );
   }
 
-  /** CSS position of a world point, snapped to whole scene pixels; null off screen. */
+  /** CSS position of a world point, snapped to whole scene pixels; null off screen or behind. */
   project(x: number, y: number, z: number): [number, number] | null {
     const v = new THREE.Vector3(x, y, z).project(this.camera);
-    if (v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) return null;
+    if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) return null;
     const px = Math.floor(((v.x + 1) / 2) * this.lowW);
     const py = Math.floor(((1 - v.y) / 2) * this.lowH);
     return [(px * this.k) / this.dpr, (py * this.k) / this.dpr];
   }
 
-  /** Scene pixels per world unit now. */
+  /** Scene pixels per world unit at the target now. */
   get ppu(): number {
-    return ZOOMS[Math.round(this.zoomShown)] ?? 1;
+    return this.lowH / (2 * this.state.dist * HALF);
   }
 
-  /** CSS pixels per world unit now. */
+  /** CSS pixels per world unit at the target now. */
   get cssPerUnit(): number {
-    return (this.ppuShown() * this.k) / this.dpr;
-  }
-
-  private ppuShown(): number {
-    const i = Math.floor(this.zoomShown);
-    const f = this.zoomShown - i;
-    const a = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i))] as number;
-    const b = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + 1))] as number;
-    return a * (b / a) ** f;
+    return (this.ppu * this.k) / this.dpr;
   }
 
   /** The pick id under CSS x, y: body + 1, or 0. */
@@ -701,19 +716,18 @@ export class PixelView {
       const e = f < 0.5 ? 2 * f * f : 1 - (-2 * f + 2) ** 2 / 2;
       const a = this.from;
       const b = this.to;
+      const mix = (u: number, v: number) => u + (v - u) * e;
+      // Distance in log scale: a zoom feels even all the way.
       this.state = {
-        turn: b.turn,
-        zoom: b.zoom,
-        x: a.x + (b.x - a.x) * e,
-        y: a.y + (b.y - a.y) * e,
-        z: a.z + (b.z - a.z) * e,
+        yaw: mix(a.yaw, b.yaw),
+        pitch: mix(a.pitch, b.pitch),
+        dist: Math.exp(mix(Math.log(a.dist), Math.log(b.dist))),
+        x: mix(a.x, b.x),
+        y: mix(a.y, b.y),
+        z: mix(a.z, b.z),
       };
-      this.turnShown = a.turn + (b.turn - a.turn) * e;
-      this.zoomShown = a.zoom + (b.zoom - a.zoom) * e;
       if (f >= 1) {
         this.state = b;
-        this.turnShown = b.turn;
-        this.zoomShown = b.zoom;
         this.from = null;
         this.to = null;
       } else moving = true;
@@ -738,49 +752,35 @@ export class PixelView {
     if (moving) this.invalidate();
   }
 
-  /** Puts the camera: the shown turn and zoom, the target snapped to whole scene pixels. */
+  /** Puts the camera round its target; the fog takes the far part of what the scene spans. */
   private place(): void {
-    const { right, up, back } = this.basis(this.turnShown);
-    const ppu = this.ppuShown();
     const s = this.state;
+    const { right, up, back } = this.basis(s.yaw, s.pitch);
     const target = new THREE.Vector3(s.x, s.y, s.z);
-    const tx = target.dot(right) * ppu;
-    const ty = target.dot(up) * ppu;
-    const snapped = target
-      .clone()
-      .addScaledVector(right, (Math.round(tx) - tx) / ppu)
-      .addScaledVector(up, (Math.round(ty) - ty) / ppu);
     const b = this.bounds;
-    const reach = b.r + Math.hypot(b.x - snapped.x, b.y - snapped.y, b.z - snapped.z) + 4;
     const cam = this.camera;
-    cam.left = -this.lowW / 2 / ppu;
-    cam.right = this.lowW / 2 / ppu;
-    cam.top = this.lowH / 2 / ppu;
-    cam.bottom = -this.lowH / 2 / ppu;
-    cam.near = 1;
-    cam.far = 1 + 2 * reach;
-    cam.position.copy(snapped).addScaledVector(back, reach + 1);
+    cam.position.copy(target).addScaledVector(back, s.dist);
+    const toCentre = cam.position.distanceTo(new THREE.Vector3(b.x, b.y, b.z));
+    cam.aspect = this.lowW / Math.max(1, this.lowH);
+    cam.near = Math.max(0.05, s.dist * 0.02);
+    cam.far = toCentre + b.r + 4;
     cam.up.copy(up);
-    cam.lookAt(snapped);
+    cam.lookAt(target);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
-    const pan = new THREE.Vector2(Math.round(tx), Math.round(ty));
+    const ppu = this.ppu;
+    const still = new THREE.Vector2(0, 0);
     for (const m of this.solidMats) {
-      (m.uniforms.panPx as THREE.IUniform).value.copy(pan);
+      (m.uniforms.panPx as THREE.IUniform).value.copy(still);
       (m.uniforms.camRight as THREE.IUniform).value.copy(right);
       (m.uniforms.rimPx as THREE.IUniform).value = ppu >= 12 ? 2 : 1;
       (m.uniforms.dotsOn as THREE.IUniform).value = ppu >= 8 ? 1 : 0;
     }
-    (this.lineMat.uniforms.panPx as THREE.IUniform).value.copy(pan);
+    (this.lineMat.uniforms.panPx as THREE.IUniform).value.copy(still);
     const u = this.composeMat.uniforms;
-    (u.panPx as THREE.IUniform).value.copy(pan);
-    // The fog: the far half of what the scene spans, by its centre's depth.
-    const centre = new THREE.Vector3(b.x, b.y, b.z);
-    const depthOf = (p: THREE.Vector3) =>
-      (cam.position.clone().sub(p).dot(back) - cam.near) / (cam.far - cam.near);
-    const mid = depthOf(centre);
-    const span = b.r / (cam.far - cam.near);
-    (u.fogRange as THREE.IUniform).value.set(mid + span * 0.1, mid + span * 1.0);
+    (u.panPx as THREE.IUniform).value.copy(still);
+    (u.nearFar as THREE.IUniform).value.set(cam.near, cam.far);
+    (u.fogRange as THREE.IUniform).value.set(toCentre + b.r * 0.1, toCentre + b.r);
   }
 
   destroy(): void {

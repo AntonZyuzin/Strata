@@ -66,6 +66,8 @@ interface WsHook {
   };
   editor(): {
     selected: string[];
+    /** What the wheel does without `Ctrl` (06 §3): zoom or pan. */
+    wheelMode: 'mouse' | 'trackpad';
     /** The width the properties panel covers on the canvas's right. */
     coveredRight(): number;
     /** Where a paste lands, world units (06 §12.1). */
@@ -794,7 +796,7 @@ for (const deviceScaleFactor of [1, 1.25, 2]) {
       await page.locator('.tab-menu-row', { hasText: 'Note' }).first().click();
       const field = page.locator('input.name-input');
       await expect(field).toBeVisible();
-      await page.keyboard.press('Control+a');
+      await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.press('Backspace');
       // Where the field and its first letter stand, in device pixels.
       const spots = async () =>
@@ -6320,7 +6322,9 @@ test.describe('a workspace on the core', () => {
     await page.keyboard.press('Escape');
     await select(page, 'План');
     await page.keyboard.press('KeyZ');
-    await palette.locator('.icon-cell[data-icon="lorc/eyeball"]').click({ modifiers: ['Control'] });
+    await palette
+      .locator('.icon-cell[data-icon="lorc/eyeball"]')
+      .click({ modifiers: ['ControlOrMeta'] });
     await expect.poll(kindIcons).toEqual({ note: 'game-icons/lorc/eyeball' });
     await expect
       .poll(() => iconState(page, plan))
@@ -6332,7 +6336,9 @@ test.describe('a workspace on the core', () => {
     // `Ctrl`+click on «Значок вида» gives the kind its glyph back.
     await select(page, 'Карта');
     await page.keyboard.press('KeyZ');
-    await palette.getByRole('button', { name: 'Значок вида' }).click({ modifiers: ['Control'] });
+    await palette
+      .getByRole('button', { name: 'Значок вида' })
+      .click({ modifiers: ['ControlOrMeta'] });
     await expect.poll(kindIcons).toEqual({});
     await expect.poll(() => shows(map)).toBe('kind');
     // It comes back with the workspace.
@@ -8527,6 +8533,12 @@ test.describe('a workspace on the core', () => {
     // with the world's and spreads its step with the zoom.
     const c = await box(page, '.proto-canvas');
     const before = (await grid()).origin;
+    // The wheel zooms in the mouse's mode; on macOS the editor starts in the
+    // trackpad's, where it pans (06 §3).
+    await page.evaluate(() => {
+      const ed = window.__strataWs?.editor();
+      if (ed) ed.wheelMode = 'mouse';
+    });
     await page.mouse.move(c.x + 200, c.y + 150);
     await page.mouse.wheel(0, -240);
     await expect.poll(async () => (await grid()).origin[0]).not.toBe(before[0]);

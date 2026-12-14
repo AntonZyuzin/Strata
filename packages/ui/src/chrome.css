@@ -3258,7 +3258,7 @@ button.is-danger {
 
 .import-row {
   display: grid;
-  grid-template-columns: calc(16 * var(--u)) minmax(0, 1fr) minmax(0, 22ch);
+  grid-template-columns: calc(16 * var(--u)) minmax(0, 1fr) minmax(0, 18ch);
   align-items: center;
   gap: calc(6 * var(--u));
   flex: 1 1 auto;

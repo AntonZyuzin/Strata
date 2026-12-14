@@ -403,6 +403,12 @@ for (const { viewport, deviceScaleFactor } of LAYOUTS.filter(
       );
       boxes.push(await box(page, '.import-report'));
       expect(await overflowing(page, '.import-report'), `${locale} text must fit`).toEqual([]);
+      // The file's line whole beside its wider fix, in either language.
+      const text = line(page, '[[scan.png]]').locator('.import-text');
+      expect(
+        await text.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        `${locale}: «${await text.textContent()}» whole`,
+      ).toBe(true);
       mkdirSync(SHOTS, { recursive: true });
       await page.screenshot({
         path: `${SHOTS}/import-pick-${locale}-dpr${deviceScaleFactor}.png`,

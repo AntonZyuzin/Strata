@@ -275,6 +275,11 @@ type MapCalls = Pick<MapNav, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'o
 const RECENT_KEY = 'strata.tabmenu.recent';
 const TOAST_MS = 6_000;
 const TOAST_UNDO_MS = 10_000;
+/**
+ * The bare canvas's menu, in `ch`: «Close the second canvas» and its
+ * `Ctrl+\`, the longest item of either language (B6.1, 07 §8).
+ */
+const EMPTY_MENU_CH = 36;
 
 function loadRecent(): string[] {
   try {
@@ -4605,8 +4610,9 @@ export function WorkspaceScreen(props: {
         onSelect: () => eventsRef.current?.open?.(n.id),
       });
     }
-    // A folder's or project's network on the other canvas (B6.1), the way through this one.
-    if (n.kind === 'network' || n.kind === 'project') {
+    // A folder's or project's network on the other canvas (B6.1), the way
+    // through this one: one node's command, not the selection's.
+    if ((n.kind === 'network' || n.kind === 'project') && ed.selected.length <= 1) {
       items.push({
         label: t(locale, openBesideKey()),
         onSelect: () => openBeside(n.id, [...entryRef.current, n.id]),
@@ -5125,6 +5131,9 @@ export function WorkspaceScreen(props: {
           y={ctx.y}
           label={t(locale, 'ctx.label')}
           items={ctxItems(ctx.at)}
+          // The bare canvas's menu says «Второй холст» or «Закрыть второй
+          // холст»: one width for both and both languages (B6.1).
+          width={ctx.at.t === 'empty' ? EMPTY_MENU_CH : undefined}
           onClose={() => {
             setCtx(null);
             viewRef.current?.canvas.focus();

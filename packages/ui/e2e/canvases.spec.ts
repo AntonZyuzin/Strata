@@ -147,6 +147,21 @@ async function dragTo(
 }
 
 /** Labels of the open menu cut by their box. */
+/**
+ * The open menu's frame, and the frame of the bare canvas's fixed width
+ * (36ch) in the menu's own styles: one in both languages and both states.
+ */
+const menuWidths = (page: Page) =>
+  page.locator('.context-menu').evaluate((el) => {
+    const probe = document.createElement('div');
+    probe.className = 'context-menu';
+    probe.style.cssText = 'width: 36ch; visibility: hidden; left: 0; top: 0';
+    document.body.appendChild(probe);
+    const want = probe.getBoundingClientRect().width;
+    probe.remove();
+    return { have: el.getBoundingClientRect().width, want };
+  });
+
 const labelsCut = (page: Page) =>
   page.$$eval('.context-menu-label, .context-menu-hint', (els) =>
     els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent ?? ''),
@@ -337,6 +352,10 @@ for (const deviceScaleFactor of [1, 2]) {
         await expect(menu.getByRole('menuitem', { name: words.second })).toBeVisible();
         await expect(menu.getByRole('menuitem', { name: words.second })).toContainText('Ctrl+\\');
         expect(await labelsCut(page)).toEqual([]);
+        // The frame is the fixed one, not its items' (07 §8): «Закрыть второй
+        // холст» below does not widen it, nor does the language.
+        const one = await menuWidths(page);
+        expect(one.have).toBeCloseTo(one.want, 1);
         await shot('menu-empty');
         await page.keyboard.press('Escape');
 
@@ -364,8 +383,39 @@ for (const deviceScaleFactor of [1, 2]) {
         await page.mouse.click(second.x + 60, second.y + 120, { button: 'right' });
         await expect(menu.getByRole('menuitem', { name: words.close })).toBeVisible();
         expect(await labelsCut(page)).toEqual([]);
+        expect((await menuWidths(page)).have).toBeCloseTo(one.have, 1);
         await shot('menu-close');
       });
     });
   }
+}
+
+for (const [locale, beside] of [
+  ['ru-RU', 'Открыть во втором холсте'],
+  ['en-US', 'Open in the second canvas'],
+] as const) {
+  test.describe(`a selection's menu in the smallest window ${locale} (B6.1)`, () => {
+    // The desktop's smallest window (`tauri.conf.json`: 800×500).
+    test.use({ viewport: { width: 800, height: 500 }, locale });
+
+    test('two nodes, one a folder: the menu fits, without the one node’s «… во втором холсте»', async ({
+      page,
+    }) => {
+      test.setTimeout(60_000);
+      await createWorkspace(page, 'Мало места');
+      await createNode(page, 300, 180, 'Архив', true);
+      await createNode(page, 440, 300, 'Заметка');
+      await focusCanvas(page);
+      await page.keyboard.press('Control+a');
+      const a = await atIn(page, 'first', 'Архив');
+      await page.mouse.click(a.x, a.y, { button: 'right' });
+      const menu = page.locator('.context-menu');
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: beside })).toHaveCount(0);
+      const b = await menu.boundingBox();
+      if (!b) throw new Error('no menu');
+      expect(b.y).toBeGreaterThanOrEqual(0);
+      expect(b.y + b.height, 'the menu inside the window').toBeLessThanOrEqual(500);
+    });
+  });
 }

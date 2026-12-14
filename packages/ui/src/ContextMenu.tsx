@@ -29,6 +29,11 @@ export function ContextMenu(props: {
   y: number;
   label: string;
   items: MenuEntry[];
+  /**
+   * A fixed width in `ch`, for a menu whose items change with the state:
+   * the longest language's longest item, so the frame stays one (07 §8).
+   */
+  width?: number | undefined;
   onClose: () => void;
 }) {
   const { items, onClose } = props;
@@ -83,7 +88,7 @@ export function ContextMenu(props: {
       aria-label={props.label}
       tabIndex={-1}
       data-ticks={ticks || undefined}
-      style={{ left: at.x, top: at.y }}
+      style={{ left: at.x, top: at.y, ...(props.width ? { width: `${props.width}ch` } : {}) }}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         e.stopPropagation();

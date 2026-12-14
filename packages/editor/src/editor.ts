@@ -38,6 +38,12 @@ export interface NoteEditorOptions {
   onChange?: (text: string) => void;
   /** What the text's embeds name (13 §2.5): pictures and players in the text, files dropped in. */
   embeds?: EmbedSource | undefined;
+  /**
+   * Text pasted into the note's window before its document came (06 §13.1):
+   * it goes where the selection is — the text's start — as a paste into the
+   * editor would, one step of undo.
+   */
+  paste?: string | undefined;
 }
 
 /** Fonts and colours from the tokens (07 §3.2: Golos Text for text, JetBrains Mono for code). */
@@ -184,7 +190,17 @@ export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
   // microtask and skips that update; when the editor already holds the text
   // there is no load, the mark stays, and the user's first edit never reaches
   // the LoroText. An empty transaction after its microtask takes the mark.
-  void Promise.resolve().then(() => view.dispatch({}));
+  // An early paste comes after it, else it would be taken for the load.
+  const paste = o.paste;
+  void Promise.resolve().then(() => {
+    view.dispatch({});
+    if (paste) {
+      view.dispatch(view.state.replaceSelection(paste), {
+        userEvent: 'input.paste',
+        scrollIntoView: true,
+      });
+    }
+  });
   return {
     view,
     undoManager,

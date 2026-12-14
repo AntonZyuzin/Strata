@@ -1,6 +1,7 @@
-//! The words of `strata`'s lines in the system's language (11 §4): Russian
-//! or English, as the client's interface (✅ R2: Q-07-1). `--json` gives the
-//! facts themselves and is the same in every language.
+//! The words of `strata`'s lines in the language of the environment or the
+//! system (11 §4): Russian or English, as the client's interface (✅ R2:
+//! Q-07-1). `--json` gives the facts themselves and is the same in every
+//! language.
 
 use serde_json::Value;
 use strata_core::backups::{Backup, BackupKind, DAY_MS, day_stamp};
@@ -13,9 +14,22 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// Russian for a `ru` locale of the system, English otherwise.
+    /// The language of this process: see [`Lang::of`].
     pub fn of_system() -> Self {
-        match sys_locale::get_locale() {
+        Lang::of(|name| std::env::var(name).ok(), sys_locale::get_locale)
+    }
+
+    /// Russian for a `ru` locale, English otherwise (11 §4). The locale is
+    /// the first non-empty of `LC_ALL`, `LC_MESSAGES`, `LANG`, as POSIX
+    /// utilities read them, so `C` and `POSIX` are English; with none of
+    /// them, the system's. `sys_locale` reads the environment on Linux only,
+    /// and the system's own language on macOS and Windows.
+    fn of(env: impl Fn(&str) -> Option<String>, system: impl FnOnce() -> Option<String>) -> Self {
+        let named = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .filter_map(env)
+            .find(|v| !v.is_empty());
+        match named.or_else(system) {
             Some(l) if l.to_lowercase().starts_with("ru") => Lang::Ru,
             _ => Lang::En,
         }
@@ -359,6 +373,58 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    /// An environment of `vars` alone, for [`Lang::of`].
+    fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name: &str| {
+            vars.iter()
+                .find(|&&(k, _)| k == name)
+                .map(|&(_, v)| v.to_owned())
+        }
+    }
+
+    #[test]
+    fn the_environment_names_the_language_before_the_system() {
+        // 11 §4: the first non-empty of LC_ALL, LC_MESSAGES, LANG; the
+        // system's language only without any of them.
+        let ru = || Some("ru-RU".to_owned());
+        let en = || Some("en-US".to_owned());
+        let of =
+            |vars: &[(&str, &str)], system: fn() -> Option<String>| Lang::of(env(vars), system);
+        // LC_ALL comes before LANG and the system.
+        assert_eq!(
+            of(&[("LC_ALL", "en_US.UTF-8"), ("LANG", "ru_RU.UTF-8")], ru),
+            Lang::En
+        );
+        assert_eq!(
+            of(&[("LC_ALL", "ru_RU.UTF-8"), ("LANG", "en_US.UTF-8")], en),
+            Lang::Ru
+        );
+        // LC_MESSAGES comes before LANG.
+        assert_eq!(
+            of(
+                &[("LC_MESSAGES", "ru_RU.UTF-8"), ("LANG", "en_US.UTF-8")],
+                en
+            ),
+            Lang::Ru
+        );
+        assert_eq!(
+            of(
+                &[("LC_MESSAGES", "en_US.UTF-8"), ("LANG", "ru_RU.UTF-8")],
+                ru
+            ),
+            Lang::En
+        );
+        // An empty variable is skipped.
+        assert_eq!(of(&[("LC_ALL", ""), ("LANG", "ru_RU.UTF-8")], en), Lang::Ru);
+        // C and POSIX are English, and the system is not asked.
+        assert_eq!(of(&[("LANG", "C.UTF-8")], ru), Lang::En);
+        assert_eq!(of(&[("LC_ALL", "POSIX")], ru), Lang::En);
+        // None of them: the system's language.
+        assert_eq!(of(&[], ru), Lang::Ru);
+        assert_eq!(of(&[], en), Lang::En);
+        assert_eq!(of(&[], || None), Lang::En);
+    }
 
     #[test]
     fn missing_and_damaged_assets_are_named_apart() {

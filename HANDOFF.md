@@ -39,7 +39,7 @@ pnpm desktop:dev               # десктоп
 - `pnpm wasm` падает с системным `ar`: `rustup component add llvm-tools` и `AR_wasm32_unknown_unknown` = `~/.rustup/toolchains/1.97.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-ar`.
 - Локальный конфиг e2e с Chromium из кэша Playwright — вне git (`.git/info/exclude`).
 - Диск почти полон: `target/` растёт быстро, безопасно освобождать место через `rm -rf target/debug`.
-- `cargo test`: два теста `crates/strata-cli/tests/cli.rs` падают на Mac с русским языком системы. `sys_locale` берёт язык macOS и не смотрит на `LC_ALL` и `LANG`, которые задаёт тест; в CI на Linux они проходят.
+- e2e на Mac: `Control+a` в поле — «в начало строки», `Ctrl`+щелчок — правая кнопка, колесо холста по умолчанию двигает вид (`wheelMode` — `'trackpad'`). Поэтому в спеках клавиши правки и щелчки с модификатором — `ControlOrMeta`, зум колесом — после `wheelMode = 'mouse'` (☑ 2026-12-11); на Linux это то же, что `Control` и режим по умолчанию.
 - Неотслеживаемая папка `strata/` в корне (старая копия репозитория) ломает `pnpm lint`: Biome находит второй корневой `biome.json`. Lint — в чистом worktree или без этой папки.
 - Параллельные сессии в worktree: у каждой свой порт e2e (`packages/ui/playwright.local.config.ts`, порт 4173 общий и подхватит чужую сборку), `pnpm` из `.local-bin` в `PATH`, WASM-пакеты `packages/*/pkg` копируются из основной папки.
 

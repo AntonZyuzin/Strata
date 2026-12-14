@@ -168,4 +168,35 @@ describe('Loro binding (10 §15 item 1)', () => {
     ea.destroy();
     eb.destroy();
   });
+
+  it('a paste made before the editor existed reaches the LoroText as one step (06 §13.1)', async () => {
+    const opened = async (paste?: string) => {
+      const doc = new LoroDoc();
+      noteText(doc).insert(0, 'старое');
+      doc.commit();
+      const parent = document.createElement('div');
+      document.body.append(parent);
+      const ed = createNoteEditor({ parent, doc, paste });
+      // Past the binding's microtasks and a task more.
+      await new Promise((done) => setTimeout(done, 0));
+      return { doc, ed };
+    };
+    // At the selection of a window just opened: the text's start.
+    const { doc, ed } = await opened('Хлеб');
+    expect(noteText(doc).toString()).toBe('Хлебстарое');
+    expect(ed.view.state.doc.toString()).toBe('Хлебстарое');
+    // The caret after it, as after a paste into the editor.
+    expect(ed.view.state.selection.main.head).toBe(4);
+    // One step of undo takes it back, in the document and the view.
+    ed.undoManager.undo();
+    await Promise.resolve();
+    expect(noteText(doc).toString()).toBe('старое');
+    expect(ed.view.state.doc.toString()).toBe('старое');
+    ed.destroy();
+    // Nothing to paste: the text stays as it was.
+    const plain = await opened();
+    expect(noteText(plain.doc).toString()).toBe('старое');
+    expect(plain.ed.undoManager.canUndo()).toBe(false);
+    plain.ed.destroy();
+  });
 });

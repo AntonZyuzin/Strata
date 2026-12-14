@@ -213,8 +213,10 @@ interface Beside {
 
 /** The content windows (06 §2.2, §13): one of each kind open at a time. */
 interface WindowState {
-  note: ({ id: string; doc: LoroDoc; at: Beside } & Moded) | null;
-  board: ({ id: string; doc: LoroDoc } & Moded) | null;
+  /** Its document none yet: the window opened at once, the core gives the text after (06 §13.1). */
+  note: ({ id: string; doc: LoroDoc | null; at: Beside } & Moded) | null;
+  /** As a note's: the window at once, its document after (06 §13.1). */
+  board: ({ id: string; doc: LoroDoc | null } & Moded) | null;
   /**
    * An asset in its viewer (06 §13.4): the file it shows — its SHA-256 and
    * type, as its node has them — and the file's URL once loaded.
@@ -571,6 +573,14 @@ export function WorkspaceScreen(props: {
   /** The windows as now, for answers of the core that come after a render. */
   const windowsRef = useRef<WindowState>({ note, board, viewer });
   windowsRef.current = { note, board, viewer };
+  /**
+   * A note's window waiting for its document (06 §13.1) and what was pasted
+   * into it meanwhile. Set in the step that opens the window, before React
+   * renders it, so a paste right after `Enter` finds it; the editor takes it.
+   */
+  const notePaste = useRef<{ id: string; text: string } | null>(null);
+  /** The same for a board's window: each paste, text or pictures, goes in as it came. */
+  const boardPaste = useRef<{ id: string; pastes: { text: string; files: File[] }[] } | null>(null);
   /** The dock's width on this device (06 §2.2, 05 §13); none — 40 % of the canvas. */
   const [dock, setDock] = useState<number | null>(loadDock);
   /** Sizes given by hand on this device (06 §2.1, 07 §8.2): «Ноды» and the panel in `ch`, never under their default. */
@@ -1188,7 +1198,7 @@ export function WorkspaceScreen(props: {
           return;
         }
         if (n.kind === 'board') {
-          d.doc(id).then((doc) => openWindowRef.current('board', { id, doc, ...mode }), refused);
+          openBoardRef.current(d, id, mode, refused);
           return;
         }
         // A task is its panel (ADR-0010): it is already open; so is an
@@ -1220,7 +1230,7 @@ export function WorkspaceScreen(props: {
           }
           return;
         }
-        d.doc(id).then((doc) => openWindowRef.current('note', { id, doc, at, ...mode }), refused);
+        openNoteRef.current(d, id, at, mode, refused);
       },
     });
 
@@ -2264,6 +2274,8 @@ export function WorkspaceScreen(props: {
     interrupted !== null ||
     importReport !== null ||
     ownPick !== null;
+  /** A note's window waits for its text: the keys are its own, not the canvas's (06 §13.1). */
+  const noteWaits = note !== null && note.doc === null;
 
   useEffect(() => {
     // «Настройки» in front cover the canvas: its keys are off too (✅ Q-06-23).
@@ -2280,6 +2292,7 @@ export function WorkspaceScreen(props: {
         view3d !== '2d' ||
         boardFocus ||
         viewerFocus ||
+        noteWaits ||
         covered,
     );
   }, [
@@ -2295,8 +2308,19 @@ export function WorkspaceScreen(props: {
     view3d,
     boardFocus,
     viewerFocus,
+    noteWaits,
     covered,
   ]);
+  // The window that waited went, or another note's took its place: what was
+  // pasted into it goes too.
+  const noteId = note?.id;
+  useEffect(() => {
+    if (notePaste.current && notePaste.current.id !== noteId) notePaste.current = null;
+  }, [noteId]);
+  const boardId = board?.id;
+  useEffect(() => {
+    if (boardPaste.current && boardPaste.current.id !== boardId) boardPaste.current = null;
+  }, [boardId]);
 
   // «Настройки» reach every canvas's editor (ADR-0015).
   useEffect(() => {
@@ -3564,14 +3588,43 @@ export function WorkspaceScreen(props: {
       // document by then (owner 2026-11-27: a third note).
       const own = e
         .composedPath()
-        .some(
-          (el) =>
+        .find(
+          (el): el is HTMLElement =>
             el instanceof HTMLElement &&
             (el.isContentEditable || el.matches('input, textarea, .window, .dialog, .tab-menu')),
         );
+      const data = e.clipboardData;
+      // A note's window waiting for its text (06 §13.1): a paste into it, or
+      // one the engine sent to the page's body, is the note's — its text
+      // goes in with the editor; files the window takes only once it has one.
+      // A board's window waiting likewise takes text and pictures (06 §13.1).
+      const board = boardPaste.current;
+      const keys = own ?? document.activeElement;
+      const inBoard = keys instanceof Element && keys.closest('.board-window') !== null;
+      if (
+        board &&
+        (own === undefined || own.matches('.board-window')) &&
+        (inBoard || !notePaste.current)
+      ) {
+        const files = [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+        const text = files.length === 0 ? (data?.getData('text/plain') ?? '').trim() : '';
+        if (files.length > 0 || text) {
+          e.preventDefault();
+          board.pastes.push({ text, files });
+        }
+        return;
+      }
+      const waiting = notePaste.current;
+      if (waiting && (own === undefined || own.matches('.note-window'))) {
+        const text = data && data.files.length === 0 ? data.getData('text/plain') : '';
+        if (text) {
+          e.preventDefault();
+          waiting.text += text;
+        }
+        return;
+      }
       if (own) return;
       const w = editor.current?.pasteSpot();
-      const data = e.clipboardData;
       if (!w || !data) return;
       const files = [...data.files];
       const text = files.length > 0 ? '' : data.getData('text/plain').trim();
@@ -3903,6 +3956,54 @@ export function WorkspaceScreen(props: {
     lastWindow.current = kind;
   };
   openWindowRef.current = openWindow;
+  /**
+   * A note's window opens at once and its text comes after (06 §13.1): the
+   * first time the core gives the document over IPC, tens of ms on desktop.
+   * Closed or replaced meanwhile, the late document does nothing; refused,
+   * the window that waited goes and `fail` says why.
+   */
+  const openNote = (
+    d: CoreDocs,
+    id: string,
+    at: Beside,
+    mode: Moded,
+    fail: (e: unknown) => void,
+  ) => {
+    if (windowsRef.current.note?.id !== id) notePaste.current = { id, text: '' };
+    openWindow('note', { id, doc: null, at, ...mode });
+    d.doc(id).then(
+      (doc) => setNote((w) => (w?.id === id && w.doc === null ? { ...w, doc } : w)),
+      (e: unknown) => {
+        if (notePaste.current?.id === id) notePaste.current = null;
+        const keys = document.activeElement?.closest('.note-window');
+        setNote((w) => (w?.id === id && w.doc === null ? null : w));
+        if (keys) focusCanvas();
+        fail(e);
+      },
+    );
+  };
+  const openNoteRef = useRef(openNote);
+  openNoteRef.current = openNote;
+  /** A board's window as a note's: at once, its document after (06 §13.1). */
+  const openBoard = (d: CoreDocs, id: string, mode: Moded, fail: (e: unknown) => void) => {
+    if (windowsRef.current.board?.id !== id) boardPaste.current = { id, pastes: [] };
+    openWindow('board', { id, doc: null, ...mode });
+    d.doc(id).then(
+      (doc) => setBoard((w) => (w?.id === id && w.doc === null ? { ...w, doc } : w)),
+      (e: unknown) => {
+        if (boardPaste.current?.id === id) boardPaste.current = null;
+        const keys = document.activeElement?.closest('.board-window');
+        setBoard((w) => (w?.id === id && w.doc === null ? null : w));
+        if (keys) {
+          setBoardFocus(false);
+          focusCanvas();
+        }
+        fail(e);
+      },
+    );
+  };
+  const openBoardRef = useRef(openBoard);
+  openBoardRef.current = openBoard;
   /** ◎ ▭ □ of a window (06 §2.2). */
   const setWindowMode = (kind: WindowKind, step: ModeStep) => {
     const now = windowsNow[kind];
@@ -4339,11 +4440,11 @@ export function WorkspaceScreen(props: {
     const place = { side, x, y } as const;
     const float = { mode: 'float', was: 'float' } as const;
     if (item.kind === 'board') {
-      d.doc(id).then((doc) => openWindow('board', { id, doc, ...float }), failed);
+      openBoard(d, id, float, failed);
       return true;
     }
     if (item.kind === 'note') {
-      d.doc(id).then((doc) => openWindow('note', { id, doc, at: place, ...float }), failed);
+      openNote(d, id, place, float, failed);
       return true;
     }
     const type = item.kind === 'asset' ? assetType(item) : null;
@@ -5618,6 +5719,12 @@ export function WorkspaceScreen(props: {
             frameKey={`board:${board.id}`}
             name={nameOf(board.id)}
             doc={board.doc}
+            takePaste={() => {
+              const p = boardPaste.current;
+              if (p?.id !== board.id) return [];
+              boardPaste.current = null;
+              return p.pastes;
+            }}
             ids={{ workspace: opened.workspace.id, board: board.id }}
             mode={board.mode}
             dock={dock}
@@ -5679,6 +5786,12 @@ export function WorkspaceScreen(props: {
             frameKey={`note:${note.id}`}
             name={nameOf(note.id)}
             doc={note.doc}
+            takePaste={() => {
+              const p = notePaste.current;
+              if (p?.id !== note.id) return undefined;
+              notePaste.current = null;
+              return p.text || undefined;
+            }}
             embeds={resolverFor(note.id)}
             at={note.at}
             mode={note.mode}

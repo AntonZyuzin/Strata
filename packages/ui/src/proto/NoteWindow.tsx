@@ -18,12 +18,17 @@ import {
  * A note's window (06 §13.1): a retro window with the editor of ADR-0007 on
  * the note's content document — beside its bubble, docked right or over the
  * canvas (06 §2.2). `Esc` the editor has no use for (no selection to drop,
- * no completion to close) is the window's: `onEscape`; × closes it.
+ * no completion to close) is the window's: `onEscape`; × closes it. It may
+ * open before its document comes (06 §13.1): the window itself has the keys
+ * meanwhile, and the editor comes with the text.
  */
 export function NoteWindow(props: {
   locale: Locale;
   name: string;
-  doc: LoroDoc;
+  /** The note's content document; none yet — the window waits for it. */
+  doc: LoroDoc | null;
+  /** What was pasted while it waited, taken once with the editor (06 §13.1). */
+  takePaste?: (() => string | undefined) | undefined;
   /** What the text's embeds name (13 §2.5); stable for the note: the editor is made once. */
   embeds?: EmbedSource | undefined;
   /** Screen point of the bubble's side and which side the window opens on. */
@@ -49,17 +54,33 @@ export function NoteWindow(props: {
   const host = useRef<HTMLDivElement>(null);
   const change = useRef(onChange);
   change.current = onChange;
+  const takePaste = useRef(props.takePaste);
+  takePaste.current = props.takePaste;
+  /** Opened before its document: the keys may have gone on while it waited. */
+  const waited = useRef(doc === null);
 
   useEffect(() => {
+    // Waiting, the window has the keys as a board's does: `Esc` is its own,
+    // and the canvas's keys are off (06 §1.1, §13.1).
+    if (!doc) {
+      box.current?.focus();
+      return;
+    }
     const el = host.current;
     if (!el) return;
     const ed = createNoteEditor({
       parent: el,
       doc,
       embeds,
+      paste: takePaste.current?.(),
       onChange: (text) => change.current(text),
     });
-    ed.view.focus();
+    // The keys to the editor — unless, while the window waited, they went
+    // into a field or back to the canvas.
+    const now = document.activeElement;
+    if (!waited.current || now === null || now === document.body || now === box.current) {
+      ed.view.focus();
+    }
     return () => ed.destroy();
   }, [doc, embeds]);
 
@@ -93,6 +114,8 @@ export function NoteWindow(props: {
       aria-label={t(locale, 'note.label', { name: title })}
       // Its `Esc` from the title's buttons too: the canvas leaves it (06 §13.1).
       data-keys="Escape"
+      // Until its document comes the window itself takes the keys.
+      tabIndex={doc ? undefined : -1}
       onKeyDown={(e) => {
         // The editor has it first: a selection dropped is `Esc` used.
         if (e.key === 'Escape' && !e.defaultPrevented) {

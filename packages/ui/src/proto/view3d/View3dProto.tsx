@@ -26,7 +26,7 @@ function fromUrl() {
     concept: (CONCEPTS as readonly string[]).includes(c ?? '') ? (c as ConceptId) : 'relief',
     data: (d === 'synth' || d === 'v10k' ? d : 'vsynth') as DataId,
     n: Number(q.get('n')) || (d === 'v10k' ? 10_000 : 1200),
-    px: q.get('px') === '1' ? 1 : 2,
+    px: q.get('px') === '2' ? 2 : 1,
   };
 }
 

@@ -60,8 +60,8 @@
   pointer-events: none;
 }
 
-/* A name: a folder's or project's on an inverse plate (07 §8.1, the title's
-   look), a node's on the background; one line, cut with an ellipsis. */
+/* A name: a top group's on an inverse plate (07 §8.1, the title's look),
+   a section's and a node's on the background; one line, cut with an ellipsis. */
 .v3-label {
   position: absolute;
   top: 0;
@@ -78,6 +78,13 @@
   padding: 0 calc(3 * var(--u));
   background: var(--st-color-title-bg);
   color: var(--st-color-title-fg);
+}
+
+.v3-label.is-section {
+  max-width: 24ch;
+  padding: 0 var(--u);
+  background: var(--st-color-bg);
+  color: var(--st-color-title-bg);
 }
 
 .v3-label.is-leaf {

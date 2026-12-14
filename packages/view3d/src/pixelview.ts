@@ -5,9 +5,10 @@ import * as THREE from 'three';
  * a target of screen / k (k — whole physical pixels per scene pixel, a
  * multiple of the pixel unit `u`, 07 §2.3), then onto the screen by the
  * nearest neighbour; one pass outlines silhouettes from the id and depth
- * buffers and fades the far side by ordered dither. Light comes from the
- * top left of the screen, as on a raised bevel (07 §2.5): lit faces take a
- * sparse 45° hatch, shaded ones a dense one, the hatch stuck to the world.
+ * buffers and fades the far side into the background. Light comes from the
+ * top left of the screen, as on a raised bevel (07 §2.5): faces are shaded
+ * flat by their turn to it. No hatch, dots, dither or dashes: they read as
+ * noise (the owner, S12 §5).
  * The camera is a narrow perspective orbiting a target: any yaw and pitch,
  * a smooth zoom; at rest the picture is crisp, in motion its edges may
  * shimmer. Frames are drawn on demand only (07 §10.2); no React here (15 §4).
@@ -29,8 +30,6 @@ export const STYLE = {
   band: 2,
   /** A second paper rim inside the band: «Ключевая» (07 §4.5). */
   key: 4,
-  /** Dots at the cells' centres on top: a plateau's grid (07 §7.2). */
-  dots: 8,
   /** A 45° hatch on top: «Приостановлено» (07 §4.5). */
   paused: 16,
 } as const;
@@ -61,11 +60,11 @@ export function solids(count: number): Solids {
   };
 }
 
-/** Line segments: pairs of points; per vertex a colour and a dash (0 solid, 1 every other pixel, 2 one in four). */
+/** Line segments: pairs of points; per vertex a colour and a weakness (0 strong, 1 middle, 2 weak: darker). */
 export interface Lines {
   pos: Float32Array;
   color: Float32Array;
-  dash: Float32Array;
+  weak: Float32Array;
 }
 
 export interface PixelPalette {
@@ -95,7 +94,6 @@ in vec3 iSide;
 in float iPick;
 out vec3 vNormal;
 out vec2 vLocal;
-out vec2 vWorld;
 out float vFace;
 out vec3 vTop;
 out vec3 vRim;
@@ -106,7 +104,6 @@ void main() {
   vec3 p = vec3(position.x * iDim.y, position.y * iDim.x, position.z * iDim.y) + iBase;
   vNormal = normal;
   vLocal = position.xz;
-  vWorld = p.xz;
   vFace = face;
   vTop = iTop;
   vRim = iRim;
@@ -122,7 +119,6 @@ precision highp float;
 precision highp int;
 in vec3 vNormal;
 in vec2 vLocal;
-in vec2 vWorld;
 in float vFace;
 in vec3 vTop;
 in vec3 vRim;
@@ -131,10 +127,8 @@ in float vStyle;
 in float vPick;
 uniform vec3 inkTone;
 uniform vec3 paperTone;
-uniform vec2 panPx;
 uniform vec3 camRight;
 uniform float rimPx;
-uniform float dotsOn;
 layout(location = 0) out highp vec4 outTone;
 layout(location = 1) out highp vec4 outPick;
 
@@ -162,7 +156,7 @@ float edgeDist(vec2 p) {
 
 void main() {
   int style = int(vStyle + 0.5);
-  ivec2 pp = ivec2(floor(gl_FragCoord.xy)) + ivec2(panPx);
+  ivec2 pp = ivec2(floor(gl_FragCoord.xy));
   vec3 tone;
   if (vFace < 0.5) {
     float e = edgeDist(vLocal);
@@ -172,19 +166,6 @@ void main() {
       tone = vRim;
     } else {
       tone = vTop;
-      if ((style & 8) != 0 && dotsOn > 0.5) {
-        float r = vWorld.y / 0.8660254;
-        vec3 cube = vec3(vWorld.x - r * 0.5, r, 0.0);
-        cube.z = -cube.x - cube.y;
-        vec3 rc = floor(cube + 0.5);
-        vec3 df = abs(rc - cube);
-        if (df.x > df.y && df.x > df.z) rc.x = -rc.y - rc.z;
-        else if (df.y > df.z) rc.y = -rc.x - rc.z;
-        vec2 c = vec2(rc.x + rc.y * 0.5, rc.y * 0.8660254);
-        vec2 fw = max(fwidth(vWorld), vec2(1e-6));
-        vec2 dd = abs(vWorld - c) / fw;
-        if (dd.x < 0.75 && dd.y < 0.75) tone = mix(tone, paperTone, 0.22);
-      }
       if ((style & 2) != 0 && ePx < rimPx) tone = vRim;
       else if (ePx < 1.0) tone = mix(tone, paperTone, 0.3);
       if ((style & 4) != 0 && ePx >= rimPx + 1.0 && ePx < rimPx + 2.0) tone = paperTone;
@@ -192,13 +173,9 @@ void main() {
     }
   } else {
     if ((style & 1) != 0) discard;
+    // Flat by the face's turn to the light: lit, front, shaded.
     float s = dot(vNormal, camRight);
-    int k = (pp.x + pp.y) & 3;
-    bool hatch;
-    if (s < -0.3) hatch = k == 0;
-    else if (s > 0.3) hatch = (k & 1) == 0;
-    else hatch = k == 0 || (k == 2 && (pp.y & 1) == 0);
-    tone = hatch ? mix(vSide, inkTone, 0.8) : vSide;
+    tone = mix(vSide, inkTone, s < -0.3 ? 0.2 : (s > 0.3 ? 0.4 : 0.3));
   }
   outTone = vec4(tone, 1.0);
   outPick = packId(vPick);
@@ -212,12 +189,12 @@ uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
 in vec3 position;
 in vec3 color;
-in float dash;
+in float weak;
 out vec3 vTone;
-out float vDash;
+out float vWeak;
 void main() {
   vTone = color;
-  vDash = dash;
+  vWeak = weak;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }
 `;
@@ -226,15 +203,12 @@ const LINE_FS = /* glsl */ `
 precision highp float;
 precision highp int;
 in vec3 vTone;
-in float vDash;
-uniform vec2 panPx;
+in float vWeak;
 layout(location = 0) out highp vec4 outTone;
 layout(location = 1) out highp vec4 outPick;
 void main() {
-  ivec2 pp = ivec2(floor(gl_FragCoord.xy)) + ivec2(panPx);
-  if (vDash > 0.5 && ((pp.x + pp.y) & 1) != 0) discard;
-  if (vDash > 1.5 && ((pp.x + pp.y) & 3) != 0) discard;
-  outTone = vec4(vTone, 1.0);
+  float fade = vWeak > 1.5 ? 0.45 : (vWeak > 0.5 ? 0.7 : 1.0);
+  outTone = vec4(vTone * fade, 1.0);
   outPick = vec4(1.0);
 }
 `;
@@ -254,7 +228,6 @@ uniform sampler2D sceneTone;
 uniform sampler2D scenePick;
 uniform sampler2D sceneDepth;
 uniform float kPx;
-uniform vec2 panPx;
 uniform vec2 lowSize;
 uniform vec3 inkTone;
 uniform vec3 bgTone;
@@ -270,12 +243,6 @@ out highp vec4 outFrag;
 float idAt(ivec2 p) {
   vec4 v = texelFetch(scenePick, p, 0) * 255.0;
   return floor(v.r + 0.5) + floor(v.g + 0.5) * 256.0 + floor(v.b + 0.5) * 65536.0;
-}
-
-float bayer(ivec2 b) {
-  int i = b.x + b.y * 4;
-  float m[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-  return (m[i] + 0.5) / 16.0;
 }
 
 void main() {
@@ -302,8 +269,7 @@ void main() {
     if (id > 0.5 && id != pickId) {
       float z = nearFar.x * nearFar.y / (nearFar.y - d * (nearFar.y - nearFar.x));
       float f = clamp((z - fogRange.x) / max(fogRange.y - fogRange.x, 1e-5), 0.0, 1.0) * fogMax;
-      ivec2 b = (p + ivec2(panPx)) & 3;
-      if (f > bayer(b)) tone = bgTone;
+      tone = mix(tone, bgTone, f);
     }
   }
   outFrag = vec4(tone, 1.0);
@@ -340,7 +306,7 @@ function prism(flatTop: boolean): THREE.BufferGeometry {
   return g;
 }
 
-/** The lens: a narrow perspective keeps the pixel look and still gives depth. */
+/** The lens: a narrow perspective keeps shapes plain and still gives depth. */
 const FOV = 35;
 const HALF = Math.tan(((FOV / 2) * Math.PI) / 180);
 const DEG = Math.PI / 180;
@@ -417,10 +383,8 @@ export class PixelView {
         uniforms: {
           inkTone: { value: flatTone(palette.ink) },
           paperTone: { value: flatTone(palette.paper) },
-          panPx: { value: new THREE.Vector2() },
           camRight: { value: new THREE.Vector3(1, 0, 0) },
           rimPx: { value: 2 },
-          dotsOn: { value: 1 },
         },
       });
       this.solidMats.push(m);
@@ -430,7 +394,7 @@ export class PixelView {
       vertexShader: LINE_VS,
       fragmentShader: LINE_FS,
       depthWrite: false,
-      uniforms: { panPx: { value: new THREE.Vector2() } },
+      uniforms: {},
     });
     this.composeMat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -443,7 +407,6 @@ export class PixelView {
         scenePick: { value: null },
         sceneDepth: { value: null },
         kPx: { value: 2 },
-        panPx: { value: new THREE.Vector2() },
         lowSize: { value: new THREE.Vector2(1, 1) },
         inkTone: { value: flatTone(palette.ink) },
         bgTone: { value: flatTone(palette.bg) },
@@ -530,7 +493,7 @@ export class PixelView {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(l.pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(l.color, 3));
-    g.setAttribute('dash', new THREE.BufferAttribute(l.dash, 1));
+    g.setAttribute('weak', new THREE.BufferAttribute(l.weak, 1));
     const seg = new THREE.LineSegments(g, this.lineMat);
     seg.frustumCulled = false;
     this.meshes.set(name, seg);
@@ -682,9 +645,16 @@ export class PixelView {
     return this.lowH / (2 * this.state.dist * HALF);
   }
 
-  /** CSS pixels per world unit at the target now. */
-  get cssPerUnit(): number {
-    return (this.ppu * this.k) / this.dpr;
+  /** CSS pixels per world unit at a world point: the nearer, the more; 0 behind the camera. */
+  scaleAt(x: number, y: number, z: number): number {
+    const e = this.camera.matrixWorldInverse.elements;
+    const depth = -(
+      (e[2] as number) * x +
+      (e[6] as number) * y +
+      (e[10] as number) * z +
+      (e[14] as number)
+    );
+    return depth > 0 ? this.cssH / (2 * depth * HALF) : 0;
   }
 
   /** The pick id under CSS x, y: body + 1, or 0. */
@@ -768,17 +738,13 @@ export class PixelView {
     cam.lookAt(target);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
+    // The kind's band widens as a bead grows on the screen.
     const ppu = this.ppu;
-    const still = new THREE.Vector2(0, 0);
     for (const m of this.solidMats) {
-      (m.uniforms.panPx as THREE.IUniform).value.copy(still);
       (m.uniforms.camRight as THREE.IUniform).value.copy(right);
-      (m.uniforms.rimPx as THREE.IUniform).value = ppu >= 12 ? 2 : 1;
-      (m.uniforms.dotsOn as THREE.IUniform).value = ppu >= 8 ? 1 : 0;
+      (m.uniforms.rimPx as THREE.IUniform).value = ppu >= 48 ? 3 : ppu >= 20 ? 2 : 1;
     }
-    (this.lineMat.uniforms.panPx as THREE.IUniform).value.copy(still);
     const u = this.composeMat.uniforms;
-    (u.panPx as THREE.IUniform).value.copy(still);
     (u.nearFar as THREE.IUniform).value.set(cam.near, cam.far);
     (u.fogRange as THREE.IUniform).value.set(toCentre + b.r * 0.1, toCentre + b.r);
   }

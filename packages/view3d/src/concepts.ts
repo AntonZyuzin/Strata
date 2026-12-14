@@ -153,7 +153,7 @@ export function arcs(
 ): Lines {
   const pos = new Float32Array(pairs.length * seg * 6);
   const color = new Float32Array(pairs.length * seg * 6);
-  const dash = new Float32Array(pairs.length * seg * 2);
+  const weak = new Float32Array(pairs.length * seg * 2);
   let k = 0;
   for (const [ax, ay, az, bx, by, bz, d, c] of pairs) {
     const [mx, my, mz] = control(ax, ay, az, bx, by, bz, bow);
@@ -168,15 +168,15 @@ export function arcs(
       const z = u * u * az + 2 * u * t * mz + t * t * bz;
       pos.set([px, py, pz, x, y, z], k * 6);
       color.set([c[0], c[1], c[2], c[0], c[1], c[2]], k * 6);
-      dash[k * 2] = d;
-      dash[k * 2 + 1] = d;
+      weak[k * 2] = d;
+      weak[k * 2 + 1] = d;
       k++;
       px = x;
       py = y;
       pz = z;
     }
   }
-  return { pos, color, dash };
+  return { pos, color, weak };
 }
 
 /** Top cluster of each body: the root's child it is under, or the root. */
@@ -190,7 +190,7 @@ function topsOf(m: SpaceModel): Int32Array {
   return top;
 }
 
-/** Wires between top clusters, bundled: a dotted arc for a few, a solid one for many. */
+/** Wires between top clusters, bundled: a dark arc for a few, a bright one for many. */
 function bundles(
   m: SpaceModel,
   ends: Float32Array,
@@ -299,10 +299,7 @@ export function reliefScene(m: SpaceModel): ConceptScene {
     const kind = x.kind[c] ?? KIND.network;
     const own = m.color?.[c] ?? -1;
     const tint = own >= 0 ? rgb(people[own] ?? people[0]) : kindTone[kind];
-    plates.dim.set(
-      [h, (lay.radius[c] as number) - 0.1, STYLE.dots | (tint ? STYLE.band : 0)],
-      i * 3,
-    );
+    plates.dim.set([h, (lay.radius[c] as number) - 0.1, tint ? STYLE.band : 0], i * 3);
     const tone = LEVELS[Math.min(lv, LEVELS.length - 1)] as Rgb;
     put(plates.top, i, tone);
     put(plates.rim, i, tint ?? T.paper);
@@ -388,14 +385,14 @@ function straight(
 ): Lines {
   const pos = new Float32Array(pairs.length * 6);
   const color = new Float32Array(pairs.length * 6);
-  const dash = new Float32Array(pairs.length * 2);
+  const weak = new Float32Array(pairs.length * 2);
   pairs.forEach(([ax, ay, az, bx, by, bz, d, c], i) => {
     pos.set([ax, ay, az, bx, by, bz], i * 6);
     color.set([c[0], c[1], c[2], c[0], c[1], c[2]], i * 6);
-    dash[i * 2] = d;
-    dash[i * 2 + 1] = d;
+    weak[i * 2] = d;
+    weak[i * 2 + 1] = d;
   });
-  return { pos, color, dash };
+  return { pos, color, weak };
 }
 
 /** Each body's own network: a cluster is its own, a leaf — its primary placement's. */
@@ -432,7 +429,7 @@ export function floorsScene(m: SpaceModel): ConceptScene {
     const top = -lv * FLOOR;
     trays.base.set([hx, top - 0.25, hz], i * 3);
     const tint = kindTone[x.kind[c] ?? KIND.network];
-    trays.dim.set([0.25, trayR(c), STYLE.dots | (tint ? STYLE.band : 0)], i * 3);
+    trays.dim.set([0.25, trayR(c), tint ? STYLE.band : 0], i * 3);
     const tone = LEVELS[Math.min(lv + 1, LEVELS.length - 1)] as Rgb;
     put(trays.top, i, tone);
     put(trays.rim, i, tint ?? T.paper);
@@ -511,7 +508,7 @@ export function loomScene(m: SpaceModel): ConceptScene {
   const ends = new Float32Array(n * 3);
   const plates = solids(1 + lay.sections.length);
   plates.base.set([0, -0.5, 0], 0);
-  plates.dim.set([0.5, ringR + 2.5, STYLE.dots], 0);
+  plates.dim.set([0.5, ringR + 2.5, 0], 0);
   put(plates.top, 0, LEVELS[0] as Rgb);
   put(plates.rim, 0, T.paper);
   put(plates.side, 0, LEVELS[1] as Rgb);
@@ -599,7 +596,8 @@ export function loomScene(m: SpaceModel): ConceptScene {
       { name: 'plates', flatTop: true, s: plates },
       { name: 'nodes', flatTop: false, s: beads },
     ],
-    lines: [{ name: 'bundles', l: bundles(m, ends, nets, 40, 'centre', across) }],
+    // The strongest 24: more turn the ring's middle into a tangle.
+    lines: [{ name: 'bundles', l: bundles(m, ends, nets, 24, 'centre', across) }],
     ends,
     anchors,
     bounds: boundsOf(ends, 2),
@@ -637,7 +635,7 @@ function linksOf(m: SpaceModel, body: number): Map<number, number> {
 /**
  * The selected body's wires (S12 §3.1, §3.3): a node's — each wire as an
  * arc; a folder's or project's — the wires leaving its subtree, bundled by
- * the network at the other end, dotted for a few and solid for many.
+ * the network at the other end, dark for a few and bright for many.
  */
 export function wiresOf(m: SpaceModel, scene: ConceptScene, body: number): Lines {
   const at = scene.ends;

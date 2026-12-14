@@ -25,10 +25,15 @@ import { kindKey, type LoadedModel } from './data';
 
 /** Names shown at once: a pool of spans, the heaviest first. */
 const POOL = 48;
+/** A section's name shows once its radius covers this many CSS pixels, a bead's once its own does. */
+const SECTION_PX = 64;
+const BEAD_PX = 16;
+/** Names near the camera stop here; the groups, the selected and the «×N» marks are not counted out. */
+const NEAR_MAX = 32;
 const EMPTY: Lines = {
   pos: new Float32Array(),
   color: new Float32Array(),
-  dash: new Float32Array(),
+  weak: new Float32Array(),
 };
 
 export class View3dScreen {
@@ -226,9 +231,12 @@ export class View3dScreen {
     // Focus (S12 §3.3): a selection's own links, counted, stand instead of the overview's bundles.
     const overview = scene?.lines.find((l) => l.name === 'bundles');
     if (overview) this.view.setLines('bundles', body >= 0 ? EMPTY : overview.l);
+    // Counts on the 8 strongest links only: more read as noise (the owner, S12 §5).
     this.marks =
       body >= 0 && scene
         ? linkMarks(this.model, scene, body, (n) => t(this.locale, 'view3d.links', { n }))
+            .sort((x, y) => y.weight - x.weight)
+            .slice(0, 8)
         : [];
     this.showCard(body);
     this.placeLabels();
@@ -327,32 +335,29 @@ export class View3dScreen {
   }
 
   /**
-   * Names over the scene: the selected and hovered first, then by weight;
-   * a plateau's when it is wide enough, a node's when cells are; none over
-   * another (greedy, ≤ `POOL`). Occlusion is not checked (S12 §7).
+   * Names over the scene by distance (S12 §3.3): from afar only the groups
+   * of the top level; a section's name once it is near enough to read as a
+   * block, a node's once its bead is; the selected and hovered always.
+   * The nearest first, a few of each; none over another. Occlusion is not
+   * checked (S12 §7).
    */
   private placeLabels(): void {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
-    const cpu = this.view.cssPerUnit;
     const boxes: number[] = [];
     let used = 0;
     const forced = [this.picked - 1, this.hover - 1];
-    const tryPlace = (a: Anchor, force: boolean): void => {
-      if (used >= POOL) return;
-      if (!force) {
-        if (!a.always && (a.plate ? a.r * cpu < 28 : cpu < 22)) return;
-        if (forced.includes(a.body)) return;
-      }
+    const tryPlace = (a: Anchor): boolean => {
+      if (used >= POOL) return false;
       const p = this.view.project(a.x, a.y, a.z);
-      if (!p) return;
+      if (!p) return false;
       const name = a.text ?? (this.model.names[a.body] || this.model.label);
       const chars = Math.min(name.length, a.plate ? 24 : 16);
       const bw = Math.ceil(chars * this.adv) + (a.plate ? 6 : 2);
       const bh = Math.ceil(this.lineH);
       const x0 = Math.round(p[0] - bw / 2);
       const y0 = Math.round(a.plate ? p[1] + 2 : p[1] - bh - 4);
-      if (x0 < 0 || y0 < 0 || x0 + bw > w || y0 + bh > h) return;
+      if (x0 < 0 || y0 < 0 || x0 + bw > w || y0 + bh > h) return false;
       for (let i = 0; i < boxes.length; i += 4) {
         if (
           x0 < (boxes[i + 2] as number) &&
@@ -360,26 +365,42 @@ export class View3dScreen {
           y0 < (boxes[i + 3] as number) &&
           y0 + bh > (boxes[i + 1] as number)
         ) {
-          return;
+          return false;
         }
       }
       boxes.push(x0 - 2, y0 - 1, x0 + bw + 2, y0 + bh + 1);
       const el = this.pool[used++] as HTMLSpanElement;
       if (el.textContent !== name) el.textContent = name;
-      const look = a.text ? 'is-mark' : a.plate ? 'is-plate' : 'is-leaf';
+      const look = a.text ? 'is-mark' : a.always ? 'is-plate' : a.plate ? 'is-section' : 'is-leaf';
       el.className = `v3-label ${look}${!a.text && a.body === this.picked - 1 ? ' is-picked' : ''}`;
       el.style.transform = `translate(${x0}px, ${y0}px)`;
       el.hidden = false;
+      return true;
     };
     for (const b of forced) {
       const a = b >= 0 ? this.anchorOf.get(b) : undefined;
-      if (a) tryPlace(a, true);
+      if (a) tryPlace(a);
     }
-    for (const a of this.marks) tryPlace(a, true);
-    let seen = 0;
+    for (const a of this.marks) tryPlace(a);
+    const near: [number, Anchor][] = [];
     for (const a of this.order) {
-      if (used >= POOL || seen++ > 4000) break;
-      tryPlace(a, false);
+      if (forced.includes(a.body)) continue;
+      if (a.always) {
+        tryPlace(a);
+        continue;
+      }
+      const size = a.r * this.view.scaleAt(a.x, a.y, a.z);
+      if (size >= (a.plate ? SECTION_PX : BEAD_PX)) near.push([size, a]);
+    }
+    near.sort((x, y) => y[0] - x[0]);
+    let sections = 0;
+    let beads = 0;
+    for (const [, a] of near) {
+      if (used >= NEAR_MAX) break;
+      if (a.plate ? sections >= 6 : beads >= 8) continue;
+      if (!tryPlace(a)) continue;
+      if (a.plate) sections++;
+      else beads++;
     }
     for (let i = used; i < this.pool.length; i++) (this.pool[i] as HTMLSpanElement).hidden = true;
   }

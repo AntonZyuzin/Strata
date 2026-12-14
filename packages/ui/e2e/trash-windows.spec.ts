@@ -470,27 +470,22 @@ for (const deviceScaleFactor of [1, 2]) {
         typed: locale === 'ru-RU' ? 'папка' : 'folder',
         label: FOLDER.label,
       });
-      await createNode(page, 600, 420, 'Двойная');
-      // «Двойная» placed in «Архив» too (05 §5): set up through the core.
-      await page.evaluate(async () => {
-        const ws = (
-          window as unknown as {
-            __strataWs: Hook & {
-              core: {
-                tree(): Promise<{ id: string; name: string }[]>;
-                apply(ops: unknown[], label: unknown): Promise<unknown>;
-              };
-            };
-          }
-        ).__strataWs;
-        await ws.settled();
-        const tree = await ws.core.tree();
-        const id = (name: string) => tree.find((n) => n.name === name)?.id ?? '';
-        await ws.core.apply([{ op: 'place', id: id('Двойная'), net: id('Архив'), x: 0, y: 0 }], {
-          key: 'ws.change.place',
-          params: { name: 'Двойная' },
-        });
-      });
+      // «Двойная» inside «Архив», then its appearance here (05 §5): «Найти
+      // или создать» and `Alt+Enter`, as a user places it.
+      await select(page, 'Архив');
+      await focusCanvas(page);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '2');
+      await createNode(page, 600, 380, 'Двойная');
+      await focusCanvas(page);
+      await page.keyboard.press('KeyU');
+      await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '1');
+      await expect(page.locator('.layer-row', { hasText: 'Двойная' }).first()).toBeVisible();
+      await page.mouse.move(760, 480);
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('Двойная');
+      await page.keyboard.press('Alt+Enter');
+      await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '2');
       await select(page, 'Двойная');
       await focusCanvas(page);
       await page.keyboard.press('Shift+Delete');

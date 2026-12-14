@@ -398,15 +398,32 @@ for (const [locale, beside] of [
     // The desktop's smallest window (`tauri.conf.json`: 800×500).
     test.use({ viewport: { width: 800, height: 500 }, locale });
 
-    test('two nodes, one a folder: the menu fits, without the one node’s «… во втором холсте»', async ({
+    test('two folders chosen: the menu fits, without the one node’s «… во втором холсте»', async ({
       page,
     }) => {
       test.setTimeout(60_000);
       await createWorkspace(page, 'Мало места');
       await createNode(page, 300, 180, 'Архив', true);
-      await createNode(page, 440, 300, 'Заметка');
+      // A folder, not a note: a note's window would cover this small canvas.
+      await createNode(page, 380, 260, 'Черновики', true);
       await focusCanvas(page);
       await page.keyboard.press('Control+a');
+      // Both between the canvas's edge and the panel (`H`, 06 §10.3): the
+      // panel takes 322px of the 800.
+      await page.keyboard.press('KeyH');
+      const free = await page.evaluate(() => {
+        const c = document
+          .querySelector('.proto-canvas[data-pane="first"]')
+          ?.getBoundingClientRect();
+        const i = document.querySelector('.ws-inspector')?.getBoundingClientRect();
+        return { left: c?.left ?? 0, right: i?.left ?? c?.right ?? 0 };
+      });
+      await expect
+        .poll(async () => {
+          const at = await atIn(page, 'first', 'Архив');
+          return at.x > free.left && at.x < free.right;
+        }, 'Архив on the free canvas')
+        .toBe(true);
       const a = await atIn(page, 'first', 'Архив');
       await page.mouse.click(a.x, a.y, { button: 'right' });
       const menu = page.locator('.context-menu');

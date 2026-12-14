@@ -365,6 +365,11 @@ test.describe('a fix the core refuses (13 §3.6)', () => {
       errors.push(e.message);
     });
     await importFiles(page);
+    // The canvas is up, and with it the e2e hook.
+    await page.waitForFunction(
+      () =>
+        (window as unknown as { __strataWs?: { core?: unknown } }).__strataWs?.core !== undefined,
+    );
     // The store refuses the file's bytes.
     await page.evaluate(() => {
       const core = (window as unknown as { __strataWs: { core: Record<string, unknown> } })

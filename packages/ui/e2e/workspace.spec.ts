@@ -50,6 +50,8 @@ interface WsHook {
   };
   core: {
     tree(): Promise<{ id: string; name: string; parent?: string }[]>;
+    /** A content document's snapshot, `content/<id>` (10 §2.4). */
+    openDoc(doc: string): Promise<Uint8Array>;
     node(id: string): Promise<{ icon?: string; status?: string; color?: number }>;
     view(net: string): Promise<{
       nodes: { id: string; name: string; size?: string }[];
@@ -120,9 +122,19 @@ interface PaneHook {
   ground: string | null;
 }
 
+/**
+ * Notes' documents the core holds back (`holdDocs`): how often each was
+ * asked for, and the answers waiting for the test.
+ */
+type HeldDocs = Map<
+  string,
+  { calls: number; open: boolean; waiting: { go(): void; refuse(): void }[] }
+>;
+
 declare global {
   interface Window {
     __strataWs?: WsHook;
+    __heldDocs?: HeldDocs;
   }
 }
 
@@ -650,6 +662,54 @@ const pasteInNote = (page: Page, text: string) =>
       new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
     );
   }, text);
+
+/**
+ * The core holds notes' documents back until the test lets each go or
+ * refuses it, as the first answer over IPC is late on desktop (06 §13.1).
+ * Held from before the notes are made: the properties panel of a node just
+ * made may ask for its text, and the document would be known by then.
+ * Each note's asks are counted; other documents pass.
+ */
+const holdDocs = (page: Page) =>
+  page.evaluate(() => {
+    const ws = window.__strataWs as WsHook;
+    const open = ws.core.openDoc.bind(ws.core);
+    const held: HeldDocs = new Map();
+    window.__heldDocs = held;
+    ws.core.openDoc = (doc: string) => {
+      if (!doc.startsWith('content/')) return open(doc);
+      const gate = held.get(doc) ?? { calls: 0, open: false, waiting: [] };
+      held.set(doc, gate);
+      if (gate.open) return open(doc);
+      gate.calls += 1;
+      return new Promise<Uint8Array>((ok, no) => {
+        gate.waiting.push({
+          go: () => ok(open(doc)),
+          refuse: () => no(new Error('the test held it back')),
+        });
+      });
+    };
+  });
+
+/** How often the core was asked for the note's held document. */
+const heldCalls = (page: Page, id: string) =>
+  page.evaluate((key) => window.__heldDocs?.get(key)?.calls ?? 0, `content/${id}`);
+
+/**
+ * The note's held document given to every ask, or refused to the last one —
+ * the window's; the panel's before it stay unanswered. Later asks pass.
+ */
+const letDoc = (page: Page, id: string, how: 'go' | 'refuse') =>
+  page.evaluate(
+    ([key, how]) => {
+      const gate = window.__heldDocs?.get(key);
+      if (!gate) throw new Error(`never asked for: ${key}`);
+      gate.open = true;
+      if (how === 'refuse') gate.waiting.pop()?.refuse();
+      else for (const w of gate.waiting.splice(0)) w.go();
+    },
+    [`content/${id}`, how] as const,
+  );
 
 /** Into a network on the canvas by its bubble: chosen, then `Enter`. */
 async function enter(page: Page, name: string) {
@@ -4415,6 +4475,131 @@ test.describe('a workspace on the core', () => {
     await expect
       .poll(async () => (await graphNow(page)).names)
       .toEqual(['Альфа', 'Бета', 'Хлеб и молоко']);
+  });
+
+  test("a paste while a note's window waits for its text goes into the note, not on the canvas; the canvas keys wait too (06 §13.1, 13 §3.9)", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Ранняя вставка');
+    await holdDocs(page);
+    await createNode(page, 420, 600, 'Альфа');
+    await createNode(page, 520, 180, 'Бета');
+    await createNode(page, 900, 420, 'Гамма');
+    await settled(page);
+    const [alpha, beta, gamma] = [
+      await idOf(page, 'Альфа'),
+      await idOf(page, 'Бета'),
+      await idOf(page, 'Гамма'),
+    ];
+    const win = page.locator('.note-window');
+    const editor = win.locator('.cm-content');
+    // «Альфа» chosen: its panel asks for the text as well, and waits too.
+    await select(page, 'Альфа');
+    const asked = await heldCalls(page, alpha);
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    // At once: `Delete`, then a paste the engine sends to the page's body —
+    // a frame with the focus holds no selection. In this order: a note the
+    // paste made on the canvas would be chosen, and `Delete` would take it.
+    await page.keyboard.press('Delete');
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', 'Хлеб');
+      document.body.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+      );
+    });
+    // Nothing on the canvas: no note of the paste, «Альфа» in place.
+    await settled(page);
+    expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета', 'Гамма']);
+    // The window is there before its text: its title, no editor, the keys.
+    await expect(win.locator('h2')).toHaveText('Альфа');
+    await expect(editor).toHaveCount(0);
+    await expect(win).toBeFocused();
+    // Its document is the core's answer, asked for after `Enter`.
+    expect(await heldCalls(page, alpha)).toBeGreaterThan(asked);
+    const frame = await win.boundingBox();
+    // The text comes: the paste is in it, the keys are the editor's, the
+    // window stays where it was.
+    await letDoc(page, alpha, 'go');
+    await expect(editor).toHaveText('Хлеб');
+    await expect(editor).toBeFocused();
+    expect(await win.boundingBox()).toEqual(frame);
+    await settled(page);
+    expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета', 'Гамма']);
+    await win.locator('.window-close').click();
+    await expect(win).toHaveCount(0);
+
+    // `Esc` while it waits closes it; the text that comes later opens none.
+    await select(page, 'Бета');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await expect(win.locator('h2')).toHaveText('Бета');
+    await expect(win).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await letDoc(page, beta, 'go');
+    // The panel, still on «Бета», shows the text: it has come.
+    await expect(page.locator('.ws-inspector .ins-description .cm-content')).toBeVisible();
+    await settled(page);
+    await expect(win).toHaveCount(0);
+
+    // Refused: no window, a toast says why. Two clicks open it before the
+    // panel asks for the text: the window's ask is the one refused.
+    const g = await at(page, 'Гамма');
+    await page.mouse.dblclick(g.x, g.y);
+    await expect(win.locator('h2')).toHaveText('Гамма');
+    await letDoc(page, gamma, 'refuse');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.toast', { hasText: 'Ядро не приняло' })).toBeVisible();
+
+    // The pasted text is the note's in the core: after a restart, there.
+    await settled(page);
+    await page.reload();
+    await page.locator('.home-open').click();
+    await page.waitForFunction(() => window.__strataWs?.graph() != null);
+    await select(page, 'Альфа');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await expect(editor).toHaveText('Хлеб');
+  });
+
+  test("a paste by the keys while a note's window waits for its text: the copied nodes stay put, the clipboard's text goes into the note (13 §3.9)", async ({
+    page,
+    browserName,
+  }) => {
+    // The browser's own clipboard by the keys, as in the test above it.
+    test.skip(browserName !== 'chromium', "the browser's clipboard by the keys: Chromium");
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Буфер нод');
+    await holdDocs(page);
+    await createNode(page, 420, 600, 'Альфа');
+    await createNode(page, 760, 300, 'Бета');
+    await settled(page);
+    // «Бета» in the buffer of nodes, «Сыр» in the system's clipboard.
+    await select(page, 'Бета');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => navigator.clipboard.writeText('Сыр'));
+    const alpha = await idOf(page, 'Альфа');
+    await select(page, 'Альфа');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+v');
+    // Neither a copy of «Бета» nor a note «Сыр» on the canvas.
+    await settled(page);
+    expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета']);
+    const win = page.locator('.note-window');
+    await expect(win.locator('h2')).toHaveText('Альфа');
+    await expect(win).toBeFocused();
+    await letDoc(page, alpha, 'go');
+    await expect(win.locator('.cm-content')).toHaveText('Сыр');
+    await settled(page);
+    expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета']);
   });
 
   test('the star map navigates the whole space: a search, Enter, a click, I and U (08 §10)', async ({

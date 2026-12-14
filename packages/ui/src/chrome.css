@@ -543,6 +543,14 @@ button:focus-visible {
   flex: 1;
   min-height: 0;
   box-shadow: var(--st-bevel-sunken);
+  /* The editor's own (packages/editor): empty while the window waits for its
+     text (06 §13.1), the body does not flash when the editor comes. */
+  background: var(--st-color-surface-sunken);
+}
+
+/* Waiting for its text the window holds the keys for a moment: no ring. */
+.note-window:focus-visible {
+  outline: none;
 }
 
 /* Assets inside a note's text (13 §2.5): a picture or player under its line,

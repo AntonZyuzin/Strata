@@ -2760,6 +2760,13 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   width: min(56ch, calc(100vw - 32px));
 }
 
+/* «Удалить везде?» of a node placed twice: «Cancel», «Remove from here
+   only» and «Delete everywhere» with its icon on one line — the longest
+   language's three buttons, the same width in both (06 §12.3). */
+.dialog.delete-dialog {
+  width: min(60ch, calc(100vw - 32px));
+}
+
 .dialog-field {
   display: flex;
   align-items: center;

@@ -2167,8 +2167,7 @@ const en: Catalog = {
     '{n} wires hide until restored from the trash',
   ],
   'del.cancel': 'Cancel',
-  // As the menu's command: with the trash icon on «Delete everywhere» the three buttons fit 56ch.
-  'del.onlyHere': 'Remove from here',
+  'del.onlyHere': 'Remove from here only',
   'del.confirmEverywhere': 'Delete everywhere',
   'del.confirmTrash': 'To the trash',
   'menu.recent': 'Recent',

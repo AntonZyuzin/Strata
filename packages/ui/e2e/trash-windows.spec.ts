@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { box, overflowing } from './helpers';
 
 // 06 §2.2: a content window is bound to its node — when the node goes to the
 // trash by any path, its window closes, and neither «Вернуть» nor undo opens
@@ -357,4 +358,170 @@ for (const deviceScaleFactor of [1, 2]) {
       });
     });
   }
+}
+
+test.describe('the dangerous dialogs’ keys (07 §8.2–8.3, ☑ Q-07-28)', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, locale: 'ru-RU' });
+
+  test('«Отмена» is the default and has the focus; `Tab` goes round inside; `Esc` and `Enter` take nothing', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await createWorkspace(page, 'Клавиши');
+    await createNode(page, 800, 300, 'Архив', FOLDER);
+    await select(page, 'Архив');
+    await focusCanvas(page);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '2');
+    await createNode(page, 600, 380, 'Внутри');
+    await focusCanvas(page);
+    await page.keyboard.press('KeyU');
+    await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '1');
+    const inside = () =>
+      page.evaluate(() => document.activeElement?.closest('[role="alertdialog"]') != null);
+
+    const keys = async (open: () => Promise<void>, name: string, stays: () => Promise<void>) => {
+      await open();
+      const dialog = page.getByRole('alertdialog', { name });
+      await expect(dialog).toBeVisible();
+      const cancel = dialog.getByRole('button', { name: 'Отмена', exact: true });
+      await expect(cancel).toBeFocused();
+      await expect(cancel).toHaveClass(/is-default/);
+      await expect(dialog.locator('.is-danger')).not.toHaveClass(/is-default/);
+      // Round and round: the focus never leaves the window.
+      const n = await dialog.getByRole('button').count();
+      for (let i = 0; i < n * 2 + 1; i++) {
+        await page.keyboard.press('Tab');
+        expect(await inside(), `${name}: Tab ${i + 1}`).toBe(true);
+      }
+      for (let i = 0; i < n + 1; i++) {
+        await page.keyboard.press('Shift+Tab');
+        expect(await inside(), `${name}: Shift+Tab ${i + 1}`).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await stays();
+      // `Enter` on the default takes nothing either.
+      await open();
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await stays();
+    };
+
+    const here = async () => {
+      await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    };
+    await keys(
+      async () => {
+        await select(page, 'Архив');
+        await focusCanvas(page);
+        await page.keyboard.press('Shift+Delete');
+      },
+      'Удалить везде?',
+      here,
+    );
+    await keys(
+      async () => {
+        await select(page, 'Архив');
+        await focusCanvas(page);
+        await page.keyboard.press('Delete');
+      },
+      'В корзину?',
+      here,
+    );
+
+    // «Очистить корзину?» keeps what is in the trash the same way.
+    await select(page, 'Архив');
+    await focusCanvas(page);
+    await page.keyboard.press('Delete');
+    await page
+      .getByRole('alertdialog', { name: 'В корзину?' })
+      .getByRole('button', { name: 'В корзину', exact: true })
+      .click();
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '0');
+    await keys(
+      async () => {
+        await page.getByRole('button', { name: 'Очистить корзину', exact: true }).click();
+      },
+      'Очистить корзину?',
+      async () => {
+        await expect(page.locator('.layers-trash li', { hasText: 'Архив' })).toHaveCount(1);
+      },
+    );
+  });
+});
+
+for (const deviceScaleFactor of [1, 2]) {
+  test(`«Удалить везде?» with three buttons keeps one line and its size in RU and EN @${deviceScaleFactor}x (06 §12.3)`, async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const boxes = [];
+    for (const locale of ['ru-RU', 'en-US'] as const) {
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor,
+        locale,
+      });
+      const page = await context.newPage();
+      await createWorkspace(page, 'Две сети');
+      await createNode(page, 800, 300, 'Архив', {
+        typed: locale === 'ru-RU' ? 'папка' : 'folder',
+        label: FOLDER.label,
+      });
+      await createNode(page, 600, 420, 'Двойная');
+      // «Двойная» placed in «Архив» too (05 §5): set up through the core.
+      await page.evaluate(async () => {
+        const ws = (
+          window as unknown as {
+            __strataWs: Hook & {
+              core: {
+                tree(): Promise<{ id: string; name: string }[]>;
+                apply(ops: unknown[], label: unknown): Promise<unknown>;
+              };
+            };
+          }
+        ).__strataWs;
+        await ws.settled();
+        const tree = await ws.core.tree();
+        const id = (name: string) => tree.find((n) => n.name === name)?.id ?? '';
+        await ws.core.apply([{ op: 'place', id: id('Двойная'), net: id('Архив'), x: 0, y: 0 }], {
+          key: 'ws.change.place',
+          params: { name: 'Двойная' },
+        });
+      });
+      await select(page, 'Двойная');
+      await focusCanvas(page);
+      await page.keyboard.press('Shift+Delete');
+      const dialog = page.locator('.delete-dialog');
+      await expect(dialog.getByRole('button')).toHaveText(
+        locale === 'ru-RU'
+          ? ['Отмена', 'Убрать только отсюда', 'Удалить везде']
+          : ['Cancel', 'Remove from here only', 'Delete everywhere'],
+      );
+      const tops = await dialog
+        .getByRole('button')
+        .evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+      expect(new Set(tops).size, `${locale}: the buttons in one line`).toBe(1);
+      expect(await overflowing(page, '.delete-dialog'), `${locale} the dialog must fit`).toEqual(
+        [],
+      );
+      boxes.push({
+        dialog: await box(page, '.delete-dialog'),
+        actions: await box(page, '.delete-dialog .dialog-actions'),
+      });
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({
+        path: `${SHOTS}/delete-three-${locale}-dpr${deviceScaleFactor}.png`,
+      });
+      await context.close();
+    }
+    const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
+    for (const part of ['dialog', 'actions'] as const) {
+      for (const k of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
 }

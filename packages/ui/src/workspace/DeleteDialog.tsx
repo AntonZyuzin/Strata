@@ -1,6 +1,7 @@
 import type { NodeDetails, TrashPreview } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useRef } from 'react';
+import { keepTab } from '../focusTrap';
 import { Icon } from '../icons/Icon';
 import { Glyph } from '../TabBar';
 import { pathLabel } from './paths';
@@ -9,8 +10,10 @@ import { pathLabel } from './paths';
  * What a removal asks first (05 §5, 06 §12.3). «Удалить везде» of a node
  * placed in several networks: those networks, ⌂ the primary. A network
  * going to the trash with what is inside: how many go with it, and which
- * nodes stay where else they lie. One window for the whole selection;
- * `Esc` and «Отмена» take nothing.
+ * nodes stay where else they lie. One window for the whole selection.
+ * The safe button is the default and has the focus (07 §8.2–8.3, ☑
+ * Q-07-28): `Enter` on it, `Esc` and «Отмена» take nothing; `Tab` goes
+ * round inside, so `Esc` always reaches the window.
  */
 export function DeleteDialog(props: {
   locale: Locale;
@@ -24,8 +27,9 @@ export function DeleteDialog(props: {
   onCancel: () => void;
 }) {
   const { locale, everywhere, placed, preview } = props;
-  const confirm = useRef<HTMLButtonElement>(null);
-  useEffect(() => confirm.current?.focus(), []);
+  const box = useRef<HTMLElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
   const title = t(locale, everywhere ? 'del.everywhere' : 'del.trash');
   const inside = Math.max(0, preview.trashed.length - props.chosen);
   // «Нода и 7 её нитей» (06 §12.3): hidden, not gone (05 §14 rule 6).
@@ -35,11 +39,14 @@ export function DeleteDialog(props: {
   return (
     <div className="dialog-backdrop">
       <section
+        ref={box}
         className="window dialog delete-dialog"
         role="alertdialog"
+        aria-modal="true"
         aria-labelledby="delete-title"
         onKeyDown={(e) => {
           e.stopPropagation();
+          keepTab(e, box.current);
           if (e.key === 'Escape') props.onCancel();
         }}
       >
@@ -108,7 +115,7 @@ export function DeleteDialog(props: {
             </>
           ) : null}
           <div className="dialog-actions">
-            <button type="button" onClick={props.onCancel}>
+            <button ref={cancel} type="button" className="is-default" onClick={props.onCancel}>
               {t(locale, 'del.cancel')}
             </button>
             {everywhere && placed.length > 0 ? (
@@ -117,12 +124,7 @@ export function DeleteDialog(props: {
               </button>
             ) : null}
             {/* A dangerous button (07 §8.2–8.3): the operation's icon, then its verb. */}
-            <button
-              ref={confirm}
-              type="button"
-              className="is-default is-danger"
-              onClick={() => props.onConfirm(everywhere)}
-            >
+            <button type="button" className="is-danger" onClick={() => props.onConfirm(everywhere)}>
               <Icon name="trash" />
               <span>{t(locale, everywhere ? 'del.confirmEverywhere' : 'del.confirmTrash')}</span>
             </button>

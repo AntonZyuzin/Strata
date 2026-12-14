@@ -245,6 +245,67 @@ test.describe('a ghost named like a file (13 §2.5, 06 §14)', () => {
   });
 });
 
+test.describe('a file’s ghost in «Найти или создать» (13 §2.5, 09 §3.1)', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, locale: 'ru-RU' });
+
+  test('its row picks the file, as a click on the ghost does: no note «scan.png»', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await createWorkspace(page, 'Меню файлов');
+    await noteWith(page, 520, 360, 'Дневник', 'Скан: ![[scan.png]]');
+    await expect.poll(() => ghosts(page)).toEqual(['scan.png']);
+    const before = await journal(page);
+    const choosers: FileChooser[] = [];
+    page.on('filechooser', (fc) => {
+      choosers.push(fc);
+    });
+    /** «Найти или создать» at an empty spot, the ghost's row chosen by the mouse. */
+    const chooseGhost = async () => {
+      await page.mouse.move(900, 600);
+      await focusCanvas(page);
+      await page.keyboard.press('Tab');
+      await expect(page.locator('.tab-menu')).toBeVisible();
+      await page.keyboard.type('scan');
+      await page.locator('.tab-menu-row', { hasText: 'scan.png' }).click();
+      await expect(page.locator('.tab-menu')).toHaveCount(0);
+    };
+
+    // Cancelled: nothing changes.
+    await chooseGhost();
+    await expect.poll(() => choosers.length).toBe(1);
+    expect(await (choosers[0] as FileChooser).element().getAttribute('accept')).toBe(
+      '.png,image/png',
+    );
+    await (choosers[0] as FileChooser).setFiles([]);
+    await settled(page);
+    expect(await ghosts(page)).toEqual(['scan.png']);
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    expect(await journal(page)).toBe(before);
+
+    // Picked: the asset in the ghost's place, not a note.
+    await chooseGhost();
+    await expect.poll(() => choosers.length).toBe(2);
+    await (choosers[1] as FileChooser).setFiles({
+      name: 'scan.png',
+      mimeType: 'image/png',
+      buffer: PNG,
+    });
+    await expect.poll(() => ghosts(page)).toEqual([]);
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '2');
+    await settled(page);
+    expect(await nodeNamed(page, 'scan.png')).toMatchObject({ kind: 'asset', mime: 'image/png' });
+    await expect.poll(() => edges(page)).toEqual(['Дневник→scan.png']);
+    await expect(page.locator('.toast')).toHaveCount(0);
+
+    // One undo: the ghost again.
+    await focusCanvas(page);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => ghosts(page)).toEqual(['scan.png']);
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+  });
+});
+
 /** A vault whose note embeds a file it lacks and links a note it lacks. */
 function filesVault(): string {
   const root = join(mkdtempSync(join(tmpdir(), 'strata-ghost-files-')), 'Files');

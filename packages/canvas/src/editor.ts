@@ -1112,6 +1112,9 @@ export class Editor {
     }
     const ghost = choice.t === 'ghost' ? this.graph.nodes.get(choice.id) : undefined;
     if (choice.t === 'ghost' && !ghost?.ghostOf) return;
+    // A file's ghost in «Найти или создать» is picked, as a click on it is
+    // (13 §2.5): one ghost, one meaning.
+    if (ghost && this.askFile(ghost)) return;
     const kind = choice.t === 'ghost' ? 'note' : choice.kind;
     const r = radiusOf({ kind, key: false });
     const place = this.placeNew(m, r);
@@ -1207,12 +1210,20 @@ export class Editor {
       );
       return;
     }
-    const file = this.events.ghostFile ? fileGhost(g.name) : null;
-    if (file) {
-      this.events.ghostFile?.({ ghost: id, from: g.ghostOf, name: g.name, accept: file.accept });
-      return;
-    }
+    if (this.askFile(g)) return;
     this.createNode('note', g.name, { x: g.x, y: g.y }, [], id);
+  }
+
+  /**
+   * A file's ghost (13 §2.5): the Chrome picks its file, and the file
+   * becomes the asset in the ghost's place. False — not a file's name, or
+   * no Chrome to pick it (the prototype): the ghost makes a note.
+   */
+  private askFile(g: GraphNode): boolean {
+    const file = g.ghostOf && this.events.ghostFile ? fileGhost(g.name) : null;
+    if (!file || !g.ghostOf) return false;
+    this.events.ghostFile?.({ ghost: g.id, from: g.ghostOf, name: g.name, accept: file.accept });
+    return true;
   }
 
   menuCancel(): void {
@@ -1467,7 +1478,7 @@ export class Editor {
         const hit = this.hitTest(sx, sy);
         if (!sameHit(hit, this.hover)) {
           this.hover = hit;
-          this.events.hint(hintOf(hit, this.graph));
+          this.events.hint(hintOf(hit, this.graph, this.events.ghostFile !== undefined));
           this.hoverChanged(hit);
         }
         this.view.invalidate();
@@ -3054,7 +3065,7 @@ export class Editor {
 
   private afterGesture() {
     this.events.change();
-    this.events.hint(hintOf(this.hover, this.graph));
+    this.events.hint(hintOf(this.hover, this.graph, this.events.ghostFile !== undefined));
     this.view.invalidate();
   }
 
@@ -3771,7 +3782,8 @@ function sameHit(a: Hit, b: Hit): boolean {
   return true;
 }
 
-function hintOf(hit: Hit, graph: Graph): HintKey {
+/** `files` — a file's ghost is picked here (13 §2.5); without it, it makes a note. */
+function hintOf(hit: Hit, graph: Graph, files: boolean): HintKey {
   switch (hit.t) {
     case 'node':
       return 'proto.hint.node';
@@ -3783,7 +3795,7 @@ function hintOf(hit: Hit, graph: Graph): HintKey {
       return 'proto.hint.dot';
     case 'ghost':
       // A file's ghost is picked, not written (13 §2.5).
-      return fileGhost(graph.nodes.get(hit.id)?.name ?? '')
+      return files && fileGhost(graph.nodes.get(hit.id)?.name ?? '')
         ? 'proto.hint.ghostFile'
         : 'proto.hint.ghost';
     default:

@@ -1,7 +1,7 @@
 /// <reference path="./css.d.ts" />
 
 // Excalidraw's own element package (its dependency, the same version): the embeddable's constructor.
-import { newEmbeddableElement, newImageElement } from '@excalidraw/element';
+import { newEmbeddableElement, newImageElement, newTextElement } from '@excalidraw/element';
 import {
   CaptureUpdateAction,
   Excalidraw,
@@ -129,6 +129,12 @@ export interface BoardHandle {
    * scene's undo. False — not a picture the board takes.
    */
   insertPicture(file: File, at?: PagePoint): Promise<boolean>;
+  /**
+   * Text pasted before the board's document came (06 §13.1): one text
+   * element centred at page point `at` — none: the middle of the view — in
+   * the next text's colour, selected; one step of the scene's undo.
+   */
+  insertText(text: string, at?: PagePoint): void;
 }
 
 /** A point of the page, CSS px. */
@@ -152,6 +158,11 @@ export function BoardCanvas(props: {
   /** The board is ready: its handle. */
   onReady?: (handle: BoardHandle) => void;
   /**
+   * The scene holds the document's elements (Excalidraw's `onInitialize`):
+   * what was put in before, the initial scene replaced (06 §13.1).
+   */
+  onLoaded?: (handle: BoardHandle) => void;
+  /**
    * A widget's face (ADR-0006 item 4): Strata's component for the widget
    * `id` of `kind` in an element of the scene; a link of none — nothing.
    */
@@ -159,6 +170,9 @@ export function BoardCanvas(props: {
 }) {
   const { doc, tool } = props;
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
+  const handle = useRef<BoardHandle | null>(null);
+  /** The document's scene is in: from now on Excalidraw takes a paste itself. */
+  const loaded = useRef(false);
   const changed = useRef(props.onChange);
   changed.current = props.onChange;
   /** Ids of the files the document holds. */
@@ -226,7 +240,7 @@ export function BoardCanvas(props: {
         api.current = a;
         // `null` on unmount.
         if (!a) return;
-        props.onReady?.({
+        const h: BoardHandle = {
           paint: (color) => {
             const st = a.getAppState();
             const picked = new Set(
@@ -286,6 +300,25 @@ export function BoardCanvas(props: {
                 selectedElementIds: { [el.id]: true },
                 activeEmbeddable: { element: el, state: 'active' },
               },
+              captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+            });
+          },
+          insertText: (text, at) => {
+            const st = a.getAppState();
+            const c = centreOf(st, at);
+            const el = newTextElement({
+              x: c.x,
+              y: c.y,
+              text,
+              strokeColor: st.currentItemStrokeColor,
+              fontFamily: st.currentItemFontFamily,
+              fontSize: st.currentItemFontSize,
+              textAlign: st.currentItemTextAlign,
+            });
+            const placed = { ...el, x: c.x - el.width / 2, y: c.y - el.height / 2 };
+            a.updateScene({
+              elements: [...a.getSceneElementsIncludingDeleted(), placed],
+              appState: { selectedElementIds: { [placed.id]: true } },
               captureUpdate: CaptureUpdateAction.IMMEDIATELY,
             });
           },
@@ -353,8 +386,16 @@ export function BoardCanvas(props: {
               captureUpdate: CaptureUpdateAction.NEVER,
             });
           },
-        });
+        };
+        handle.current = h;
+        props.onReady?.(h);
       }}
+      onInitialize={() => {
+        loaded.current = true;
+        if (handle.current) props.onLoaded?.(handle.current);
+      }}
+      // Before the scene is in, a paste is the window's, kept for `onLoaded` (06 §13.1).
+      onPaste={() => loaded.current}
       activeTool={{ type: tool }}
       onChange={(_elements, _state, files) => {
         const fresh = Object.values(files).filter((f) => !stored.current.has(f.id));

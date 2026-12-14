@@ -4602,6 +4602,107 @@ test.describe('a workspace on the core', () => {
     expect((await graphNow(page)).names).toEqual(['Альфа', 'Бета']);
   });
 
+  test("a paste while a board's window waits for its document goes into the board, one step, not on the canvas (06 §13.1, 13 §3.9)", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Ранняя доска');
+    await holdDocs(page);
+    const makeBoard = async (x: number, y: number, name: string) => {
+      await page.mouse.move(x, y);
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('доска');
+      const kind = page.locator('.tab-menu-label', { hasText: /^(Доска|Board)$/ });
+      await page.locator('.tab-menu-row', { has: kind }).first().click();
+      await page.keyboard.type(name);
+      await page.keyboard.press('Enter');
+      await settled(page);
+      await page.keyboard.press('Escape');
+      return idOf(page, name);
+    };
+    const ideas = await makeBoard(460, 400, 'Идеи');
+    const plans = await makeBoard(860, 400, 'Планы');
+    await select(page, 'Идеи');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    // At once, two pastes the engine sends to the page's body: a text, a picture.
+    await page.evaluate(async () => {
+      const send = (dt: DataTransfer) =>
+        document.body.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+        );
+      const text = new DataTransfer();
+      text.setData('text/plain', 'Хлеб');
+      send(text);
+      const c = document.createElement('canvas');
+      c.width = 160;
+      c.height = 120;
+      const g = c.getContext('2d') as CanvasRenderingContext2D;
+      g.fillStyle = '#b6f36b';
+      g.fillRect(0, 0, 160, 120);
+      const blob = await new Promise<Blob>((done) => c.toBlob((b) => done(b as Blob), 'image/png'));
+      const picture = new DataTransfer();
+      picture.items.add(new File([blob], 'кадр.png', { type: 'image/png' }));
+      send(picture);
+    });
+    // Nothing on the canvas.
+    await settled(page);
+    expect((await graphNow(page)).names).toEqual(['Идеи', 'Планы']);
+    // The window is there before its document, the keys its own.
+    const win = page.locator('.board-window');
+    const scene = win.locator('.excalidraw');
+    await expect(win).toBeVisible();
+    await expect(scene).toHaveCount(0);
+    await expect(win).toBeFocused();
+    // The document comes: the pastes are a text and a picture on the board,
+    // the keys the scene's.
+    await letDoc(page, ideas, 'go');
+    await expect(scene).toBeVisible({ timeout: 30_000 });
+    const pasted = () =>
+      page.evaluate(() =>
+        (window.__strataWs?.board?.elements() ?? [])
+          .filter((e) => e.type === 'text' || e.type === 'image')
+          .map((e) => (e.type === 'text' ? (e.text ?? '') : e.type)),
+      );
+    await expect.poll(pasted, { timeout: 10_000 }).toEqual(['Хлеб', 'image']);
+    await expect(scene).toBeFocused();
+    // Each paste is one step of the board's undo; redo brings them back.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(pasted).toEqual(['Хлеб']);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(pasted).toEqual([]);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(pasted).toEqual(['Хлеб']);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(pasted).toEqual(['Хлеб', 'image']);
+    expect((await graphNow(page)).names).toEqual(['Идеи', 'Планы']);
+    await win.locator('.window-close').click();
+    await expect(win).toHaveCount(0);
+
+    // Refused: no window, a toast says why, the canvas has its keys back.
+    await select(page, 'Планы');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await expect(win).toBeFocused();
+    await letDoc(page, plans, 'refuse');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.toast', { hasText: 'Ядро не приняло' })).toBeVisible();
+    expect(
+      await page.evaluate(() => document.activeElement === window.__strataWs?.view.canvas),
+    ).toBe(true);
+
+    // What was pasted is the board's document's: after a restart, there.
+    await settled(page);
+    await page.reload();
+    await page.locator('.home-open').click();
+    await page.waitForFunction(() => window.__strataWs?.graph() != null);
+    await select(page, 'Идеи');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await expect.poll(pasted, { timeout: 30_000 }).toEqual(['Хлеб', 'image']);
+  });
+
   test('the star map navigates the whole space: a search, Enter, a click, I and U (08 §10)', async ({
     page,
   }) => {

@@ -87,7 +87,13 @@ function toggle(target: EventTarget | null): boolean {
 export function BoardWindow(props: {
   locale: Locale;
   name: string;
-  doc: LoroDoc;
+  /** The board's content document; none yet — the window waits for it (06 §13.1). */
+  doc: LoroDoc | null;
+  /**
+   * What was pasted while the window waited: text or pictures, taken once
+   * the scene is ready, each paste one step of the scene's undo (06 §13.1).
+   */
+  takePaste?: (() => readonly { text: string; files: readonly File[] }[]) | undefined;
   /**
    * The workspace and the board's node: a widget's link names them (05
    * §9.4); none — the prototype's board, which takes no widgets.
@@ -130,8 +136,9 @@ export function BoardWindow(props: {
   // window at once, its scene once loaded (`onReady`).
   useEffect(() => box.current?.focus(), []);
   // The widgets' own undo, as long as the window is open (10 §9.2).
-  const undo = useMemo(() => widgetUndo(props.doc), [props.doc]);
-  useEffect(() => () => undo.free(), [undo]);
+  const doc = props.doc;
+  const undo = useMemo(() => (doc ? widgetUndo(doc) : null), [doc]);
+  useEffect(() => () => undo?.free(), [undo]);
   const ids = props.ids;
   const insert = (kind: WidgetKind, at?: PagePoint) => {
     if (!ids) return;
@@ -344,22 +351,31 @@ export function BoardWindow(props: {
           }}
         >
           <Suspense fallback={null}>
-            <BoardCanvas
-              doc={props.doc}
-              tool={tool}
-              onChange={props.onChange}
-              onReady={(h) => {
-                board.current = h;
-                // Unless the focus went elsewhere while the scene loaded.
-                if (document.activeElement === box.current) {
-                  stage.current?.querySelector<HTMLElement>('.excalidraw')?.focus();
-                }
-                props.onReady?.(h);
-              }}
-              renderWidget={(w) => (
-                <BoardWidget locale={locale} doc={props.doc} id={w.id} kind={w.kind} undo={undo} />
-              )}
-            />
+            {doc && undo ? (
+              <BoardCanvas
+                doc={doc}
+                tool={tool}
+                onChange={props.onChange}
+                onReady={(h) => {
+                  board.current = h;
+                  // Unless the focus went elsewhere while the scene loaded.
+                  if (document.activeElement === box.current) {
+                    stage.current?.querySelector<HTMLElement>('.excalidraw')?.focus();
+                  }
+                  props.onReady?.(h);
+                }}
+                onLoaded={(h) => {
+                  // Pasted while the window waited for the document: into the scene now.
+                  for (const p of props.takePaste?.() ?? []) {
+                    if (p.files.length === 0) h.insertText(p.text, pointer.current ?? undefined);
+                    for (const f of p.files) void h.insertPicture(f, pointer.current ?? undefined);
+                  }
+                }}
+                renderWidget={(w) => (
+                  <BoardWidget locale={locale} doc={doc} id={w.id} kind={w.kind} undo={undo} />
+                )}
+              />
+            ) : null}
           </Suspense>
           <input
             ref={picture}

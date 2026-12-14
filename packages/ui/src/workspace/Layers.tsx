@@ -1,7 +1,7 @@
 import { hasCanvas, isFinal, type Placeable, type TrashItem, type TreeItem } from '@strata/backend';
 import type { OpenAs } from '@strata/canvas';
 import { people } from '@strata/design-tokens';
-import { type Locale, t } from '@strata/i18n';
+import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { SearchClient } from '@strata/search';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu } from '../ContextMenu';
@@ -50,6 +50,11 @@ export function Layers(props: {
   onSelect: (id: string) => void;
   /** Opened, as `Enter` on the canvas opens it (06 §13.1): beside, docked or over the canvas. */
   onOpen: (id: string, as: OpenAs) => void;
+  /**
+   * «Открыть во втором холсте» of a folder's or project's row (B6.1): its
+   * item as the canvases are now, and the opening, the way by the tree.
+   */
+  beside: { label: MessageKey; open: (id: string) => void };
   /** `Enter` in the filter chose a node: the keys go to the canvas, to work with it there. */
   onFiltered: (id: string) => void;
   /** A name typed in the row: the node's new name, one step (05 §4.1). */
@@ -77,6 +82,11 @@ export function Layers(props: {
   const [renaming, setRenaming] = useState<string | null>(null);
   /** A row's menu by the right button, at page px. */
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** A folder or a project: a network of its own (05 §4.2). */
+  const hasNet = (id: string) => {
+    const kind = items.find((i) => i.id === id)?.kind;
+    return kind === 'network' || kind === 'project';
+  };
   /** The trash row's menu by the right button, at page px. */
   const [trashMenu, setTrashMenu] = useState<{ x: number; y: number } | null>(null);
   /** A drag just ended on its own row: the click that follows is not a choice. */
@@ -369,6 +379,15 @@ export function Layers(props: {
               hint: 'Enter',
               onSelect: () => props.onOpen(menu.id, 'float'),
             },
+            // A folder's or project's network on the other canvas (B6.1).
+            ...(hasNet(menu.id)
+              ? [
+                  {
+                    label: t(locale, props.beside.label),
+                    onSelect: () => props.beside.open(menu.id),
+                  },
+                ]
+              : []),
             { label: t(locale, 'ctx.rename'), hint: 'F2', onSelect: () => setRenaming(menu.id) },
             {
               label: t(locale, 'ctx.color'),

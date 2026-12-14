@@ -2760,6 +2760,13 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   width: min(56ch, calc(100vw - 32px));
 }
 
+/* «Удалить везде?» of a node placed twice: «Cancel», «Remove from here
+   only» and «Delete everywhere» with its icon on one line — the longest
+   language's three buttons, the same width in both (06 §12.3). */
+.dialog.delete-dialog {
+  width: min(60ch, calc(100vw - 32px));
+}
+
 .dialog-field {
   display: flex;
   align-items: center;
@@ -2823,6 +2830,14 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   justify-content: flex-end;
   gap: calc(4 * var(--u));
   margin-top: calc(8 * var(--u));
+}
+
+/* A dangerous button (07 §8.2): a plain one with the operation's icon before
+   its verb, their middles on one line; no red, the control's height kept. */
+button.is-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
 }
 
 /* «Восстановить из копии» (10 §3.5): the copies in a sunken list, a row
@@ -3218,7 +3233,8 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
 }
 
 /* A line and its fix (13 §3.6): the fix's column as wide as its longest
-   word in either language, a tick in its place once fixed. */
+   label in either language — «Choose a file…» (13 §2.5) — a tick in its
+   place once fixed. */
 .import-line {
   display: flex;
   align-items: center;
@@ -3228,7 +3244,7 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
 .import-act,
 .import-fixed {
   flex: none;
-  width: 12ch;
+  width: 16ch;
 }
 
 .import-act {
@@ -3242,7 +3258,7 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
 
 .import-row {
   display: grid;
-  grid-template-columns: calc(16 * var(--u)) minmax(0, 1fr) minmax(0, 22ch);
+  grid-template-columns: calc(16 * var(--u)) minmax(0, 1fr) minmax(0, 18ch);
   align-items: center;
   gap: calc(6 * var(--u));
   flex: 1 1 auto;

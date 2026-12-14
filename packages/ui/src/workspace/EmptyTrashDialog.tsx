@@ -1,6 +1,7 @@
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useRef } from 'react';
 import { keepTab } from '../focusTrap';
+import { Icon } from '../icons/Icon';
 
 /**
  * «Очистить корзину?» (06 §12.4): how many nodes go for good — what went
@@ -56,8 +57,10 @@ export function EmptyTrashDialog(props: {
             <button ref={cancel} type="button" className="is-default" onClick={props.onCancel}>
               {t(locale, 'ws.emptyTrashCancel')}
             </button>
-            <button type="button" onClick={props.onConfirm}>
-              {t(locale, 'ws.emptyTrashConfirm')}
+            {/* A dangerous button (07 §8.2): the operation's icon, then its verb. */}
+            <button type="button" className="is-danger" onClick={props.onConfirm}>
+              <Icon name="trash" />
+              <span>{t(locale, 'ws.emptyTrashConfirm')}</span>
             </button>
           </div>
         </div>

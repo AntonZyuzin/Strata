@@ -1,4 +1,5 @@
 import {
+  fileGhost,
   IMPORT_SECTIONS,
   type ImportCounts,
   type ImportItem,
@@ -42,23 +43,30 @@ export function itemText(locale: Locale, item: ImportItem): string {
 
 /**
  * What a line of the report can fix (13 §3.6), each one step of undo: a
- * ghost's note made beside the note that links to it; a ghost bound to the
- * owner of the alias it matches; an ambiguous link pinned to the node the
- * user chooses (S1 step 8).
+ * ghost's note made beside the note that links to it; a file's ghost the
+ * asset of the file the user picks (13 §2.5); a ghost bound to the owner of
+ * the alias it matches; an ambiguous link pinned to the node the user
+ * chooses (S1 step 8).
  */
 export interface ReportActions {
   create(item: ImportItem): Promise<void>;
+  /**
+   * The picker opens in the click itself — WebKit opens it only in a
+   * gesture; the promise settles once the asset stands where the ghost
+   * stood, and a cancelled pick leaves it waiting: no step, no tick.
+   */
+  pick(item: ImportItem): Promise<void>;
   bind(item: ImportItem): Promise<void>;
   targets(item: ImportItem): Promise<LinkTargets>;
   choose(item: ImportItem, target: string): Promise<void>;
 }
 
 /** What a line can do, by its message. */
-type Act = 'create' | 'bind' | 'choose';
+type Act = 'create' | 'pick' | 'bind' | 'choose';
 
 function actOf(item: ImportItem): Act | null {
   if (!item.node || !item.link) return null;
-  if (item.code === 'ghost') return 'create';
+  if (item.code === 'ghost') return fileGhost(item.link) ? 'pick' : 'create';
   if (item.code === 'ghostAlias' && item.target) return 'bind';
   if (item.code === 'ambiguous') return 'choose';
   return null;
@@ -81,6 +89,8 @@ export function ImportReportWindow(props: {
   /** The lines fixed this session, by their place in the report. */
   done?: ReadonlySet<number> | undefined;
   onDone?: ((index: number) => void) | undefined;
+  /** A fix the core refused: the Chrome says so, as for its other refusals. */
+  onFailed?: ((e: unknown) => void) | undefined;
 }) {
   const { locale, report, actions } = props;
   const close = useRef<HTMLButtonElement>(null);
@@ -94,22 +104,27 @@ export function ImportReportWindow(props: {
   } | null>(null);
   const act = (index: number, item: ImportItem, at: DOMRect) => {
     if (!actions) return;
-    const fixed = () => props.onDone?.(index);
+    const failed = (e: unknown) => props.onFailed?.(e);
+    // A line is ticked once its fix is in; a refusal leaves it as it was.
+    const fix = (p: Promise<void>) => void p.then(() => props.onDone?.(index), failed);
     const kind = actOf(item);
-    if (kind === 'create') void actions.create(item).then(fixed);
-    if (kind === 'bind') void actions.bind(item).then(fixed);
+    if (kind === 'create') fix(actions.create(item));
+    if (kind === 'pick') fix(actions.pick(item));
+    if (kind === 'bind') fix(actions.bind(item));
     if (kind === 'choose') {
-      void actions.targets(item).then((t) =>
-        setMenu({
-          x: at.left,
-          y: at.bottom,
-          name: item.link ?? '',
-          items: t.targets.map((target) => ({
-            label: target.path,
-            checked: target.id === t.chosen,
-            onSelect: () => void actions.choose(item, target.id).then(fixed),
-          })),
-        }),
+      void actions.targets(item).then(
+        (t) =>
+          setMenu({
+            x: at.left,
+            y: at.bottom,
+            name: item.link ?? '',
+            items: t.targets.map((target) => ({
+              label: target.path,
+              checked: target.id === t.chosen,
+              onSelect: () => fix(actions.choose(item, target.id)),
+            })),
+          }),
+        failed,
       );
     }
   };

@@ -1,9 +1,11 @@
 import {
+  type AttrKey,
   canInsert,
   type Dot,
   downstream,
   extract,
   type Flag,
+  fileGhost,
   flagsOf,
   type Graph,
   type GraphNode,
@@ -161,7 +163,8 @@ export type HintKey =
   | 'proto.hint.marquee'
   | 'proto.hint.cut'
   | 'proto.hint.chain'
-  | 'proto.hint.ghost';
+  | 'proto.hint.ghost'
+  | 'proto.hint.ghostFile';
 
 /** Where a node's content opens (06 §2.2): beside it, docked right, over the canvas. */
 export type OpenAs = 'float' | 'pinned' | 'full';
@@ -174,6 +177,14 @@ export interface EditorEvents {
    * создать», the nodes first (☑ Q-06-26).
    */
   tabMenu(e: { sx: number; sy: number; query: string; named?: string; find?: boolean }): void;
+  /**
+   * A click on a ghost named like a file (13 §2.5, 06 §14): node `from`
+   * embeds or links `name`, which the space has no asset for. The Chrome
+   * offers a file of `accept` — in this very click, as WebKit opens a
+   * picker only in a gesture — and the file picked becomes the asset in the
+   * ghost's place (`materializeGhost`). None — the click makes a note.
+   */
+  ghostFile?(e: { ghost: string; from: string; name: string; accept: string }): void;
   /**
    * A node chosen in the menu with nothing to wire it from (☑ Q-06-26): the
    * Chrome goes to it, as `Ctrl+O` does — a flight on this canvas, else to
@@ -1101,6 +1112,9 @@ export class Editor {
     }
     const ghost = choice.t === 'ghost' ? this.graph.nodes.get(choice.id) : undefined;
     if (choice.t === 'ghost' && !ghost?.ghostOf) return;
+    // A file's ghost in «Найти или создать» is picked, as a click on it is
+    // (13 §2.5): one ghost, one meaning.
+    if (ghost && this.askFile(ghost)) return;
     const kind = choice.t === 'ghost' ? 'note' : choice.kind;
     const r = radiusOf({ kind, key: false });
     const place = this.placeNew(m, r);
@@ -1118,10 +1132,11 @@ export class Editor {
   }
 
   /**
-   * A node of `kind` named `name` at `place`, wired from `inputs`; one step
-   * of undo. With `ghost` the node is the one its `[[link]]` waits for: the
-   * ghost goes in the same step, and its wire turns into the note's, which
-   * the core makes from the text (05 §8.5, 06 §14).
+   * A node of `kind` named `name` at `place`, wired from `inputs`, with
+   * `attrs`; one step of undo. With `ghost` the node is the one its
+   * `[[link]]` waits for: the ghost goes in the same step, and its wire
+   * turns into the node's, which the core makes from the text (05 §8.5, 06
+   * §14).
    */
   private createNode(
     kind: NodeKind,
@@ -1130,6 +1145,7 @@ export class Editor {
     inputs: readonly string[],
     ghost: string | null,
     via: Via | null = null,
+    attrs: readonly (readonly [AttrKey, string])[] = [],
   ): string {
     const node = newNode({
       id: newId(),
@@ -1142,6 +1158,7 @@ export class Editor {
     const from = ghost ? this.graph.nodes.get(ghost)?.ghostOf : null;
     this.graph.transaction({ key: 'proto.change.create', params: { name: node.name } }, (tx) => {
       tx.add(node);
+      for (const [key, value] of attrs) tx.attr(node.id, key, value);
       this.wireUp(tx, inputs, node.id, via);
       if (ghost && from) tx.remove(ghost);
     });
@@ -1152,14 +1169,22 @@ export class Editor {
   }
 
   /**
-   * The note of node `from`'s ghost `name` (05 §8.5), in the ghost's place,
-   * as a click on it makes: the import report's «Создать» (13 §3.6). False
-   * when the network on the canvas shows no such ghost.
+   * The node of node `from`'s ghost `name` (05 §8.5), in the ghost's place,
+   * in one step of undo: a note, as a click on it makes — the import
+   * report's «Создать» (13 §3.6); with `asset`, the attributes of the file
+   * picked for it, an asset of that name — a click on a file's ghost, the
+   * report's «Выбрать файл…» (13 §2.5). False when the network on the
+   * canvas shows no such ghost.
    */
-  materializeGhost(from: string, name: string): boolean {
+  materializeGhost(
+    from: string,
+    name: string,
+    asset?: readonly (readonly [AttrKey, string])[],
+  ): boolean {
     for (const n of this.graph.nodes.values()) {
       if (n.ghostOf === from && n.name === name) {
-        this.resolveGhost(n.id, false);
+        const kind = asset ? 'asset' : 'note';
+        this.createNode(kind, n.name, { x: n.x, y: n.y }, [], n.id, null, asset);
         return true;
       }
     }
@@ -1167,8 +1192,9 @@ export class Editor {
   }
 
   /**
-   * A ghost clicked (06 §14): a note with its name in its place; with
-   * `named`, the Tab menu first, to choose the kind.
+   * A ghost clicked (06 §14): a note with its name in its place — for a
+   * file's name, the file picked (13 §2.5); with `named`, the Tab menu
+   * first, to choose the kind.
    */
   private resolveGhost(id: string, named: boolean): void {
     const g = this.graph.nodes.get(id);
@@ -1184,7 +1210,20 @@ export class Editor {
       );
       return;
     }
+    if (this.askFile(g)) return;
     this.createNode('note', g.name, { x: g.x, y: g.y }, [], id);
+  }
+
+  /**
+   * A file's ghost (13 §2.5): the Chrome picks its file, and the file
+   * becomes the asset in the ghost's place. False — not a file's name, or
+   * no Chrome to pick it (the prototype): the ghost makes a note.
+   */
+  private askFile(g: GraphNode): boolean {
+    const file = g.ghostOf && this.events.ghostFile ? fileGhost(g.name) : null;
+    if (!file || !g.ghostOf) return false;
+    this.events.ghostFile?.({ ghost: g.id, from: g.ghostOf, name: g.name, accept: file.accept });
+    return true;
   }
 
   menuCancel(): void {
@@ -1439,7 +1478,7 @@ export class Editor {
         const hit = this.hitTest(sx, sy);
         if (!sameHit(hit, this.hover)) {
           this.hover = hit;
-          this.events.hint(hintOf(hit));
+          this.events.hint(hintOf(hit, this.graph, this.events.ghostFile !== undefined));
           this.hoverChanged(hit);
         }
         this.view.invalidate();
@@ -3026,7 +3065,7 @@ export class Editor {
 
   private afterGesture() {
     this.events.change();
-    this.events.hint(hintOf(this.hover));
+    this.events.hint(hintOf(this.hover, this.graph, this.events.ghostFile !== undefined));
     this.view.invalidate();
   }
 
@@ -3743,7 +3782,8 @@ function sameHit(a: Hit, b: Hit): boolean {
   return true;
 }
 
-function hintOf(hit: Hit): HintKey {
+/** `files` — a file's ghost is picked here (13 §2.5); without it, it makes a note. */
+function hintOf(hit: Hit, graph: Graph, files: boolean): HintKey {
   switch (hit.t) {
     case 'node':
       return 'proto.hint.node';
@@ -3754,7 +3794,10 @@ function hintOf(hit: Hit): HintKey {
     case 'dot':
       return 'proto.hint.dot';
     case 'ghost':
-      return 'proto.hint.ghost';
+      // A file's ghost is picked, not written (13 §2.5).
+      return files && fileGhost(graph.nodes.get(hit.id)?.name ?? '')
+        ? 'proto.hint.ghostFile'
+        : 'proto.hint.ghost';
     default:
       return 'proto.hint.empty';
   }

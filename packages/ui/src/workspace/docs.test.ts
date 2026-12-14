@@ -1,4 +1,4 @@
-import type { Core } from '@strata/backend';
+import { type Core, CoreError } from '@strata/backend';
 import { LoroDoc, VersionVector } from 'loro-crdt';
 import { describe, expect, it, vi } from 'vitest';
 import { CoreDocs } from './docs';
@@ -69,6 +69,40 @@ describe('content documents to the core (10 §2.4)', () => {
     await docs.follow();
     expect(pushed).toEqual([]);
     expect(pulled).toEqual(['content/kept']);
+    docs.destroy();
+  });
+  it('lets go of a document the core refuses, its node in the trash, and reads the others (06 §2.2)', async () => {
+    const there = new LoroDoc();
+    there.getText('text').insert(0, 'Новое');
+    there.commit();
+    const pulled: string[] = [];
+    const core = {
+      openDoc: async () => new LoroDoc().export({ mode: 'snapshot' }),
+      pushDoc: async () => false,
+      // An edit list too old to name its documents: every open one is asked.
+      edited: async () => ({ seq: 1, docs: null }),
+      pullDoc: async (doc: string, since: Uint8Array) => {
+        pulled.push(doc);
+        if (doc === 'content/gone') {
+          throw new CoreError('node gone does not exist or is in the trash', true);
+        }
+        return there.export({ mode: 'update', from: VersionVector.decode(since) });
+      },
+    } as unknown as Core;
+    const errors: unknown[] = [];
+    const docs = new CoreDocs(
+      core,
+      () => undefined,
+      (e) => errors.push(e),
+    );
+    await docs.doc('gone');
+    const kept = await docs.doc('kept');
+    await docs.follow();
+    expect(errors).toEqual([]);
+    expect(kept.getText('text').toString()).toBe('Новое');
+    // Let go: never asked for again.
+    await docs.follow();
+    expect(pulled.filter((d) => d === 'content/gone')).toEqual(['content/gone']);
     docs.destroy();
   });
 });

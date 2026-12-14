@@ -8,6 +8,7 @@ import {
   CoreSync,
   type ExternalWire,
   type Flag,
+  fileGhost,
   flagsOf,
   followExternal,
   followFolds,
@@ -19,10 +20,12 @@ import {
   type History,
   type HomeBackend,
   hasCanvas,
+  type ImportItem,
   type ImportProgress,
   type ImportReport,
   isTask,
   linkOf,
+  mimeOfName,
   type NetworkView,
   type NodeDetails,
   type NodeKind,
@@ -169,8 +172,10 @@ import { PathBar, type PathChildren } from './PathBar';
 import {
   activePane,
   allPanes,
+  besideOf,
   besidePane,
   type Camera,
+  dropStep,
   newPane,
   type Pane,
   type Panes,
@@ -270,6 +275,11 @@ type MapCalls = Pick<MapNav, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'o
 const RECENT_KEY = 'strata.tabmenu.recent';
 const TOAST_MS = 6_000;
 const TOAST_UNDO_MS = 10_000;
+/**
+ * The bare canvas's menu, in `ch`: «Close the second canvas» and its
+ * `Ctrl+\`, the longest item of either language (B6.1, 07 §8).
+ */
+const EMPTY_MENU_CH = 36;
 
 function loadRecent(): string[] {
   try {
@@ -558,6 +568,9 @@ export function WorkspaceScreen(props: {
   const [note, setNote] = useState<WindowState['note']>(null);
   const [board, setBoard] = useState<WindowState['board']>(null);
   const [viewer, setViewer] = useState<WindowState['viewer']>(null);
+  /** The windows as now, for answers of the core that come after a render. */
+  const windowsRef = useRef<WindowState>({ note, board, viewer });
+  windowsRef.current = { note, board, viewer };
   /** The dock's width on this device (06 §2.2, 05 §13); none — 40 % of the canvas. */
   const [dock, setDock] = useState<number | null>(loadDock);
   /** Sizes given by hand on this device (06 §2.1, 07 §8.2): «Ноды» and the panel in `ch`, never under their default. */
@@ -753,14 +766,24 @@ export function WorkspaceScreen(props: {
   const host2 = useRef<HTMLDivElement>(null);
   /** The second canvas's network, way and camera as it closed: `Ctrl+\` opens it there again. */
   const lastSecond = useRef<{ net: string; entry: string[]; camera: Camera | null } | null>(null);
+  /** A network asked for the second canvas before it is made: «Открыть во втором холсте» (B6.1). */
+  const besideAsk = useRef<{ net: string; way: string[] } | null>(null);
   /** `activate` for the canvas's own callbacks, which are made once. */
   const activateRef = useRef<(which: 'first' | 'second') => void>(() => undefined);
   /** To the star map, set below. */
   const toMapRef = useRef<() => void>(() => undefined);
-  /** Makes the second canvas in its element and lets it go; set with the first. */
-  const splitRef = useRef<{ open: (el: HTMLDivElement) => Promise<void>; close: () => void }>({
+  /**
+   * Makes the second canvas in its element and lets it go; shows a network on
+   * a canvas there and makes it active (B6.1). Set with the first.
+   */
+  const splitRef = useRef<{
+    open: (el: HTMLDivElement) => Promise<void>;
+    close: () => void;
+    show: (which: 'first' | 'second', net: string, way: string[]) => Promise<void>;
+  }>({
     open: async () => undefined,
     close: () => undefined,
+    show: async () => undefined,
   });
   /** Where one has been, and the quick marks, on this device (09 §6.1–6.2). */
   const navRef = useRef(NavHistory.load(readLocal(navKey(opened.workspace.id))));
@@ -864,6 +887,34 @@ export function WorkspaceScreen(props: {
       .then(setTrash)
       .catch(() => undefined);
   }, [core]);
+
+  /** The hidden input of a ghost's file (13 §2.5) and what waits for its pick. */
+  const ghostInput = useRef<HTMLInputElement>(null);
+  const ghostPicked = useRef<((file: File) => void) | null>(null);
+  /**
+   * The system's file picker, opened at once — in the click that asks for
+   * it, as WebKit and WKWebView open it only in a gesture of the user (13
+   * §2.5). The promise settles with the file picked; a cancelled pick
+   * leaves it waiting, and nothing changes: no step, no toast.
+   */
+  const pickFile = (accept: string) =>
+    new Promise<File>((resolve) => {
+      const input = ghostInput.current;
+      if (!input) return;
+      ghostPicked.current = resolve;
+      input.accept = accept;
+      input.value = '';
+      input.click();
+    });
+  /** A file as an asset's attributes (05 §4.4): its bytes in the store, its type. */
+  const fileAttrs = async (file: File): Promise<[AttrKey, string][]> => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sha = await core.putAsset(bytes);
+    const mime = file.type || sniffMime(bytes) || mimeOfName(file.name);
+    const attrs: [AttrKey, string][] = [['asset', sha]];
+    if (mime) attrs.push(['mime', mime]);
+    return attrs;
+  };
 
   // One canvas per opened workspace; its callbacks read refs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the canvas is set up once
@@ -1049,6 +1100,18 @@ export function WorkspaceScreen(props: {
       // The shortcut of an appearance (06 §12.2): the node is chosen, its
       // panel shows «Где размещена».
       places: (e) => setPlacesFocus(e.id),
+      // A file's ghost (13 §2.5, 06 §14): the picker opens in the click; the
+      // file picked becomes the asset in the ghost's place, one step of undo.
+      ghostFile: (e) => {
+        void pickFile(e.accept)
+          .then(fileAttrs)
+          .then((attrs) => {
+            if (!pane.editor?.materializeGhost(e.from, e.name, attrs)) {
+              toast('ws.refused', { message: e.name });
+            }
+          })
+          .catch(refused);
+      },
       // The star map is the first canvas's view (ADR-0015): one canvas first.
       map: () => toMapRef.current(),
       minimap: (open) => {
@@ -1433,7 +1496,11 @@ export function WorkspaceScreen(props: {
       // The keys are the active canvas's (ADR-0015).
       if (!active) ed.setOverlayOpen(true);
       p.editor = ed;
-      p.sync = new CoreSync(core, g, id, refused, setHistory);
+      // A step waits for the windows' edits: one that takes a window's node
+      // to the trash finds its text written (06 §2.2).
+      p.sync = new CoreSync(core, g, id, refused, setHistory, () =>
+        docs.current ? docs.current.flush() : Promise.resolve(),
+      );
       if (first) {
         if (keep && map3d.current) {
           map3d.current.adopt(g);
@@ -1721,16 +1788,15 @@ export function WorkspaceScreen(props: {
               ? { op: 'place', id: n.id, net: e.net, x, y }
               : { op: 'relocate', id: n.id, from: from.net, to: e.net, x, y };
           });
-          const params = { n: go.length, to: nameOf(e.net) };
-          const label =
-            e.how === 'appear'
-              ? { key: 'ws.change.placeIn', params }
-              : e.how === 'copy'
-                ? { key: 'proto.change.copy', params }
-                : { key: 'ws.change.relocate', params };
-          await core.apply(ops, label, e.amend);
-          if (e.how !== 'appear') {
-            wasHere(go.filter((n) => p.here.includes(n.id)).length);
+          // Into the network both canvases show: a move to where they were dropped (B6.1).
+          const step = dropStep(e.how, from.net, e.net);
+          await core.apply(
+            ops,
+            { key: step.key, params: { n: go.length, to: nameOf(e.net) } },
+            e.amend,
+          );
+          if (step.sayHere) wasHere(go.filter((n) => p.here.includes(n.id)).length);
+          if (step.left) {
             leftClip(
               from.net,
               go.map((n) => n.id),
@@ -2040,7 +2106,10 @@ export function WorkspaceScreen(props: {
       opening = true;
       try {
         const from = activePane(panes.current);
-        const last = lastSecond.current;
+        // A network asked for it comes first, framed afresh; then where it closed.
+        const asked = besideAsk.current;
+        besideAsk.current = null;
+        const last = asked ? null : lastSecond.current;
         const [v, icons] = await Promise.all([
           CanvasView.create(hostEl),
           nodeIconImages(readableRef.current),
@@ -2050,18 +2119,19 @@ export function WorkspaceScreen(props: {
           return;
         }
         const ground = dress(v, icons);
-        const p = newPane(last?.net ?? from.net);
+        const p = newPane(asked?.net ?? last?.net ?? from.net);
         p.host = hostEl;
         p.view = v;
         p.ground = ground;
-        const camera =
-          last?.camera ??
-          (from.view
-            ? { x: from.view.camera.x, y: from.view.camera.y, zoom: from.view.camera.zoom }
-            : null);
+        const camera = asked
+          ? null
+          : (last?.camera ??
+            (from.view
+              ? { x: from.view.camera.x, y: from.view.camera.y, zoom: from.view.camera.zoom }
+              : null));
         if (camera) p.cameras.set(p.net, camera);
         panes.current.second = p;
-        await queue(() => showIn(p, p.net, last?.entry ?? from.entry, true));
+        await queue(() => showIn(p, p.net, asked?.way ?? last?.entry ?? from.entry, true));
         activateRef.current('second');
         p.view?.canvas.focus();
       } catch (e: unknown) {
@@ -2086,6 +2156,18 @@ export function WorkspaceScreen(props: {
       p.sync?.destroy();
       v?.destroy();
       ps.second = null;
+    };
+    /** Network `net` on canvas `which`, which becomes the active one (B6.1). */
+    splitRef.current.show = async (which, net, way) => {
+      const p = which === 'second' ? panes.current.second : panes.current.first;
+      if (!p || cancelled) return;
+      try {
+        await queue(() => showIn(p, net, way, true));
+        activateRef.current(which);
+        p.view?.canvas.focus();
+      } catch (e: unknown) {
+        toast('ws.unopened', { message: e instanceof Error ? e.message : String(e) });
+      }
     };
 
     Promise.all([CanvasView.create(el), nodeIconImages(readableRef.current)])
@@ -2309,6 +2391,29 @@ export function WorkspaceScreen(props: {
     else setSplit((s) => s ?? { active: 'first', at: 0.5 });
   }, [closeSplit]);
 
+  /**
+   * «Открыть во втором холсте» of a folder or project (B6.1): with one canvas
+   * a second one is made with its network, with two the one not active shows
+   * it; either becomes active. `way` — the entry path to it (05 §9.3).
+   */
+  const openBeside = (id: string, way: string[]) => {
+    const ps = panes.current;
+    const which = besideOf(ps.active, ps.second !== null);
+    if (which === 'second' && !ps.second) {
+      // The second canvas is being made: this one asks nothing of it.
+      if (split) return;
+      besideAsk.current = { net: id, way };
+      setSplit({ active: 'first', at: 0.5 });
+      return;
+    }
+    void splitRef.current.show(which, id, way);
+  };
+  /** The item of «Открыть во втором холсте», as the canvases are now. */
+  const openBesideKey = (): MessageKey =>
+    besideOf(split?.active ?? 'first', split !== null) === 'first'
+      ? 'ctx.openFirst'
+      : 'ctx.openSecond';
+
   // The second canvas is made once its element is there.
   useEffect(() => {
     const el = host2.current;
@@ -2423,6 +2528,51 @@ export function WorkspaceScreen(props: {
       setViewerFocus(false);
     }
   }, [view3d]);
+
+  // A window's node gone to the trash by any path — `Del`, «Удалить везде»,
+  // its network's cascade, an undo, «Откатить», the star map, the canvas
+  // beside (06 §2.2): its window closes, as at «Очистить», and «Вернуть» does
+  // not open it again. The tree has live nodes only; a node missing from it is
+  // asked of the core, so the window of a node made after that tree was read
+  // stays. Its document is let go: the core refuses it now (10 §2.4).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on a new tree only
+  useEffect(() => {
+    const live = new Set(tree.map((i) => i.id));
+    const asked = [note?.id, board?.id, viewer?.id].filter(
+      (id): id is string => id !== undefined && !live.has(id),
+    );
+    if (asked.length === 0) return;
+    let stale = false;
+    void Promise.all(
+      asked.map((id) =>
+        core.node(id).then(
+          () => null,
+          // Refused: no such node, or one in the trash.
+          (e: unknown) => (e instanceof CoreError && e.invalid ? id : null),
+        ),
+      ),
+    ).then((answers) => {
+      const went = new Set(answers.filter((id): id is string => id !== null));
+      if (stale || went.size === 0) return;
+      docs.current?.forget(went);
+      // The keys go back to the canvas only from a window that goes.
+      const held = WINDOW_KINDS.some((k) => {
+        const w = windowsRef.current[k];
+        return w !== null && went.has(w.id) && document.activeElement?.closest(WINDOW_CLASS[k]);
+      });
+      const close = <W extends { id: string }>(w: W | null) => (w && went.has(w.id) ? null : w);
+      setNote(close);
+      setBoard(close);
+      setViewer(close);
+      const { board: b, viewer: v } = windowsRef.current;
+      if (b && went.has(b.id)) setBoardFocus(false);
+      if (v && went.has(v.id)) setViewerFocus(false);
+      if (held) focusCanvas();
+    });
+    return () => {
+      stale = true;
+    };
+  }, [tree]);
 
   // A search of one view closes with it (2D ↔ 3D) — in the commit that
   // changes the view: after paint it would close a `Ctrl+F` typed at once.
@@ -2741,20 +2891,32 @@ export function WorkspaceScreen(props: {
   }, [opened.workspace.id]);
 
   /**
-   * The report's fixes (13 §3.6), each one step of undo: a ghost's note
-   * where the ghost stands, as a click on it makes; a link written as the
-   * path to the node it is to name (S1 step 8).
+   * A ghost of the report made a node where the ghost stands, as a click on
+   * it makes: a note, or with `asset` the asset of the file picked (13 §2.5).
+   * A refusal goes to the report, which says it (`onFailed`).
+   */
+  const materialize = async (item: ImportItem, asset?: [AttrKey, string][]) => {
+    if (!item.node || !item.link) return;
+    const d = await core.node(item.node);
+    if (d.parent && d.parent !== netRef.current) await loadRef.current(d.parent);
+    editor.current?.flyTo([item.node]);
+    if (!editor.current?.materializeGhost(item.node, item.link, asset)) {
+      throw new Error(item.link);
+    }
+  };
+  /**
+   * The report's fixes (13 §3.6), each one step of undo: a ghost's note or,
+   * for a file's ghost, its asset; a link written as the path to the node
+   * it is to name (S1 step 8).
    */
   const reportActions: ReportActions = {
-    create: async (item) => {
-      if (!item.node || !item.link) return;
-      const d = await core.node(item.node);
-      if (d.parent && d.parent !== netRef.current) await loadRef.current(d.parent);
-      editor.current?.flyTo([item.node]);
-      if (!editor.current?.materializeGhost(item.node, item.link)) {
-        toast('ws.refused', { message: item.link });
-        throw new Error('no ghost');
-      }
+    create: (item) => materialize(item),
+    // The picker in the click itself (WebKit), the network after the pick.
+    pick: async (item) => {
+      const file = item.link ? fileGhost(item.link) : null;
+      if (!file) return;
+      const attrs = await pickFile(file.accept).then(fileAttrs);
+      await materialize(item, attrs);
     },
     bind: async (item) => {
       if (!item.node || !item.link || !item.target) return;
@@ -2767,19 +2929,14 @@ export function WorkspaceScreen(props: {
     },
   };
 
-  /** A link fixed by the core: the text, its wire and the undo step. */
+  /** A link fixed by the core: the text, its wire and the undo step; a refusal goes to the report. */
   const pinLink = async (note: string, link: string, target: string, alias: boolean) => {
-    try {
-      await sync.current?.settled();
-      const h = await core.pinLink(note, link, target, alias);
-      graph.current?.clearHistory();
-      setHistory(h);
-      refreshRef.current();
-      await loadRef.current();
-    } catch (e) {
-      failed(e);
-      throw e;
-    }
+    await sync.current?.settled();
+    const h = await core.pinLink(note, link, target, alias);
+    graph.current?.clearHistory();
+    setHistory(h);
+    refreshRef.current();
+    await loadRef.current();
   };
 
   /** «Оставить» or «Откатить» the import the app broke off. */
@@ -4383,6 +4540,12 @@ export function WorkspaceScreen(props: {
       return [
         { label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => ed.createAt(sx, sy) },
         { label: t(locale, 'ctx.showAll'), hint: 'H', onSelect: () => ed.fitAll() },
+        // The second canvas by the mouse too (B6.1, ADR-0015).
+        {
+          label: t(locale, split ? 'ctx.splitClose' : 'ctx.split'),
+          hint: 'Ctrl+\\',
+          onSelect: toggleSplit,
+        },
         // What was cut or copied goes where the menu was opened (06 §12.1).
         ...pasteItems(() => at),
         // The network's wire styles (06 §6.2): the one they have is ticked,
@@ -4445,6 +4608,14 @@ export function WorkspaceScreen(props: {
         label: t(locale, 'ctx.open'),
         hint: 'Enter',
         onSelect: () => eventsRef.current?.open?.(n.id),
+      });
+    }
+    // A folder's or project's network on the other canvas (B6.1), the way
+    // through this one: one node's command, not the selection's.
+    if ((n.kind === 'network' || n.kind === 'project') && ed.selected.length <= 1) {
+      items.push({
+        label: t(locale, openBesideKey()),
+        onSelect: () => openBeside(n.id, [...entryRef.current, n.id]),
       });
     }
     items.push({
@@ -4790,6 +4961,20 @@ export function WorkspaceScreen(props: {
       }
     >
       <div className="ws-panel-probe" aria-hidden="true" />
+      <input
+        ref={ghostInput}
+        className="sr-only"
+        type="file"
+        tabIndex={-1}
+        aria-label={t(locale, 'ins.pickFile')}
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          const then = ghostPicked.current;
+          ghostPicked.current = null;
+          e.currentTarget.value = '';
+          if (file && then) then(file);
+        }}
+      />
       <div
         ref={host}
         className={split?.active === 'first' ? 'proto-canvas is-active' : 'proto-canvas'}
@@ -4849,6 +5034,14 @@ export function WorkspaceScreen(props: {
           trash={trash ?? []}
           onSelect={(id) => void selectLayer(id)}
           onOpen={(id, as) => void selectLayer(id, as)}
+          beside={{
+            label: openBesideKey(),
+            open: (id) =>
+              openBeside(
+                id,
+                pathTo(tree, id).map(([pid]) => pid),
+              ),
+          }}
           onFiltered={(id) => void selectLayer(id).then(focusCanvas)}
           onRename={renameNode}
           onColor={(id, x, y) =>
@@ -4938,6 +5131,9 @@ export function WorkspaceScreen(props: {
           y={ctx.y}
           label={t(locale, 'ctx.label')}
           items={ctxItems(ctx.at)}
+          // The bare canvas's menu says «Второй холст» or «Закрыть второй
+          // холст»: one width for both and both languages (B6.1).
+          width={ctx.at.t === 'empty' ? EMPTY_MENU_CH : undefined}
           onClose={() => {
             setCtx(null);
             viewRef.current?.canvas.focus();
@@ -5075,6 +5271,7 @@ export function WorkspaceScreen(props: {
           locale={locale}
           report={importReport}
           actions={reportActions}
+          onFailed={failed}
           done={fixed}
           onDone={(i) => {
             fixLine(opened.workspace.id, i);

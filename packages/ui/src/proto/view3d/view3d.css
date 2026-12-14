@@ -1,0 +1,116 @@
+/* Spike S12: the 3D view's prototype (`?proto&view3d=`), outside the product.
+   The canvas is the scene's low-res target scaled by whole pixels (S12 §2);
+   the Chrome over it is the app's own: a window's frame, the segmented
+   control, the star map's card (08 §6.2). */
+
+.v3 {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--st-color-bg);
+  outline: none;
+}
+
+.v3 > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+.v3-bar {
+  position: absolute;
+  z-index: 5;
+  top: calc(8 * var(--u));
+  left: calc(8 * var(--u));
+  display: flex;
+  gap: calc(4 * var(--u));
+  align-items: center;
+  padding: calc(3 * var(--u));
+  background: var(--st-color-surface);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-window);
+}
+
+/* The longest name in either language («Honeycomb»): the bar keeps its width. */
+.v3-bar .segmented label {
+  width: 11ch;
+}
+
+.v3-bar button {
+  min-width: calc(var(--st-size-control) + 4 * var(--u));
+}
+
+.v3-status {
+  position: absolute;
+  z-index: 5;
+  left: calc(8 * var(--u));
+  bottom: calc(8 * var(--u));
+  white-space: nowrap;
+  color: var(--st-color-text-muted);
+  pointer-events: none;
+}
+
+.v3-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* A name: a folder's or project's on an inverse plate (07 §8.1, the title's
+   look), a node's on the background; one line, cut with an ellipsis. */
+.v3-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 16ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--st-color-text);
+}
+
+.v3-label.is-plate {
+  max-width: 24ch;
+  padding: 0 calc(3 * var(--u));
+  background: var(--st-color-title-bg);
+  color: var(--st-color-title-fg);
+}
+
+.v3-label.is-leaf {
+  padding: 0 var(--u);
+  background: var(--st-color-bg);
+}
+
+.v3-label.is-mark {
+  padding: 0 var(--u);
+  background: var(--st-color-bg);
+  border: var(--u) solid var(--st-color-frame);
+}
+
+.v3-label.is-picked {
+  box-shadow: inset 0 calc(-1 * var(--u)) 0 var(--st-color-accent);
+}
+
+.v3-label[hidden],
+.v3-toast[hidden] {
+  display: none;
+}
+
+.v3 .v3-card {
+  right: calc(8 * var(--u));
+  bottom: calc(8 * var(--u));
+  width: 40ch;
+}
+
+.v3 .v3-toast {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(32 * var(--u));
+  width: 48ch;
+  translate: -50% 0;
+}

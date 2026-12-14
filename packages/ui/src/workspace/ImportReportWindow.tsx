@@ -89,6 +89,8 @@ export function ImportReportWindow(props: {
   /** The lines fixed this session, by their place in the report. */
   done?: ReadonlySet<number> | undefined;
   onDone?: ((index: number) => void) | undefined;
+  /** A fix the core refused: the Chrome says so, as for its other refusals. */
+  onFailed?: ((e: unknown) => void) | undefined;
 }) {
   const { locale, report, actions } = props;
   const close = useRef<HTMLButtonElement>(null);
@@ -102,23 +104,27 @@ export function ImportReportWindow(props: {
   } | null>(null);
   const act = (index: number, item: ImportItem, at: DOMRect) => {
     if (!actions) return;
-    const fixed = () => props.onDone?.(index);
+    const failed = (e: unknown) => props.onFailed?.(e);
+    // A line is ticked once its fix is in; a refusal leaves it as it was.
+    const fix = (p: Promise<void>) => void p.then(() => props.onDone?.(index), failed);
     const kind = actOf(item);
-    if (kind === 'create') void actions.create(item).then(fixed);
-    if (kind === 'pick') void actions.pick(item).then(fixed);
-    if (kind === 'bind') void actions.bind(item).then(fixed);
+    if (kind === 'create') fix(actions.create(item));
+    if (kind === 'pick') fix(actions.pick(item));
+    if (kind === 'bind') fix(actions.bind(item));
     if (kind === 'choose') {
-      void actions.targets(item).then((t) =>
-        setMenu({
-          x: at.left,
-          y: at.bottom,
-          name: item.link ?? '',
-          items: t.targets.map((target) => ({
-            label: target.path,
-            checked: target.id === t.chosen,
-            onSelect: () => void actions.choose(item, target.id).then(fixed),
-          })),
-        }),
+      void actions.targets(item).then(
+        (t) =>
+          setMenu({
+            x: at.left,
+            y: at.bottom,
+            name: item.link ?? '',
+            items: t.targets.map((target) => ({
+              label: target.path,
+              checked: target.id === t.chosen,
+              onSelect: () => fix(actions.choose(item, target.id)),
+            })),
+          }),
+        failed,
       );
     }
   };

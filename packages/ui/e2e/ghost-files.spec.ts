@@ -353,6 +353,38 @@ test.describe('the import report’s file (13 §3.6)', () => {
   });
 });
 
+test.describe('a fix the core refuses (13 §3.6)', () => {
+  test.use({ locale: 'ru-RU' });
+
+  test('«Выбрать файл…» refused: the toast says so, the line stays unfixed, nothing is left unhandled', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => {
+      errors.push(e.message);
+    });
+    await importFiles(page);
+    // The store refuses the file's bytes.
+    await page.evaluate(() => {
+      const core = (window as unknown as { __strataWs: { core: Record<string, unknown> } })
+        .__strataWs.core;
+      core.putAsset = () => Promise.reject(new Error('no room for the file'));
+    });
+    const pick = line(page, '[[scan.png]]').getByRole('button', { name: 'Выбрать файл…' });
+    const chooser = page.waitForEvent('filechooser');
+    await pick.click();
+    await (await chooser).setFiles({ name: 'scan.png', mimeType: 'image/png', buffer: PNG });
+    await expect(page.locator('.toast', { hasText: 'Ядро не приняло шаг' })).toContainText(
+      'no room for the file',
+    );
+    await expect(pick).toBeVisible();
+    await expect(line(page, '[[scan.png]]').locator('.import-fixed')).toHaveCount(0);
+    expect(await ghosts(page)).toContain('scan.png');
+    expect(errors).toEqual([]);
+  });
+});
+
 for (const { viewport, deviceScaleFactor } of LAYOUTS.filter(
   (l) => l.viewport.width === 1280 && (l.deviceScaleFactor === 1 || l.deviceScaleFactor === 2),
 )) {

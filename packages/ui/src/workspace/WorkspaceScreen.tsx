@@ -2888,6 +2888,7 @@ export function WorkspaceScreen(props: {
   /**
    * A ghost of the report made a node where the ghost stands, as a click on
    * it makes: a note, or with `asset` the asset of the file picked (13 §2.5).
+   * A refusal goes to the report, which says it (`onFailed`).
    */
   const materialize = async (item: ImportItem, asset?: [AttrKey, string][]) => {
     if (!item.node || !item.link) return;
@@ -2895,8 +2896,7 @@ export function WorkspaceScreen(props: {
     if (d.parent && d.parent !== netRef.current) await loadRef.current(d.parent);
     editor.current?.flyTo([item.node]);
     if (!editor.current?.materializeGhost(item.node, item.link, asset)) {
-      toast('ws.refused', { message: item.link });
-      throw new Error('no ghost');
+      throw new Error(item.link);
     }
   };
   /**
@@ -2924,19 +2924,14 @@ export function WorkspaceScreen(props: {
     },
   };
 
-  /** A link fixed by the core: the text, its wire and the undo step. */
+  /** A link fixed by the core: the text, its wire and the undo step; a refusal goes to the report. */
   const pinLink = async (note: string, link: string, target: string, alias: boolean) => {
-    try {
-      await sync.current?.settled();
-      const h = await core.pinLink(note, link, target, alias);
-      graph.current?.clearHistory();
-      setHistory(h);
-      refreshRef.current();
-      await loadRef.current();
-    } catch (e) {
-      failed(e);
-      throw e;
-    }
+    await sync.current?.settled();
+    const h = await core.pinLink(note, link, target, alias);
+    graph.current?.clearHistory();
+    setHistory(h);
+    refreshRef.current();
+    await loadRef.current();
   };
 
   /** «Оставить» or «Откатить» the import the app broke off. */
@@ -5267,6 +5262,7 @@ export function WorkspaceScreen(props: {
           locale={locale}
           report={importReport}
           actions={reportActions}
+          onFailed={failed}
           done={fixed}
           onDone={(i) => {
             fixLine(opened.workspace.id, i);

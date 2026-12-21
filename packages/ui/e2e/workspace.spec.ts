@@ -1845,14 +1845,13 @@ for (const deviceScaleFactor of [1, 2]) {
       const row = await box(page, '.find-menu .tab-menu-row >> nth=0');
       await goto.locator('input').press('Escape');
       await page.keyboard.press('Control+f');
-      const bar = page.locator('.find-bar');
-      // No match: the fuzzy line comes, a second line of the bar.
+      const bar = page.locator('.gecko-launcher');
       await bar.locator('input').fill('мельнциа');
-      await expect(bar.locator('.find-fuzzy')).toBeVisible();
-      expect(await overflowing(page, '.find-bar'), `${locale} the bar must fit`).toEqual([]);
-      const bar2d = await box(page, '.find-bar');
-      const input2d = await box(page, '.find-bar input');
-      // The same bar on the star map (08 §6.1), with no «поддерево».
+      await expect(bar.locator('.gecko-row').first()).toBeVisible();
+      expect(await overflowing(page, '.gecko-launcher'), `${locale} the bar must fit`).toEqual([]);
+      const bar2d = await box(page, '.gecko-launcher');
+      const input2d = await box(page, '.gecko-launcher input');
+      // The same launcher on the star map (08 §6.1).
       await bar.locator('input').press('Escape');
       await expect(bar).toHaveCount(0);
       await page.evaluate(() => window.__strataWs?.view.canvas.focus());
@@ -1862,15 +1861,18 @@ for (const deviceScaleFactor of [1, 2]) {
       });
       await page.keyboard.press('Control+f');
       await bar.locator('input').fill('мельнциа');
-      await expect(bar.locator('.find-fuzzy')).toBeVisible();
-      expect(await overflowing(page, '.find-bar'), `${locale} the map's bar must fit`).toEqual([]);
+      await expect(bar.locator('.gecko-row').first()).toBeVisible();
+      expect(
+        await overflowing(page, '.gecko-launcher'),
+        `${locale} the map's bar must fit`,
+      ).toEqual([]);
       boxes.push({
         goto: gotoBox,
         row,
         bar: bar2d,
         input: input2d,
-        bar3d: await box(page, '.find-bar'),
-        input3d: await box(page, '.find-bar input'),
+        bar3d: await box(page, '.gecko-launcher'),
+        input3d: await box(page, '.gecko-launcher input'),
       });
       await context.close();
     }
@@ -5246,12 +5248,12 @@ test.describe('a workspace on the core', () => {
     await onSecond('.command-palette');
     await page.keyboard.press('Escape');
     await expect(page.locator('.command-palette')).toHaveCount(0);
-    // «Найти в сети» centres over the canvas it searches.
+    // Unified Gecko launcher centres over the canvas it searches.
     await page.keyboard.press('Control+f');
-    const bar = await box(page, '.find-bar');
+    const bar = await box(page, '.gecko-launcher');
     expect(Math.abs(bar.x + bar.width / 2 - (second.x + second.width / 2))).toBeLessThanOrEqual(1);
     await page.keyboard.press('Escape');
-    await expect(page.locator('.find-bar')).toHaveCount(0);
+    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
     await expect(ws).toHaveAttribute('data-active', 'second');
     // `Ctrl+\` closes it; it opens again where it was.
     await page.keyboard.press('Control+Backslash');
@@ -5356,7 +5358,7 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
   });
 
-  test('Ctrl+F finds by Houdini Find: the rest dims, Enter selects, Esc gives back (09 §3.3)', async ({
+  test('Ctrl+F and Gecko open unified smart search: nodes, colloquial actions, typos, Esc keeps selection', async ({
     page,
   }) => {
     await page.goto('/?plain');
@@ -5365,13 +5367,6 @@ test.describe('a workspace on the core', () => {
     await createNode(page, 900, 250, 'Аниматик');
     await createNode(page, 900, 550, 'Звук');
     await select(page, 'Звук');
-    const lens = () =>
-      page.evaluate(() => {
-        const ws = window.__strataWs;
-        const g = ws?.graph();
-        const l = ws?.view.lens;
-        return l ? [...l].map((id) => g?.nodes.get(id)?.name).sort() : null;
-      });
     const selected = () =>
       page.evaluate(() => {
         const ws = window.__strataWs;
@@ -5379,34 +5374,40 @@ test.describe('a workspace on the core', () => {
         return (ws?.editor()?.selected ?? []).map((id) => g?.nodes.get(id)?.name).sort();
       });
     await page.keyboard.press('Control+f');
-    const bar = page.locator('.find-bar');
+    const bar = page.locator('.gecko-launcher');
     const field = bar.locator('input');
-    await field.fill('аним*');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 2');
-    // The lens follows the count's render: an effect after it (WebKit under load).
-    await expect.poll(lens).toEqual(['Аниматик', 'Анимация удара']);
-    await field.fill('аним* @задача');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 1');
-    await field.press('ArrowDown');
-    await expect(bar.locator('.find-count')).toHaveText('1 из 1');
-    expect(await selected()).toEqual(['Анимация удара']);
-    // Esc: the selection as it was, nothing dimmed.
+    await expect(field).toHaveAttribute('role', 'combobox');
+    await expect(field).toHaveAttribute('aria-expanded', 'true');
+    // Typo still ranks the intended node through strata-search.
+    await field.fill('анимцаия');
+    await expect(
+      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Анимация удара' }),
+    ).toBeVisible();
+    // Esc closes without changing selection.
     await field.press('Escape');
     await expect(bar).toHaveCount(0);
     expect(await selected()).toEqual(['Звук']);
-    await expect.poll(lens).toBeNull();
-    // Enter selects every match.
+    // Colloquial RU query finds the Colors command and runs it.
     await page.keyboard.press('Control+f');
-    await field.fill('аним');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 2');
+    await field.fill('покрасить');
+    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Цвет');
     await field.press('Enter');
     await expect(bar).toHaveCount(0);
-    expect(await selected()).toEqual(['Аниматик', 'Анимация удара']);
-    // No match: the nearest names, by the engine's typos.
+    await expect(page.locator('.color-palette')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.color-palette')).toHaveCount(0);
+    // Enter on a node row jumps to and selects it.
     await page.keyboard.press('Control+f');
-    await field.fill('анимцаия');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 0');
-    await expect(bar.locator('.find-fuzzy')).toContainText('«Анимация удара»');
+    await field.fill('Анимация удара');
+    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Анимация удара');
+    await field.press('Enter');
+    await expect(bar).toHaveCount(0);
+    await expect.poll(selected).toEqual(['Анимация удара']);
+    // Clicking the Gecko opens the same launcher anchored above it.
+    await page.locator('[data-gecko-actor]').click();
+    await expect(page.locator('.gecko-launcher.is-anchored')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
   });
 
   test('the filter of «Ноды» keeps the matches and the way to them (09 §2)', async ({ page }) => {
@@ -5820,7 +5821,7 @@ test.describe('a workspace on the core', () => {
     await createNode(page, 760, 460, 'Мельничный пруд');
     await createNode(page, 620, 600, 'Дневник');
     const find = page.locator('.find-menu');
-    const bar = page.locator('.find-bar');
+    const bar = page.locator('.gecko-launcher');
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+o');
     await expect(find.locator('input')).toBeFocused();
@@ -5829,7 +5830,7 @@ test.describe('a workspace on the core', () => {
     await expect(find).toHaveCount(0);
     await expect(bar.locator('input')).toBeFocused();
     await expect(bar.locator('input')).toHaveValue('мельн');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 2');
+    await expect(bar.locator('.gecko-row .tab-menu-label', { hasText: 'Мельница' })).toBeVisible();
     // Typed on from its end; `Ctrl+O` — back, the query with it.
     await page.keyboard.type('и');
     await expect(bar.locator('input')).toHaveValue('мельни');
@@ -5848,11 +5849,13 @@ test.describe('a workspace on the core', () => {
     await page.keyboard.press('Control+f');
     await expect(find).toHaveCount(0);
     await expect(bar.locator('input')).toHaveValue('пруд');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 1');
+    await expect(
+      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Мельничный пруд' }),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(bar).toHaveCount(0);
     expect((await graphNow(page)).names).toEqual(['Дневник', 'Мельница', 'Мельничный пруд']);
-    // On the star map: its search and its «Найти в сети».
+    // On the star map: its search and unified Ctrl+F launcher.
     const ws = page.locator('.workspace');
     await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
@@ -5950,6 +5953,35 @@ test.describe('a workspace on the core', () => {
     await expect(gecko).toHaveAttribute('data-animation', 'task-created');
   });
 
+  test('clicking the gecko opens anchored smart search, links nodes via Alt+Enter, and right-click pets', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Умный гекон');
+    await createNode(page, 420, 300, 'Альфа');
+    await createNode(page, 760, 300, 'Бета');
+    await select(page, 'Альфа');
+    const gecko = page.locator('[data-gecko-actor]');
+    await expect(gecko).toBeVisible();
+    // Right-click pets the gecko without opening the launcher.
+    await gecko.click({ button: 'right' });
+    await expect(gecko).toHaveAttribute('data-animation', 'pet');
+    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
+    // Left-click opens the anchored smart launcher above Gecko.
+    await gecko.click();
+    const launcher = page.locator('.gecko-launcher.is-anchored');
+    await expect(launcher).toBeVisible();
+    const field = launcher.locator('input');
+    await field.fill('Бета');
+    await expect(launcher.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Бета');
+    // Three quick actions on the node row; Alt+Enter links Бета to selected Альфа.
+    await expect(launcher.locator('.gecko-row.is-current .gecko-quick-act')).toHaveCount(3);
+    await field.press('Alt+Enter');
+    await expect(launcher).toHaveCount(0);
+    await expect.poll(async () => (await graphNow(page)).edges.length).toBe(1);
+    await expect(gecko).toHaveAttribute('data-animation', 'search-found');
+  });
+
   test('nodes carry the Chrome icons, in their bodies and in «Слои» (07 §6.1)', async ({
     page,
   }) => {
@@ -6010,37 +6042,29 @@ test.describe('a workspace on the core', () => {
           river: m?.idNamed('Эскиз реки') ?? null,
         };
       });
-    const { forest, river } = await map();
+    const { river } = await map();
     await page.keyboard.press('Control+f');
-    const bar = page.locator('.find-bar');
+    const bar = page.locator('.gecko-launcher');
     const input = bar.locator('input');
     await expect(input).toBeFocused();
-    // The map shows every depth: «Aa» only, no «поддерево».
-    await expect(bar.locator('.find-toggle')).toHaveCount(1);
     await input.fill('эскиз');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 2');
-    await expect.poll(async () => (await map()).lens).toEqual([forest, river].sort());
-    // Ctrl+G flies to one and selects it, again — to the other.
-    await input.press('Control+g');
-    await expect(bar.locator('.find-count')).toHaveText('1 из 2');
-    await expect.poll(async () => (await map()).selected).not.toBeNull();
-    const first = (await map()).selected;
-    await input.press('Control+g');
-    await expect.poll(async () => (await map()).selected).not.toBe(first);
-    expect([forest, river]).toContain((await map()).selected);
-    // Esc: the lens goes, the choice of before comes back.
+    await expect(
+      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Эскиз леса' }),
+    ).toBeVisible();
+    await expect(
+      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Эскиз реки' }),
+    ).toBeVisible();
+    // Esc closes without changing selection.
     await input.press('Escape');
     await expect(bar).toHaveCount(0);
-    // The lens goes with the bar's effects, after the bar has left the page.
-    await expect.poll(map).toMatchObject({ lens: null, selected: null });
-    // Enter keeps the star found, the map in 3D.
+    await expect.poll(map).toMatchObject({ selected: null });
+    // Enter flies to the star found, keeping the map in 3D.
     await page.keyboard.press('Control+f');
     await input.fill('реки');
-    await expect(bar.locator('.find-count')).toHaveText('0 из 1');
+    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Эскиз реки');
     await input.press('Enter');
     await expect(bar).toHaveCount(0);
     await expect.poll(async () => (await map()).selected).toBe(river);
-    await expect.poll(async () => (await map()).lens).toBeNull();
     await expect(ws).toHaveAttribute('data-view', '3d');
   });
 
@@ -8258,15 +8282,15 @@ test.describe('a workspace on the core', () => {
     await expect(title).toHaveText('Эскиз моря');
     await expect(win).toHaveCount(0);
     await expect(page.locator('.name-input')).toHaveCount(0);
-    // Ctrl+F (09 §3.3): Enter chooses the matches, the one flown to is current.
+    // Ctrl+F (unified Gecko launcher): Enter chooses and focuses the matched node.
     await page.keyboard.press('Control+f');
-    const field = page.locator('.find-bar input');
-    await field.fill('эскиз');
-    await expect(page.locator('.find-bar .find-count')).toHaveText('0 из 2');
-    await field.press('ArrowDown');
-    await expect(page.locator('.find-bar .find-count')).toHaveText('1 из 2');
+    const field = page.locator('.gecko-launcher input');
+    await field.fill('Эскиз неба');
+    await expect(page.locator('.gecko-launcher .gecko-row.is-current .tab-menu-label')).toHaveText(
+      'Эскиз неба',
+    );
     await field.press('Enter');
-    await expect(page.locator('.find-bar')).toHaveCount(0);
+    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
     await page.keyboard.press('Enter');
     await opened('Эскиз неба');
     // A row of «Ноды» (06 §17): a click chooses its node, Enter opens it —

@@ -1571,6 +1571,75 @@ button:focus-visible {
   overflow-y: auto;
 }
 
+/* Gecko smart launcher (`Ctrl+F` and clicking the companion): fixed ch width
+   whatever the language, centered top on `Ctrl+F` or anchored above Gecko. */
+.gecko-launcher {
+  width: 60ch;
+  max-width: calc(100% - 16 * var(--u));
+}
+
+.gecko-launcher.is-top {
+  top: calc(8 * var(--u));
+  left: calc(var(--layers-w) + (100% - var(--layers-w)) / 2);
+  translate: -50% 0;
+}
+
+.gecko-launcher .tab-menu-list {
+  max-height: calc(12 * var(--st-size-row));
+  overflow-y: auto;
+}
+
+.gecko-row-where {
+  flex: 0 1 18ch;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--st-color-text-muted);
+  text-align: right;
+}
+
+.gecko-row.is-current .gecko-row-where {
+  color: var(--st-color-selection-fg);
+}
+
+.gecko-row-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: calc(2 * var(--u));
+  margin-left: calc(2 * var(--u));
+}
+
+.gecko-quick-act {
+  display: inline-grid;
+  place-items: center;
+  width: var(--st-size-control);
+  min-width: var(--st-size-control);
+  min-height: var(--st-size-control);
+  padding: 0;
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+  color: var(--st-color-text-muted);
+}
+
+.gecko-quick-act:hover:not(:disabled) {
+  background: var(--st-color-surface-raised);
+  border-color: var(--st-color-frame);
+  color: var(--st-color-text);
+}
+
+.gecko-row.is-current .gecko-quick-act {
+  color: var(--st-color-selection-fg);
+}
+
+.gecko-row.is-current .gecko-quick-act:hover:not(:disabled) {
+  background: var(--st-color-surface);
+  border-color: var(--st-color-frame);
+  color: var(--st-color-text);
+}
+
 /* The list behind «↗N» (06 §14): the Tab menu's window, its width in `ch`
    whatever the language; the path and the origin in fixed columns for the
    longest language, each line on one row with an ellipsis. */

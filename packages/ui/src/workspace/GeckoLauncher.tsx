@@ -1,0 +1,454 @@
+import type { NodeKind } from '@strata/backend';
+import { glyphUrl } from '@strata/design-tokens';
+import { type Locale, t } from '@strata/i18n';
+import type { SearchContext } from '@strata/search';
+import {
+  type CSSProperties,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { activeOptionId, activeOptionIndex, listboxId, optionId } from '../combobox';
+import { pointerMoved } from '../pointer';
+import type { MenuSearch } from '../proto/menu';
+import type { Command, CommandContext } from './commands';
+import {
+  buildSmartRows,
+  type NodeQuickAction,
+  rankSmart,
+  type SmartNode,
+  type SmartRanking,
+  type SmartRow,
+  type SmartSection,
+  smartCommandNames,
+  smartKindNames,
+} from './smartSearch';
+
+/** Margin (px) kept between the anchored popover and the bounds' edge. */
+const EDGE = 8;
+/** Delay (ms) before Gecko shows the `?` while the engine is asked. */
+const THINKING_MS = 220;
+
+/** The header over each group of rows. */
+const sectionKey = (section: SmartSection) =>
+  section === 'actions'
+    ? ('gecko.search.actions' as const)
+    : section === 'nodes'
+      ? ('gecko.search.nodes' as const)
+      : ('gecko.search.create' as const);
+
+/**
+ * «Найти или создать» (Gecko): the Tab menu's window opened above the Gecko
+ * button, or at the top of the canvas by `Ctrl+F`. One list of rows over the
+ * commands, the nodes and what one would create of the query (see
+ * `smartSearch`). `Enter` goes to a node, `Shift+Enter` opens it, `Alt+Enter`
+ * links or places it; each row carries those three buttons. A row run before
+ * the engine's answer is taken once it comes.
+ */
+export function GeckoLauncher(props: {
+  locale: Locale;
+  search: MenuSearch;
+  context: CommandContext;
+  searchContext: SearchContext;
+  nodes: ReadonlyMap<string, SmartNode>;
+  visited: readonly SmartNode[];
+  selectedId: string | null;
+  initial?: string | undefined;
+  allowCreate?: boolean | undefined;
+  /** Screen anchor above Gecko when opened by clicking Gecko; undefined centers at top of canvas (`Ctrl+F`). */
+  anchor?: { x: number; y: number } | undefined;
+  /** Horizontal center in px when opened via `Ctrl+F` (supports split canvas). */
+  left?: number | undefined;
+  /** Viewport/canvas bounds for clamping anchored popover. */
+  bounds?: { left: number; top: number; right: number; bottom: number } | undefined;
+  onRunCommand: (command: Command) => void;
+  onNodeAction: (node: SmartNode, action: NodeQuickAction) => void;
+  onCreate: (kind: NodeKind, name: string, rename: boolean) => void;
+  onFindNode?: ((query: string) => void) | undefined;
+  onThinking?: (() => void) | undefined;
+  onEmpty?: (() => void) | undefined;
+  onClose: () => void;
+}) {
+  const locale = props.locale;
+  const [query, setQuery] = useState(props.initial ?? '');
+  const [index, setIndex] = useState(0);
+  const [moved] = useState(pointerMoved);
+  const [ranking, setRanking] = useState<SmartRanking | null>(null);
+  const [waiting, setWaiting] = useState<NodeQuickAction | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const lastEmptyQuery = useRef<string | null>(null);
+  const onThinkingRef = useRef(props.onThinking);
+  onThinkingRef.current = props.onThinking;
+  const onEmptyRef = useRef(props.onEmpty);
+  onEmptyRef.current = props.onEmpty;
+
+  const cmdIndex = useMemo(() => smartCommandNames(), []);
+  const kindIndex = useMemo(() => smartKindNames(), []);
+
+  // The popover sits right above Gecko, clamped inside its bounds.
+  const anchor = props.anchor;
+  const bounds = props.bounds;
+  useLayoutEffect(() => {
+    if (anchor === undefined) return;
+    const el = box.current;
+    if (el === null) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const b = bounds ?? {
+      left: 0,
+      top: 0,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+    };
+    const minX = b.left + EDGE;
+    const minY = b.top + EDGE;
+    const maxX = b.right - EDGE - w;
+    const maxY = b.bottom - EDGE - h;
+    const left = Math.min(Math.max(anchor.x - w / 2, minX), Math.max(minX, maxX));
+    const top = Math.min(Math.max(anchor.y - h - EDGE, minY), Math.max(minY, maxY));
+    setPos({ left, top });
+  }, [anchor, bounds]);
+
+  // Live WASM search over the typed query; `?` shown while the user types.
+  useEffect(() => {
+    if (query.trim() === '') {
+      setRanking(null);
+      return;
+    }
+    const q = query;
+    let live = true;
+    const thinking = window.setTimeout(() => {
+      onThinkingRef.current?.();
+    }, THINKING_MS);
+    void rankSmart(props.search, q, props.searchContext, cmdIndex, kindIndex).then((r) => {
+      if (live) setRanking(r);
+    });
+    return () => {
+      live = false;
+      window.clearTimeout(thinking);
+    };
+  }, [query, props.search, props.searchContext, cmdIndex, kindIndex]);
+
+  const ready = query.trim() === '' || ranking?.query === query;
+  const rows = useMemo(
+    () =>
+      buildSmartRows({
+        locale,
+        query,
+        ranking: ready ? ranking : null,
+        context: props.context,
+        nodes: props.nodes,
+        visited: props.visited,
+        selectedId: props.selectedId,
+        kindIndex,
+        allowCreate: props.allowCreate,
+      }),
+    [
+      locale,
+      query,
+      ready,
+      ranking,
+      props.context,
+      props.nodes,
+      props.visited,
+      props.selectedId,
+      kindIndex,
+      props.allowCreate,
+    ],
+  );
+
+  // A query with neither a command nor a node row is announced once.
+  useEffect(() => {
+    const q = query.trim();
+    if (!ready || q === '') return;
+    const found = rows.some((r) => r.section === 'actions' || r.section === 'nodes');
+    if (found) return;
+    if (lastEmptyQuery.current === q) return;
+    lastEmptyQuery.current = q;
+    onEmptyRef.current?.();
+  }, [query, ready, rows]);
+
+  // The window opens on its field, the caret at the end of the query.
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, []);
+
+  // The combobox ids (WCAG 4.1.2): the input controls the listbox and its
+  // `aria-activedescendant` names the active option.
+  const ids = useId();
+  const listId = listboxId(ids);
+  const active = activeOptionIndex(rows.length, index);
+  const activeId = activeOptionId(ids, rows.length, index);
+  // The current row stays in view as the arrows walk a long list.
+  useEffect(() => {
+    if (!activeId) return;
+    document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
+  }, [activeId]);
+
+  /** Runs one row; a node row takes the action asked of it (`Alt+Enter`'s, else the second's). */
+  const activate = (row: SmartRow | undefined, nodeAction: NodeQuickAction = 'go'): void => {
+    if (row === undefined) return;
+    if (row.section === 'actions') {
+      props.onRunCommand(row.command);
+      return;
+    }
+    if (row.section === 'nodes') {
+      props.onNodeAction(row.node, nodeAction);
+      return;
+    }
+    props.onCreate(row.kind, row.name, row.rename);
+  };
+
+  const submit = (rowIndex: number, nodeAction: NodeQuickAction): void => {
+    if (!ready) {
+      setWaiting(nodeAction);
+      return;
+    }
+    activate(rows[rowIndex], nodeAction);
+  };
+
+  // An `Enter` typed before the engine's answer is taken once it comes.
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+  useEffect(() => {
+    if (waiting === null || !ready) return;
+    setWaiting(null);
+    const at = activeOptionIndex(rows.length, index);
+    activateRef.current(at >= 0 ? rows[at] : undefined, waiting);
+  }, [waiting, ready, rows, index]);
+
+  const label = t(locale, 'gecko.search.title');
+  const emptyText = t(locale, 'gecko.search.empty', { q: query.trim() });
+  const showEmpty = ready && rows.length === 0 && query.trim() !== '';
+
+  const style: CSSProperties | undefined =
+    anchor === undefined
+      ? props.left === undefined
+        ? undefined
+        : { left: props.left }
+      : pos === null
+        ? { left: anchor.x, top: anchor.y, visibility: 'hidden' }
+        : { left: pos.left, top: pos.top };
+
+  return (
+    <>
+      <div className="menu-backdrop" onPointerDown={props.onClose} />
+      <div
+        ref={box}
+        className={
+          anchor === undefined
+            ? 'tab-menu gecko-launcher is-top'
+            : 'tab-menu gecko-launcher is-anchored'
+        }
+        role="dialog"
+        aria-label={label}
+        style={style}
+      >
+        <div className="tab-menu-prompt">
+          <span aria-hidden="true">&gt;</span>
+          <input
+            ref={input}
+            className="gecko-launcher-query"
+            value={query}
+            placeholder={t(locale, 'gecko.search.placeholder')}
+            aria-label={label}
+            title={`${label} · ${t(locale, 'gecko.search.keys')}`}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={true}
+            aria-controls={listId}
+            aria-activedescendant={activeId}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setIndex(0);
+              setWaiting(null);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                props.onClose();
+                return;
+              }
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (rows.length > 0) setIndex((i) => (i + 1) % rows.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (rows.length > 0) setIndex((i) => (i - 1 + rows.length) % rows.length);
+                return;
+              }
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                const current = rows[active];
+                const action: NodeQuickAction = e.shiftKey
+                  ? 'open'
+                  : e.altKey
+                    ? current?.section === 'nodes'
+                      ? current.secondaryAction
+                      : 'place'
+                    : 'go';
+                submit(active, action);
+                return;
+              }
+              if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+                e.preventDefault();
+                input.current?.select();
+                return;
+              }
+              if ((e.ctrlKey || e.metaKey) && e.code === 'KeyO' && props.onFindNode) {
+                e.preventDefault();
+                props.onFindNode(query);
+              }
+            }}
+          />
+        </div>
+        <div ref={list} id={listId} className="tab-menu-list" role="listbox" aria-label={label}>
+          {showEmpty ? (
+            <div className="tab-menu-empty" title={emptyText}>
+              {emptyText}
+            </div>
+          ) : null}
+          {rows.flatMap((row, i) => {
+            const prev = rows[i - 1];
+            const head =
+              prev === undefined || prev.section !== row.section ? (
+                <div key={`h:${row.section}`} className="tab-menu-header" role="presentation">
+                  {t(locale, sectionKey(row.section))}
+                </div>
+              ) : null;
+            const cls =
+              i === active ? 'tab-menu-row gecko-row is-current' : 'tab-menu-row gecko-row';
+            const node = (
+              <div
+                key={row.id}
+                id={optionId(ids, i)}
+                role="option"
+                tabIndex={-1}
+                aria-selected={i === active}
+                className={cls}
+                onPointerMove={(e) => {
+                  if (moved(e)) setIndex(i);
+                }}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  if (row.section === 'actions') activate(row);
+                  else if (row.section === 'nodes') activate(row);
+                  else activate(row);
+                }}
+              >
+                {row.section === 'actions' ? (
+                  <>
+                    <span className="tab-menu-label" title={row.title}>
+                      {row.title}
+                    </span>
+                    <span className="tab-menu-detail">{row.key}</span>
+                  </>
+                ) : null}
+                {row.section === 'nodes' ? (
+                  <>
+                    <span
+                      className="kind-icon"
+                      style={{ '--glyph': glyphUrl(row.node.kind) } as CSSProperties}
+                      aria-hidden="true"
+                    />
+                    <span className="tab-menu-label" title={row.node.name}>
+                      {row.node.name}
+                    </span>
+                    {row.node.where ? (
+                      <span className="gecko-row-where" title={row.node.where}>
+                        {row.node.where}
+                      </span>
+                    ) : null}
+                    <span className="gecko-row-actions">
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="gecko-quick-act"
+                        title={`${t(locale, 'gecko.search.go')} (Enter)`}
+                        aria-label={t(locale, 'gecko.search.go')}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          activate(row, 'go');
+                        }}
+                      >
+                        ↵
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="gecko-quick-act"
+                        title={`${t(locale, 'gecko.search.open')} (Shift+Enter)`}
+                        aria-label={t(locale, 'gecko.search.open')}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          activate(row, 'open');
+                        }}
+                      >
+                        ↗
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="gecko-quick-act"
+                        title={`${t(
+                          locale,
+                          row.secondaryAction === 'link'
+                            ? 'gecko.search.link'
+                            : 'gecko.search.place',
+                        )} (Alt+Enter)`}
+                        aria-label={t(
+                          locale,
+                          row.secondaryAction === 'link'
+                            ? 'gecko.search.link'
+                            : 'gecko.search.place',
+                        )}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          activate(row, row.secondaryAction);
+                        }}
+                      >
+                        {row.secondaryAction === 'link' ? '∞' : '+'}
+                      </button>
+                    </span>
+                  </>
+                ) : null}
+                {row.section === 'create' ? (
+                  <>
+                    <span
+                      className="kind-icon"
+                      style={{ '--glyph': glyphUrl(row.kind) } as CSSProperties}
+                      aria-hidden="true"
+                    />
+                    <span className="tab-menu-label" title={row.label}>
+                      {row.label}
+                    </span>
+                    <span className="tab-menu-detail">+</span>
+                  </>
+                ) : null}
+              </div>
+            );
+            return head === null ? [node] : [head, node];
+          })}
+        </div>
+      </div>
+    </>
+  );
+}

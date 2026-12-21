@@ -44,6 +44,7 @@ import {
 import {
   BACKDROP_SIDE,
   CanvasView,
+  controls,
   DEFAULT_STYLE,
   type DropHow,
   Editor,
@@ -61,7 +62,7 @@ import {
   WIRE_SHAPES,
 } from '@strata/canvas';
 import { noteText } from '@strata/editor';
-import { GeckoCompanion, type GeckoHandle, type GeckoNode } from '@strata/gecko';
+import { GeckoCompanion, type GeckoHandle, type GeckoNode, type GeckoRope } from '@strata/gecko';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { SearchContext } from '@strata/search';
 import { type Quality, qualityOf } from '@strata/view3d/map';
@@ -140,7 +141,7 @@ import { EmptyTrashDialog } from './EmptyTrashDialog';
 import { ExternalList } from './ExternalList';
 import { assetName, embedLink, freeName, NoteResolver, nameKey } from './embeds';
 import { drawEmoji } from './emoji';
-import { canvasFind, FindBar, type FindTarget, mapFind } from './FindBar';
+import { GeckoLauncher } from './GeckoLauncher';
 import { geckoEvents } from './gecko';
 import { EdgeGrip, LAYERS_CH, PANEL_CH, roomMax } from './grips';
 import { HelpWindow } from './HelpWindow';
@@ -194,6 +195,7 @@ import {
   samePath,
 } from './paths';
 import { SplitBar } from './SplitBar';
+import type { SmartNode } from './smartSearch';
 import { WindowGuard, windowFaults } from './WindowGuard';
 
 /**
@@ -744,10 +746,13 @@ export function WorkspaceScreen(props: {
    */
   const [finder, setFinder] = useState<{ query?: string } | null>(null);
   /**
-   * `Ctrl+F` on the canvas (09 §3.3) and on the star map (08 §6.1), with the
-   * query of `Ctrl+O`'s window it was switched from (☑ Q-09-11).
+   * Unified Gecko smart search & actions (`Ctrl+F` centered top, or clicking
+   * Gecko anchored above it), carrying any query handed over from `Ctrl+O`.
    */
-  const [finding, setFinding] = useState<{ query: string } | null>(null);
+  const [finding, setFinding] = useState<{
+    query: string;
+    anchor?: { x: number; y: number } | undefined;
+  } | null>(null);
   /** The report of the import that made this workspace (13 §3.6, S1 step 7). */
   const [importReport, setImportReport] = useState<ImportReport | null>(
     () => freshReport(opened.workspace.id) ?? null,
@@ -954,6 +959,66 @@ export function WorkspaceScreen(props: {
         surfaces.push({ id, x, y, radius, hexagon: true });
       }
       gecko.current?.setNodes(surfaces);
+      const ropes: GeckoRope[] = [];
+      const currentGraph = graph.current;
+      if (currentGraph) {
+        const sx = canvas.width / view.width;
+        const sy = canvas.height / view.height;
+        const toHost = (wx: number, wy: number) => {
+          const pt = view.camera.toScreen(wx, wy);
+          return {
+            x: canvas.left - bounds.left + pt.x * sx,
+            y: canvas.top - bounds.top + pt.y * sy,
+          };
+        };
+        const straight = currentGraph.wireShape === 'straight';
+        const endAt = (id: string, dot: boolean) => {
+          if (dot) {
+            const d = view.dotAt(id);
+            return d ? { x: d.x, y: d.y, r: 0, dot: true } : null;
+          }
+          const n = view.nodeAt(id);
+          return n ? { x: n.x, y: n.y, r: n.r, dot: false } : null;
+        };
+        for (const [from, to] of currentGraph.edges()) {
+          const dots = currentGraph.route(from, to);
+          const chain: { id: string; dot: boolean }[] = [
+            { id: from, dot: false },
+            ...dots.map((id) => ({ id, dot: true })),
+            { id: to, dot: false },
+          ];
+          for (let i = 0; i + 1 < chain.length; i++) {
+            const aRef = chain[i];
+            const bRef = chain[i + 1];
+            if (!aRef || !bRef) continue;
+            const a = endAt(aRef.id, aRef.dot);
+            const b = endAt(bRef.id, bRef.dot);
+            if (!a || !b) continue;
+            const c = controls({
+              ax: a.x,
+              ay: a.y,
+              bx: b.x,
+              by: b.y,
+              ra: a.r,
+              rb: b.r,
+              straight,
+              dotA: a.dot,
+              dotB: b.dot,
+            });
+            const start = toHost(c[0], c[1]);
+            const c1 = toHost(c[2], c[3]);
+            const c2 = toHost(c[4], c[5]);
+            const end = toHost(c[6], c[7]);
+            const minX = Math.min(start.x, c1.x, c2.x, end.x);
+            const maxX = Math.max(start.x, c1.x, c2.x, end.x);
+            const minY = Math.min(start.y, c1.y, c2.y, end.y);
+            const maxY = Math.max(start.y, c1.y, c2.y, end.y);
+            if (maxX < 0 || maxY < 0 || minX > bounds.width || minY > bounds.height) continue;
+            ropes.push({ id: `${from}->${to}:${i}`, start, c1, c2, end, sag: 0 });
+          }
+        }
+      }
+      gecko.current?.setRopes(ropes);
     };
     update();
     const timer = window.setInterval(update, 100);
@@ -2382,7 +2447,7 @@ export function WorkspaceScreen(props: {
     bgPick,
     help,
     name,
-    finder,
+    finder: finder ?? finding,
     palette,
     modal,
     view3d,
@@ -2402,7 +2467,7 @@ export function WorkspaceScreen(props: {
     colorPick,
     bgPick,
     help,
-    finder,
+    finder: finder ?? finding,
     palette,
     removal,
     emptying,
@@ -2562,7 +2627,7 @@ export function WorkspaceScreen(props: {
     // Mid-bridge (08 §7) neither view takes keys.
     if (view3d === 'to3d' || view3d === 'to2d') return;
     // A search window, the palette and a modal list take their own keys while open.
-    if (finder || palette || covered || help || modal) return;
+    if (finder || finding || palette || covered || help || modal) return;
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       // `Ctrl+P` — the palette, on the canvas and on the star map (09 §3.5).
@@ -2630,6 +2695,7 @@ export function WorkspaceScreen(props: {
   }, [
     view3d,
     finder,
+    finding,
     palette,
     covered,
     help,
@@ -4275,34 +4341,15 @@ export function WorkspaceScreen(props: {
     const item = trash?.find((x) => x.id === id);
     if (item) void restore(item).then(() => goToRef.current(id, false));
   };
-  /**
-   * What `Ctrl+F` searches (09 §3.3, 08 §6.1), made when the bar opens: it
-   * keeps the choice of that moment for `Esc`. The network on the canvas,
-   * or the cluster in focus on the star map.
-   */
-  const findTarget = useMemo<FindTarget | null>(() => {
-    if (!finding) return null;
-    const map = map3d.current;
-    if (view3d === '3d' && map) {
-      return mapFind({
-        map,
-        tree: () => treeRef.current,
-        onChange: (fn) => {
-          mapChanged.current.add(fn);
-          return () => mapChanged.current.delete(fn);
-        },
-      });
-    }
-    if (view3d !== '2d' || !g || !ed) return null;
-    return canvasFind({
-      search: searchClient(),
-      graph: g,
-      editor: ed,
-      view: viewRef.current,
-      net: netRef.current,
-      tree: () => treeRef.current,
-    });
-  }, [finding, view3d, g, ed]);
+  /** Search ranking context captured when the Gecko smart launcher opens. */
+  const smartSearchContext = useMemo((): SearchContext => {
+    if (!finding) return {};
+    return {
+      here: netRef.current,
+      visits: visits(openedRef.current.workspace.id),
+      now: Date.now(),
+    };
+  }, [finding]);
   const field = (key: AttrKey) => t(locale, `ins.${key}` as MessageKey);
   const actions: InspectorActions | null =
     details && g
@@ -5313,6 +5360,13 @@ export function WorkspaceScreen(props: {
           paused={covered}
           // A dweller of the canvas: away while the star map is shown.
           hidden={view3d !== '2d'}
+          onLaunch={(pt) => {
+            const rect = geckoHost.current?.getBoundingClientRect();
+            const anchor = rect ? { x: rect.left + pt.x, y: rect.top + pt.y } : undefined;
+            setFinder(null);
+            setPalette(false);
+            setFinding({ query: '', anchor });
+          }}
           label={t(locale, 'gecko.label')}
           hint={t(locale, 'gecko.hint')}
         />
@@ -5565,15 +5619,133 @@ export function WorkspaceScreen(props: {
           }}
         />
       ) : null}
-      {finding && findTarget ? (
-        <FindBar
+      {finding ? (
+        <GeckoLauncher
           locale={locale}
           search={searchClient()}
-          target={findTarget}
+          context={commandContext}
+          searchContext={smartSearchContext}
+          nodes={(() => {
+            const map = new Map<string, SmartNode>();
+            const onCanvasIds = new Set(nodes.map((n) => n.id));
+            for (const item of space) {
+              map.set(item.id, { ...item, onCanvas: onCanvasIds.has(item.id) });
+            }
+            for (const item of nodes) {
+              if (!map.has(item.id)) map.set(item.id, { ...item, onCanvas: true });
+            }
+            return map;
+          })()}
+          visited={(() => {
+            const byId = new Map(space.map((n) => [n.id, n]));
+            return Object.entries(smartSearchContext.visits ?? {})
+              .sort(([, a], [, b]) => b.at - a.at)
+              .flatMap(([id]) => byId.get(id) ?? []);
+          })()}
+          selectedId={ed?.chosen ?? null}
           initial={finding.query}
-          onFindNode={findNode}
+          allowCreate={view3d === '2d'}
+          anchor={finding.anchor}
+          bounds={seenBounds()}
           // Over the canvas it searches when there are two (ADR-0015).
-          left={split ? activeMiddle() : undefined}
+          left={finding.anchor === undefined && split ? activeMiddle() : undefined}
+          onRunCommand={(command) => {
+            setFinding(null);
+            if (view3d === '2d') focusCanvas();
+            gecko.current?.react('search-found');
+            command.run(commandContext);
+          }}
+          onNodeAction={(node, action) => {
+            setFinding(null);
+            gecko.current?.react('search-found');
+            if (view3d === '3d') {
+              visited(openedRef.current.workspace.id, node.id);
+              map3d.current?.flyTo(node.id);
+              return;
+            }
+            const chosenId = ed?.chosen ?? null;
+            if (action === 'go') {
+              goToRef.current(node.id, false);
+              focusCanvas();
+              return;
+            }
+            if (action === 'open') {
+              goToRef.current(node.id, true);
+              return;
+            }
+            if (action === 'link' && chosenId && chosenId !== node.id && g) {
+              if (g.nodes.has(node.id)) {
+                g.transaction(
+                  {
+                    key: 'change.link',
+                    params: { from: g.nodes.get(chosenId)?.name ?? '', to: node.name },
+                  },
+                  (tx) => tx.connect(chosenId, node.id),
+                );
+              } else {
+                const v = viewRef.current;
+                const src = g.nodes.get(chosenId);
+                const pos = src
+                  ? { x: src.x + 180, y: src.y }
+                  : v
+                    ? v.camera.toWorld(v.width / 2, v.height / 2)
+                    : { x: 0, y: 0 };
+                void coreStep(
+                  [
+                    { op: 'place', id: node.id, net: netRef.current, x: pos.x, y: pos.y },
+                    { op: 'connect', from: chosenId, to: node.id },
+                  ],
+                  'ws.change.place',
+                  { name: node.name },
+                ).catch(failed);
+              }
+              focusCanvas();
+              return;
+            }
+            if (action === 'place' && g && !g.nodes.has(node.id)) {
+              const v = viewRef.current;
+              const center = v ? v.camera.toWorld(v.width / 2, v.height / 2) : { x: 0, y: 0 };
+              void coreStep(
+                [{ op: 'place', id: node.id, net: netRef.current, x: center.x, y: center.y }],
+                'ws.change.place',
+                { name: node.name },
+              ).catch(failed);
+              focusCanvas();
+              return;
+            }
+            goToRef.current(node.id, false);
+            focusCanvas();
+          }}
+          onCreate={(kind, nodeName, rename) => {
+            setFinding(null);
+            gecko.current?.react('search-found');
+            const v = viewRef.current;
+            if (!g || !v) return;
+            const id = newId();
+            const center = v.camera.toWorld(v.width / 2, v.height / 2);
+            g.transaction({ key: 'proto.change.create', params: { name: nodeName } }, (tx) =>
+              tx.add(
+                newNode({
+                  id,
+                  name: nodeName,
+                  kind,
+                  icon: v.iconFor(kind),
+                  x: center.x,
+                  y: center.y,
+                }),
+              ),
+            );
+            ed?.selectNodes([id]);
+            if (rename) {
+              const pt = screenPoint(v.camera.toScreen(center.x, center.y));
+              setName({ id, sx: pt.x, sy: pt.y, name: '' });
+            } else {
+              focusCanvas();
+            }
+          }}
+          onFindNode={findNode}
+          onThinking={() => gecko.current?.react('search-thinking')}
+          onEmpty={() => gecko.current?.react('search-empty')}
           onClose={() => {
             setFinding(null);
             if (view3d === '2d') focusCanvas();

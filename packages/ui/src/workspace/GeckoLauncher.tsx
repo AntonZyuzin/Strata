@@ -93,27 +93,12 @@ export function GeckoLauncher(props: {
 
   // The popover sits right above Gecko, clamped inside its bounds.
   const anchor = props.anchor;
-  const bounds = props.bounds;
-  useLayoutEffect(() => {
-    if (anchor === undefined) return;
-    const el = box.current;
-    if (el === null) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const b = bounds ?? {
-      left: 0,
-      top: 0,
-      right: window.innerWidth,
-      bottom: window.innerHeight,
-    };
-    const minX = b.left + EDGE;
-    const minY = b.top + EDGE;
-    const maxX = b.right - EDGE - w;
-    const maxY = b.bottom - EDGE - h;
-    const left = Math.min(Math.max(anchor.x - w / 2, minX), Math.max(minX, maxX));
-    const top = Math.min(Math.max(anchor.y - h - EDGE, minY), Math.max(minY, maxY));
-    setPos({ left, top });
-  }, [anchor, bounds]);
+  const anchorX = anchor?.x;
+  const anchorY = anchor?.y;
+  const bLeft = props.bounds?.left;
+  const bTop = props.bounds?.top;
+  const bRight = props.bounds?.right;
+  const bBottom = props.bounds?.bottom;
 
   // Live WASM search over the typed query; `?` shown while the user types.
   useEffect(() => {
@@ -136,12 +121,15 @@ export function GeckoLauncher(props: {
   }, [query, props.search, props.searchContext, cmdIndex, kindIndex]);
 
   const ready = query.trim() === '' || ranking?.query === query;
+  // Keep the last settled results while the worker answers so rows do not flicker.
+  const shownQuery = query.trim() === '' ? '' : (ranking?.query ?? '');
+  const shownRanking = shownQuery === '' ? null : ranking;
   const rows = useMemo(
     () =>
       buildSmartRows({
         locale,
-        query,
-        ranking: ready ? ranking : null,
+        query: shownQuery,
+        ranking: shownRanking,
         context: props.context,
         nodes: props.nodes,
         visited: props.visited,
@@ -151,9 +139,8 @@ export function GeckoLauncher(props: {
       }),
     [
       locale,
-      query,
-      ready,
-      ranking,
+      shownQuery,
+      shownRanking,
       props.context,
       props.nodes,
       props.visited,
@@ -162,6 +149,38 @@ export function GeckoLauncher(props: {
       props.allowCreate,
     ],
   );
+
+  const showEmpty = ready && rows.length === 0 && query.trim() !== '';
+
+  // Position once above Gecko; when height grows, nudge up only if overflowing the bottom edge.
+  useLayoutEffect(() => {
+    if (anchorX === undefined || anchorY === undefined) return;
+    const el = box.current;
+    if (el === null) return;
+    const place = () => {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      const minX = (bLeft ?? 0) + EDGE;
+      const minY = (bTop ?? 0) + EDGE;
+      const maxX = (bRight ?? window.innerWidth) - EDGE - w;
+      const maxY = (bBottom ?? window.innerHeight) - EDGE - h;
+      const left = Math.min(Math.max(anchorX - w / 2, minX), Math.max(minX, maxX));
+      setPos((prev) => {
+        const clampedMaxY = Math.max(minY, maxY);
+        if (prev === null) {
+          const top = Math.min(Math.max(anchorY - h - EDGE, minY), clampedMaxY);
+          return { left, top };
+        }
+        const nextTop = prev.top > clampedMaxY ? clampedMaxY : prev.top;
+        return prev.left === left && prev.top === nextTop ? prev : { left, top: nextTop };
+      });
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [anchorX, anchorY, bLeft, bTop, bRight, bBottom]);
 
   // A query with neither a command nor a node row is announced once.
   useEffect(() => {
@@ -181,6 +200,20 @@ export function GeckoLauncher(props: {
     el.focus();
     const end = el.value.length;
     el.setSelectionRange(end, end);
+  }, []);
+
+  // Escape always closes the launcher, even if focus sits outside the input.
+  const onCloseRef = useRef(props.onClose);
+  onCloseRef.current = props.onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
   // The combobox ids (WCAG 4.1.2): the input controls the listbox and its
@@ -229,7 +262,6 @@ export function GeckoLauncher(props: {
 
   const label = t(locale, 'gecko.search.title');
   const emptyText = t(locale, 'gecko.search.empty', { q: query.trim() });
-  const showEmpty = ready && rows.length === 0 && query.trim() !== '';
 
   const style: CSSProperties | undefined =
     anchor === undefined
@@ -237,7 +269,7 @@ export function GeckoLauncher(props: {
         ? undefined
         : { left: props.left }
       : pos === null
-        ? { left: anchor.x, top: anchor.y, visibility: 'hidden' }
+        ? { left: anchor.x, top: anchor.y, opacity: 0 }
         : { left: pos.left, top: pos.top };
 
   return (

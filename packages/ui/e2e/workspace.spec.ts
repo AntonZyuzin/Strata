@@ -5390,7 +5390,7 @@ test.describe('a workspace on the core', () => {
     // Colloquial RU query finds the Colors command and runs it.
     await page.keyboard.press('Control+f');
     await field.fill('покрасить');
-    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Цвет');
+    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Цвет ноды');
     await field.press('Enter');
     await expect(bar).toHaveCount(0);
     await expect(page.locator('.color-palette')).toBeVisible();

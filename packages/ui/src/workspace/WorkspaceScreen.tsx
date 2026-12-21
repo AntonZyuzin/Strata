@@ -5070,6 +5070,32 @@ export function WorkspaceScreen(props: {
       n.ghostOf ? [{ id: n.id, name: n.name, from: now.nodes.get(n.ghostOf)?.name ?? '' }] : [],
     );
   }, [menu]);
+  const smartNodes = useMemo((): ReadonlyMap<string, SmartNode> => {
+    if (!finding) return new Map();
+    const map = new Map<string, SmartNode>();
+    const now = graph.current;
+    const onCanvasIds = new Set(
+      now ? [...now.nodes.values()].filter((n) => !n.ghostOf).map((n) => n.id) : [],
+    );
+    for (const item of space) {
+      map.set(item.id, { ...item, onCanvas: onCanvasIds.has(item.id) });
+    }
+    if (now) {
+      for (const n of now.nodes.values()) {
+        if (!n.ghostOf && !map.has(n.id)) {
+          map.set(n.id, { id: n.id, name: n.name, kind: n.kind, onCanvas: true });
+        }
+      }
+    }
+    return map;
+  }, [finding, space]);
+  const smartVisited = useMemo((): readonly SmartNode[] => {
+    if (!finding) return [];
+    const byId = new Map(space.map((n) => [n.id, n]));
+    return Object.entries(smartSearchContext.visits ?? {})
+      .sort(([, a], [, b]) => b.at - a.at)
+      .flatMap(([id]) => byId.get(id) ?? []);
+  }, [finding, space, smartSearchContext]);
   const canUndo = Boolean(g?.canUndo || history.undo);
   const canRedo = Boolean(g?.canRedo || history.redo);
   /** What the palette's commands may do here (09 §3.5). */
@@ -5625,23 +5651,8 @@ export function WorkspaceScreen(props: {
           search={searchClient()}
           context={commandContext}
           searchContext={smartSearchContext}
-          nodes={(() => {
-            const map = new Map<string, SmartNode>();
-            const onCanvasIds = new Set(nodes.map((n) => n.id));
-            for (const item of space) {
-              map.set(item.id, { ...item, onCanvas: onCanvasIds.has(item.id) });
-            }
-            for (const item of nodes) {
-              if (!map.has(item.id)) map.set(item.id, { ...item, onCanvas: true });
-            }
-            return map;
-          })()}
-          visited={(() => {
-            const byId = new Map(space.map((n) => [n.id, n]));
-            return Object.entries(smartSearchContext.visits ?? {})
-              .sort(([, a], [, b]) => b.at - a.at)
-              .flatMap(([id]) => byId.get(id) ?? []);
-          })()}
+          nodes={smartNodes}
+          visited={smartVisited}
           selectedId={ed?.chosen ?? null}
           initial={finding.query}
           allowCreate={view3d === '2d'}

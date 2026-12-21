@@ -17,6 +17,8 @@ import {
   buildSmartRows,
   type CommandIndex,
   type CreateIntent,
+  MIN_COMMAND_SCORE_STRICT,
+  MIN_COMMAND_SCORE_TYPO,
   parseCreateIntent,
   rankSmart,
   SMART_ALIASES,
@@ -353,6 +355,94 @@ describe('rankSmart', () => {
     expect(new Set(ranking.nodeIds).size).toBe(ranking.nodeIds.length);
     const kinds = new Set(ranking.kindHits.map((k) => k.kind));
     expect(kinds.size).toBe(ranking.kindHits.length);
+  });
+
+  it('drops short-query typo command noise so exact nodes like Бета and реки win', async () => {
+    const spy: Spy = { rank: 0, space: 0, net: 0 };
+    const search = searchOver(
+      [
+        { id: 'b', name: 'Бета' },
+        { id: 'r', name: 'Эскиз реки' },
+      ],
+      [],
+      spy,
+    );
+    const cmdIndex = smartCommandNames();
+    const beta = await rankSmart(search, 'Бета', searchCtx(), cmdIndex, kindIndex);
+    expect(beta.commands).toEqual([]);
+    expect(beta.nodeIds).toEqual(['b']);
+    const river = await rankSmart(search, 'реки', searchCtx(), cmdIndex, kindIndex);
+    expect(river.commands).toEqual([]);
+    expect(river.nodeIds).toEqual(['r']);
+    // Even with no matching nodes, short 4-letter words must not surface typo-only commands.
+    const water = await rankSmart(search, 'Вода', searchCtx(), cmdIndex, kindIndex);
+    expect(water.commands).toEqual([]);
+  });
+
+  it('keeps single-typo commands on longer queries when no nodes match, and enforces score floors', async () => {
+    const spy: Spy = { rank: 0, space: 0, net: 0 };
+    const cmdIndex = smartCommandNames();
+    const emptySearch = searchOver([], [], spy);
+    const typo = await rankSmart(emptySearch, 'покрасть', searchCtx(), cmdIndex, kindIndex);
+    expect(typo.commands.map((c) => c.id)).toContain('canvas.colors');
+
+    // When a node matches, typo-only command hits (<380) step aside for the node.
+    const nodeSearch = searchOver([{ id: 'n', name: 'Покрасть стены' }], [], spy);
+    const withNode = await rankSmart(nodeSearch, 'покрасть', searchCtx(), cmdIndex, kindIndex);
+    expect(withNode.nodeIds).toEqual(['n']);
+    expect(withNode.commands).toEqual([]);
+
+    // Exact boundary scores: 5-char query uses strict floor (380), 6-char without nodes uses typo floor (180).
+    const fixedRank = (score: number, nodeHits: string[]): MenuSearch =>
+      ({
+        rank: async () => [{ index: 0, score }],
+        query: async (scope: string) => (scope === 'space' ? nodeHits : []),
+      }) as unknown as MenuSearch;
+    const oneCmd: CommandIndex = { names: ['x'], of: [0] };
+    expect(
+      (
+        await rankSmart(
+          fixedRank(MIN_COMMAND_SCORE_STRICT, []),
+          '12345',
+          searchCtx(),
+          oneCmd,
+          kindIndex,
+        )
+      ).commands.length,
+    ).toBe(1);
+    expect(
+      (
+        await rankSmart(
+          fixedRank(MIN_COMMAND_SCORE_STRICT - 1, []),
+          '12345',
+          searchCtx(),
+          oneCmd,
+          kindIndex,
+        )
+      ).commands.length,
+    ).toBe(0);
+    expect(
+      (
+        await rankSmart(
+          fixedRank(MIN_COMMAND_SCORE_TYPO, []),
+          '123456',
+          searchCtx(),
+          oneCmd,
+          kindIndex,
+        )
+      ).commands.length,
+    ).toBe(1);
+    expect(
+      (
+        await rankSmart(
+          fixedRank(MIN_COMMAND_SCORE_TYPO - 1, []),
+          '123456',
+          searchCtx(),
+          oneCmd,
+          kindIndex,
+        )
+      ).commands.length,
+    ).toBe(0);
   });
 });
 

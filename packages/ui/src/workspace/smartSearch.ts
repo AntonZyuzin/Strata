@@ -36,6 +36,10 @@ export const SMART_ALIASES: SmartAliasesData = rawAliases;
 
 /** The rows the smart search shows at most. */
 export const SMART_LIMIT = 9;
+/** Minimum WASM score for a non-typo command hit (substring or better, either layout). */
+export const MIN_COMMAND_SCORE_STRICT = 380;
+/** Minimum WASM score for a single-typo command hit on longer queries with no node matches. */
+export const MIN_COMMAND_SCORE_TYPO = 180;
 
 export type SmartSection = 'actions' | 'nodes' | 'create';
 
@@ -210,6 +214,9 @@ export async function rankSmart(
       search.rank(q, kindIndex.names, 6),
     ]);
   const nodeIds = [...space, ...net.filter((id) => !space.includes(id))];
+  const minCmdScore =
+    q.length <= 5 || nodeIds.length > 0 ? MIN_COMMAND_SCORE_STRICT : MIN_COMMAND_SCORE_TYPO;
+  const filteredCmds = cmdRanked.filter((r) => r.score >= minCmdScore);
   const best = new Map<NodeKind, number>();
   for (const r of kindRanked) {
     const kind = kindIndex.of[r.index];
@@ -218,7 +225,7 @@ export async function rankSmart(
   }
   return {
     query,
-    commands: rankedCommands(cmdRanked, cmdIndex.of, commands),
+    commands: rankedCommands(filteredCmds, cmdIndex.of, commands),
     nodeIds,
     kindHits: [...best].map(([kind, score]) => ({ kind, score })),
   };

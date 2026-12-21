@@ -1,0 +1,1933 @@
+{
+  "version": 1,
+  "generator": "scripts/ai/gen-smart-aliases.py (Qwen4-35B-A3B build-time)",
+  "kinds": {
+    "asset": {
+      "ru": [
+        "загрузить файл",
+        "картинка",
+        "pdf документ",
+        "ссылка на сайт",
+        "видео файл",
+        "аудио запись",
+        "прикрепить файл",
+        "фотка"
+      ],
+      "en": [
+        "upload file",
+        "picture",
+        "pdf doc",
+        "web link",
+        "video clip",
+        "audio track",
+        "attach file",
+        "image file"
+      ]
+    },
+    "board": {
+      "ru": [
+        "нарисовать схему",
+        "вайтборд",
+        "холст для рисования",
+        "стикеры на экране",
+        "схема мыслей",
+        "доска идей",
+        "канбан",
+        "порисовать"
+      ],
+      "en": [
+        "whiteboard",
+        "sketch canvas",
+        "draw diagram",
+        "sticky notes",
+        "mind map",
+        "idea board",
+        "freeform drawing",
+        "doodle space"
+      ]
+    },
+    "checklist": {
+      "ru": [
+        "перечислить пункты",
+        "списочек",
+        "галочки",
+        "что купить",
+        "пункты по порядку",
+        "чек лист",
+        "отметить сделанное"
+      ],
+      "en": [
+        "list of items",
+        "tick boxes",
+        "checkbox list",
+        "shopping list",
+        "bullet points",
+        "to check off",
+        "step list"
+      ]
+    },
+    "network": {
+      "ru": [
+        "папка для всего",
+        "собрать вместе",
+        "группа узлов",
+        "объединить в кучу",
+        "пространство",
+        "раздел",
+        "каталог",
+        "архив группой"
+      ],
+      "en": [
+        "group everything",
+        "folder for all",
+        "bundle nodes",
+        "put together",
+        "workspace",
+        "collection",
+        "section",
+        "cluster group"
+      ]
+    },
+    "note": {
+      "ru": [
+        "текстовый блок",
+        "записка",
+        "записать мысль",
+        "текстовый документ",
+        "блок текста",
+        "страница текста",
+        "зарисовать мысль",
+        "быстрый текст"
+      ],
+      "en": [
+        "text block",
+        "memo",
+        "write it down",
+        "text doc",
+        "writing note",
+        "quick text",
+        "scratch note",
+        "text card"
+      ]
+    },
+    "project": {
+      "ru": [
+        "рабочая папка",
+        "большая цель",
+        "группа задач",
+        "запустить дело",
+        "комплекс работ",
+        "пространство проекта",
+        "все по одному делу"
+      ],
+      "en": [
+        "big goal",
+        "work area",
+        "bundle of tasks",
+        "job space",
+        "initiative",
+        "kick off work",
+        "everything in one place"
+      ]
+    },
+    "task": {
+      "ru": [
+        "что надо сделать",
+        "туду",
+        "дело",
+        "поручение",
+        "не забыть",
+        "шаг работы",
+        "запланировать дело",
+        "задача на сегодня"
+      ],
+      "en": [
+        "todo",
+        "to do",
+        "thing to do",
+        "errand",
+        "action item",
+        "dont forget",
+        "small job",
+        "follow up"
+      ]
+    }
+  },
+  "commands": {
+    "app.emptyTrash": {
+      "ru": [
+        "вычистить корзину",
+        "удалить всё навсегда",
+        "почистить мусор",
+        "выкинуть всё",
+        "опустошить корзину",
+        "зачистить удаления",
+        "стереть удалённое",
+        "убрать мусор"
+      ],
+      "en": [
+        "delete everything permanently",
+        "clear deleted items",
+        "wipe the bin",
+        "remove all deleted",
+        "empty bin",
+        "get rid of deleted",
+        "purge everything",
+        "clean out trash"
+      ]
+    },
+    "app.home": {
+      "ru": [
+        "домой",
+        "к списку пространств",
+        "стартовый экран",
+        "вернуться в начало",
+        "показать все пространства",
+        "выйти на главную",
+        "главное меню"
+      ],
+      "en": [
+        "go home",
+        "main screen",
+        "all workspaces",
+        "start screen",
+        "back to start",
+        "home page",
+        "workspace list"
+      ]
+    },
+    "app.new": {
+      "ru": [
+        "новое рабочее место",
+        "создать пространство",
+        "новая вкладка",
+        "новый проект",
+        "добавить пространство",
+        "чистый холст",
+        "ещё одно пространство"
+      ],
+      "en": [
+        "new workspace",
+        "add workspace",
+        "new tab",
+        "create space",
+        "fresh canvas",
+        "start new project",
+        "another workspace"
+      ]
+    },
+    "app.open": {
+      "ru": [
+        "загрузить архив",
+        "открыть файл",
+        "поднять бэкап",
+        "восстановить из архива",
+        "загрузить проект",
+        "открыть сохранённое",
+        "перенести архив"
+      ],
+      "en": [
+        "load archive",
+        "open file",
+        "restore backup",
+        "upload project",
+        "open saved file",
+        "load from zip",
+        "import backup"
+      ]
+    },
+    "app.save": {
+      "ru": [
+        "скачать всё",
+        "сохранить файл",
+        "выгрузить архив",
+        "сделать бэкап",
+        "забрать копию",
+        "сохранить проект",
+        "выгрузить всё"
+      ],
+      "en": [
+        "download everything",
+        "save file",
+        "export archive",
+        "make backup",
+        "grab a copy",
+        "save project",
+        "download all"
+      ]
+    },
+    "app.settings": {
+      "ru": [
+        "параметры",
+        "персональные настройки",
+        "поменять язык",
+        "профиль",
+        "конфигурация",
+        "предпочтения",
+        "настроить приложение"
+      ],
+      "en": [
+        "preferences",
+        "options",
+        "change language",
+        "my profile",
+        "configure app",
+        "account settings",
+        "customize app"
+      ]
+    },
+    "app.vault": {
+      "ru": [
+        "перенести из обсидиана",
+        "загрузить заметки",
+        "импортировать заметки",
+        "подтянуть хранилище",
+        "переезд из обсидиана",
+        "загрузить маркдаун",
+        "взять заметки оттуда"
+      ],
+      "en": [
+        "bring my notes",
+        "load obsidian notes",
+        "import markdown",
+        "move from obsidian",
+        "pull in vault",
+        "migrate notes",
+        "load my notes"
+      ]
+    },
+    "app.welcome": {
+      "ru": [
+        "как тут пользоваться",
+        "с чего начать",
+        "обучение",
+        "подсказки",
+        "гид",
+        "помощь",
+        "инструкция",
+        "тур по приложению"
+      ],
+      "en": [
+        "how does this work",
+        "getting started",
+        "tutorial",
+        "help me start",
+        "tour",
+        "guide",
+        "quick start"
+      ]
+    },
+    "canvas.alignColumn": {
+      "ru": [
+        "в столбик",
+        "в одну колонку",
+        "вертикально ровно",
+        "столбцом",
+        "одной колонкой",
+        "выстроить в столбец"
+      ],
+      "en": [
+        "stack in column",
+        "line up vertically",
+        "same column",
+        "one column",
+        "vertical align",
+        "put in a stack"
+      ]
+    },
+    "canvas.alignRow": {
+      "ru": [
+        "в одну линию",
+        "в ряд",
+        "по горизонтали ровно",
+        "одной строкой",
+        "на одной линии",
+        "выстроить в ряд"
+      ],
+      "en": [
+        "line up in row",
+        "same row",
+        "one line",
+        "horizontal align",
+        "put in a line",
+        "align across"
+      ]
+    },
+    "canvas.background": {
+      "ru": [
+        "сменить фон",
+        "поставить обои",
+        "задний план",
+        "поменять картинку",
+        "сетка точек",
+        "оформление холста",
+        "цвет холста",
+        "заставка"
+      ],
+      "en": [
+        "change background",
+        "set wallpaper",
+        "backdrop",
+        "canvas color",
+        "dot grid",
+        "page style",
+        "background image",
+        "decorate canvas"
+      ]
+    },
+    "canvas.colors": {
+      "ru": [
+        "покрасить",
+        "поменять цвет",
+        "раскрасить",
+        "выбрать цвет",
+        "цвет ноды",
+        "палитра",
+        "сделать цветным",
+        "оттенок"
+      ],
+      "en": [
+        "change color",
+        "recolor",
+        "pick color",
+        "paint node",
+        "node color",
+        "color picker",
+        "tint node",
+        "make colorful"
+      ]
+    },
+    "canvas.copy": {
+      "ru": [
+        "скопировать",
+        "в буфер",
+        "скопировать текст",
+        "копировать ссылку",
+        "запомнить",
+        "скопировать в буфер обмена"
+      ],
+      "en": ["copy", "copy to clipboard", "copy link", "copy text", "grab copy", "copy it"]
+    },
+    "canvas.create": {
+      "ru": [
+        "добавить ноду",
+        "новый блок",
+        "создать карточку",
+        "плюс нода",
+        "добавь элемент",
+        "новый элемент",
+        "создать заметку",
+        "ещё один блок",
+        "добавить на канвас"
+      ],
+      "en": [
+        "add node",
+        "new block",
+        "create card",
+        "plus node",
+        "add element",
+        "new item",
+        "make a node",
+        "drop a node",
+        "add box"
+      ]
+    },
+    "canvas.cut": {
+      "ru": [
+        "вырезать",
+        "перенести",
+        "переместить",
+        "в другое место",
+        "перетащить",
+        "забрать",
+        "переехало"
+      ],
+      "en": [
+        "cut",
+        "move it",
+        "move elsewhere",
+        "relocate",
+        "shift it",
+        "send elsewhere",
+        "move over"
+      ]
+    },
+    "canvas.delete": {
+      "ru": [
+        "убрать отсюда",
+        "удали отсюда",
+        "забери отсюда",
+        "не нужно здесь",
+        "скинуть",
+        "подчисти",
+        "стереть"
+      ],
+      "en": [
+        "remove from here",
+        "get rid",
+        "take it out",
+        "dont need this",
+        "clear this",
+        "drop it",
+        "remove here"
+      ]
+    },
+    "canvas.deleteEverywhere": {
+      "ru": [
+        "удали полностью",
+        "стереть совсем",
+        "в корзину",
+        "удалить навсегда",
+        "зачистить везде",
+        "больше не нужно",
+        "убрать совсем"
+      ],
+      "en": [
+        "delete forever",
+        "remove everywhere",
+        "trash it",
+        "delete completely",
+        "get rid for good",
+        "nuke it",
+        "erase everywhere"
+      ]
+    },
+    "canvas.distributeX": {
+      "ru": [
+        "равномерно по горизонтали",
+        "раздвинуть по ширине",
+        "расставить равномерно",
+        "распределить по ширине",
+        "равные промежутки"
+      ],
+      "en": [
+        "space out evenly",
+        "even spacing horizontal",
+        "spread across width",
+        "equal gaps sideways",
+        "distribute evenly wide"
+      ]
+    },
+    "canvas.distributeY": {
+      "ru": [
+        "равномерно по вертикали",
+        "раздвинуть по высоте",
+        "расставить равномерно",
+        "распределить по высоте",
+        "равные промежутки"
+      ],
+      "en": [
+        "space out evenly",
+        "even spacing vertical",
+        "spread down page",
+        "equal gaps up down",
+        "distribute evenly tall"
+      ]
+    },
+    "canvas.duplicate": {
+      "ru": [
+        "сделать копию",
+        "двойник",
+        "копия рядом",
+        "размножить",
+        "такое же",
+        "ещё такое же",
+        "клонировать"
+      ],
+      "en": [
+        "duplicate",
+        "make a copy",
+        "clone it",
+        "copy here",
+        "another one",
+        "make duplicate",
+        "double it"
+      ]
+    },
+    "canvas.extract": {
+      "ru": [
+        "вынуть из цепочки",
+        "разорвать связь",
+        "отцепить",
+        "отсоединить",
+        "убрать из списка",
+        "связать отдельно",
+        "разомкнуть"
+      ],
+      "en": [
+        "take out of chain",
+        "unlink",
+        "detach",
+        "break link",
+        "remove from chain",
+        "disconnect",
+        "unhook it"
+      ]
+    },
+    "canvas.fitAll": {
+      "ru": [
+        "показать всё",
+        "весь холст целиком",
+        "обзор целиком",
+        "ничего не видно",
+        "покажи всё сразу",
+        "уместить на экран",
+        "отдалить полностью",
+        "где всё это"
+      ],
+      "en": [
+        "show everything",
+        "see whole canvas",
+        "zoom to fit",
+        "fit all on screen",
+        "overview of everything",
+        "show all nodes",
+        "where is everything"
+      ]
+    },
+    "canvas.flag.key": {
+      "ru": [
+        "ключевая",
+        "отметить ключевой",
+        "сделать главной",
+        "главная нода",
+        "пометить важной",
+        "приоритетная",
+        "отметить звездой",
+        "самое важное"
+      ],
+      "en": [
+        "key flag",
+        "mark key",
+        "mark important",
+        "star it",
+        "make key",
+        "important marker",
+        "key node",
+        "flag as key"
+      ]
+    },
+    "canvas.flag.template": {
+      "ru": [
+        "шаблон",
+        "пометить как шаблон",
+        "сделать шаблоном",
+        "заготовка",
+        "образец",
+        "прототип",
+        "готовый набор",
+        "переиспользуемый"
+      ],
+      "en": [
+        "mark as template",
+        "template flag",
+        "make template",
+        "sample",
+        "starter",
+        "reusable template",
+        "preset template",
+        "prototype"
+      ]
+    },
+    "canvas.frame": {
+      "ru": [
+        "показать выделенное",
+        "навести на выделенное",
+        "приблизить к выделенному",
+        "сфокусироваться",
+        "вписать в кадр",
+        "центр на выделенном"
+      ],
+      "en": [
+        "focus selection",
+        "zoom to selection",
+        "center on selection",
+        "fit selection",
+        "jump to selected",
+        "frame selected nodes"
+      ]
+    },
+    "canvas.icons": {
+      "ru": [
+        "поставить иконку",
+        "сменить иконку",
+        "значок ноды",
+        "добавить картинку",
+        "поставить смайлик",
+        "эмодзи",
+        "аватар ноды",
+        "символ"
+      ],
+      "en": [
+        "change icon",
+        "set icon",
+        "add icon",
+        "node symbol",
+        "node avatar",
+        "pick emoji",
+        "swap icon",
+        "icon picker"
+      ]
+    },
+    "canvas.layout": {
+      "ru": [
+        "сделай красиво",
+        "прибраться",
+        "навести порядок",
+        "разложить ровно",
+        "упорядочить",
+        "автовыравнивание",
+        "разбросало всё",
+        "привести в вид"
+      ],
+      "en": [
+        "make it neat",
+        "tidy up",
+        "clean up layout",
+        "auto arrange",
+        "organize nodes",
+        "fix mess",
+        "straighten out",
+        "spread nicely"
+      ]
+    },
+    "canvas.map": {
+      "ru": [
+        "звёздная карта",
+        "карта звёзд",
+        "3d карта",
+        "космос",
+        "галактика",
+        "созвездие",
+        "звёзды",
+        "обзорная карта"
+      ],
+      "en": [
+        "star map",
+        "3d map",
+        "galaxy view",
+        "constellation",
+        "space view",
+        "star chart",
+        "cosmos",
+        "universe view"
+      ]
+    },
+    "canvas.minimap": {
+      "ru": [
+        "мини карта",
+        "маленькая карта",
+        "карта обзора",
+        "обзорный план",
+        "вся схема сразу",
+        "уменьшенная схема"
+      ],
+      "en": [
+        "small map",
+        "overview map",
+        "mini map panel",
+        "bird view map",
+        "whole canvas preview",
+        "thumbnail map"
+      ]
+    },
+    "canvas.open": {
+      "ru": [
+        "зайди внутрь",
+        "открой",
+        "перейди сюда",
+        "показать содержимое",
+        "заглянуть",
+        "разверни",
+        "внутрь"
+      ],
+      "en": [
+        "open it",
+        "go inside",
+        "enter",
+        "dive in",
+        "show contents",
+        "open this",
+        "take me there"
+      ]
+    },
+    "canvas.panel": {
+      "ru": [
+        "панель свойств",
+        "настройки ноды",
+        "боковая панель",
+        "карточка ноды",
+        "детали",
+        "параметры",
+        "поля ноды",
+        "свойства"
+      ],
+      "en": [
+        "properties panel",
+        "node settings",
+        "sidebar",
+        "details panel",
+        "node details",
+        "fields editor",
+        "inspector",
+        "attributes"
+      ]
+    },
+    "canvas.paste": {
+      "ru": [
+        "вставить скопированное",
+        "вставить сюда",
+        "из буфера",
+        "разместить копию",
+        "положить копию",
+        "дублировать сюда",
+        "вставить объект",
+        "буфер обмена"
+      ],
+      "en": [
+        "paste copied",
+        "paste here",
+        "from clipboard",
+        "drop copy",
+        "put copy here",
+        "duplicate here",
+        "insert copied item",
+        "paste contents"
+      ]
+    },
+    "canvas.pasteAppearance": {
+      "ru": [
+        "вставить как ярлык",
+        "вставить как отображение",
+        "копия внешний вид",
+        "вставить ссылку",
+        "вставить как связь",
+        "сделать ссылкой",
+        "визуальная копия",
+        "вставить вид"
+      ],
+      "en": [
+        "paste as appearance",
+        "paste as view",
+        "paste as visual",
+        "appearance copy",
+        "paste linked copy",
+        "paste as display",
+        "insert appearance",
+        "linked duplicate"
+      ]
+    },
+    "canvas.redo": {
+      "ru": [
+        "верни обратно",
+        "сделай снова",
+        "повтори отмену",
+        "я передумал",
+        "верни как было",
+        "отмени отмену"
+      ],
+      "en": ["redo that", "do it again", "bring it back", "reapply", "yes do that", "un undo"]
+    },
+    "canvas.rename": {
+      "ru": [
+        "сменить название",
+        "переименуй",
+        "новое имя",
+        "как назовём",
+        "назвать иначе",
+        "подписать",
+        "дать имя"
+      ],
+      "en": [
+        "change name",
+        "rename it",
+        "give it a name",
+        "new title",
+        "set title",
+        "label it",
+        "rename this"
+      ]
+    },
+    "canvas.selectAll": {
+      "ru": [
+        "выбрать всё",
+        "отметить всё",
+        "зацепить всё",
+        "всё сразу",
+        "подсветить всё",
+        "выделить все ноды"
+      ],
+      "en": [
+        "select everything",
+        "pick all",
+        "highlight all",
+        "grab all",
+        "mark all",
+        "select every node"
+      ]
+    },
+    "canvas.split": {
+      "ru": [
+        "разделить экран",
+        "два окна",
+        "второй экран",
+        "ещё один холст",
+        "рядом два",
+        "разделить надвое",
+        "разделить холст",
+        "два холста рядом"
+      ],
+      "en": [
+        "split view",
+        "second window",
+        "two panes",
+        "side by side",
+        "double canvas",
+        "another canvas",
+        "divide screen",
+        "split the board"
+      ]
+    },
+    "canvas.undo": {
+      "ru": [
+        "верни назад",
+        "откати",
+        "ой случайно",
+        "вернуть как было",
+        "это не то",
+        "забери обратно",
+        "назад"
+      ],
+      "en": [
+        "go back",
+        "take back",
+        "oops undo",
+        "revert last",
+        "roll back",
+        "that was wrong",
+        "undo that"
+      ]
+    },
+    "canvas.up": {
+      "ru": [
+        "наверх",
+        "выйти наверх",
+        "вернуться назад",
+        "подняться",
+        "на уровень выше",
+        "родительская папка",
+        "выйти из папки",
+        "назад"
+      ],
+      "en": [
+        "go up",
+        "up one level",
+        "back out",
+        "parent level",
+        "exit folder",
+        "go back",
+        "move up",
+        "level up"
+      ]
+    },
+    "canvas.wireStyle": {
+      "ru": [
+        "другой стиль нитей",
+        "поменять линии связи",
+        "пругие связи",
+        "сменить тип нити",
+        "линии кривые",
+        "прямые связи",
+        "поменять соединялки"
+      ],
+      "en": [
+        "change wire style",
+        "other connection lines",
+        "switch link style",
+        "next line type",
+        "curved connections",
+        "straight links",
+        "change connectors"
+      ]
+    },
+    "canvas.wrap": {
+      "ru": [
+        "спрятать в папку",
+        "упаковать в папку",
+        "сложить в папку",
+        "собрать в папку",
+        "положить в папку",
+        "сгруппировать в папку",
+        "сделать папку",
+        "обернуть"
+      ],
+      "en": [
+        "put in folder",
+        "pack into folder",
+        "wrap in folder",
+        "tuck into folder",
+        "make folder",
+        "group into folder",
+        "collect into folder",
+        "bundle in folder"
+      ]
+    },
+    "canvas.zoomIn": {
+      "ru": [
+        "приблизь",
+        "крупнее",
+        "наблизить",
+        "приблизить холст",
+        "увеличить",
+        "ближе",
+        "не вижу текст"
+      ],
+      "en": [
+        "zoom in closer",
+        "make it bigger",
+        "enlarge",
+        "zoom closer",
+        "magnify",
+        "zoom up",
+        "cant read text"
+      ]
+    },
+    "canvas.zoomOut": {
+      "ru": [
+        "уменьшить",
+        "отдалить",
+        "сделать мельче",
+        "меньше масштаб",
+        "показать всё",
+        "приблизь меньше",
+        "缩小",
+        "缩小看",
+        "缩小视图",
+        "缩小画面"
+      ],
+      "en": [
+        "make smaller",
+        "zoom out",
+        "shrink view",
+        "see more",
+        "zoom back",
+        "wider view",
+        "scale down",
+        "zoom out a bit"
+      ]
+    },
+    "canvas.zoomReset": {
+      "ru": [
+        "обычный масштаб",
+        "масштаб по умолчанию",
+        "сбросить масштаб",
+        "как было",
+        "натуральный размер",
+        "вернуть масштаб",
+        "один к одному",
+        "исходный размер"
+      ],
+      "en": [
+        "reset zoom",
+        "actual size",
+        "normal size",
+        "default zoom",
+        "one to one",
+        "reset scale",
+        "original size",
+        "zoom reset"
+      ]
+    },
+    "help": {
+      "ru": [
+        "как пользоваться",
+        "что нажимать",
+        "шпаргалка",
+        "комбинации клавиш",
+        "не знаю как",
+        "подсказка",
+        "как это работает",
+        "список команд"
+      ],
+      "en": [
+        "how do i",
+        "cheat sheet",
+        "key combos",
+        "keyboard shortcuts",
+        "help me",
+        "what can i do",
+        "commands list",
+        "tips and tricks"
+      ]
+    },
+    "map.card": {
+      "ru": [
+        "что это",
+        "информация о звезде",
+        "подробнее о звезде",
+        "открыть инфо",
+        "описание звезды",
+        "панель звезды",
+        "свойства звезды",
+        "открыть карточку",
+        "расскажи про звезду"
+      ],
+      "en": [
+        "what is this",
+        "star info",
+        "show details",
+        "open details",
+        "about this star",
+        "star panel",
+        "more info",
+        "star properties",
+        "tell me about it"
+      ]
+    },
+    "map.create": {
+      "ru": [
+        "создать ноду на карте",
+        "добавить звезду",
+        "новая звезда",
+        "разместить на карте",
+        "добавить точку",
+        "новая нода",
+        "поставить звезду",
+        "создать объект"
+      ],
+      "en": [
+        "add node on map",
+        "new star",
+        "create star",
+        "place on map",
+        "add point",
+        "drop node on map",
+        "new node here",
+        "add object"
+      ]
+    },
+    "map.delete": {
+      "ru": [
+        "убрать отсюда",
+        "стереть с карты",
+        "не нужно здесь",
+        "удалить точку",
+        "забрать звезду",
+        "снять с карты",
+        "подери звезду",
+        "очистить место",
+        "лишняя звезда"
+      ],
+      "en": [
+        "remove from here",
+        "take off map",
+        "delete here",
+        "get rid of star",
+        "unpin star",
+        "clear this spot",
+        "remove marker",
+        "drop star",
+        "dont need this"
+      ]
+    },
+    "map.deleteEverywhere": {
+      "ru": [
+        "удалить совсем",
+        "стереть полностью",
+        "удалить везде",
+        "убрать совсем",
+        "удалить навсегда",
+        "всё удалить",
+        "зачистить",
+        "удалить без следа",
+        "больше не нужно"
+      ],
+      "en": [
+        "delete everywhere",
+        "remove completely",
+        "erase forever",
+        "delete all copies",
+        "get rid completely",
+        "delete for good",
+        "remove entirely",
+        "wipe it out",
+        "nuke the star"
+      ]
+    },
+    "map.flag.key": {
+      "ru": [
+        "отметить важную",
+        "главная звезда",
+        "пометить ключевую",
+        "поставить флаг",
+        "самое важное",
+        "ключевая точка",
+        "сделать важной",
+        "выделить важную",
+        "флаг важности"
+      ],
+      "en": [
+        "mark important",
+        "flag key",
+        "key marker",
+        "mark as key",
+        "important star",
+        "set key flag",
+        "mark critical",
+        "flag as important",
+        "star the key one"
+      ]
+    },
+    "map.flag.template": {
+      "ru": [
+        "пометить как шаблон",
+        "это образец",
+        "сделать шаблоном",
+        "поставить шаблонный флаг",
+        "готовый пример",
+        "использовать как шаблон",
+        "метка шаблона",
+        "повторить в других",
+        "шаблонная звезда"
+      ],
+      "en": [
+        "mark as template",
+        "template flag",
+        "make template",
+        "use as template",
+        "sample marker",
+        "template marker",
+        "save as template",
+        "mark sample",
+        "flag as example"
+      ]
+    },
+    "map.frame": {
+      "ru": [
+        "показать выбранную",
+        "летим к звезде",
+        "найти звезду",
+        "сфокусировать",
+        "приблизить к выбранной",
+        "где я",
+        "показать объект",
+        "принеси звезду",
+        "центрировать"
+      ],
+      "en": [
+        "go to selected",
+        "center on star",
+        "focus selection",
+        "jump to star",
+        "show me that star",
+        "zoom to selection",
+        "find star",
+        "take me there",
+        "center it"
+      ]
+    },
+    "map.into": {
+      "ru": [
+        "войти в скопление",
+        "приблизить к группе",
+        "залететь внутрь",
+        "ну покажи подробнее",
+        "приблизиться",
+        "вглубь карты",
+        "открыть группу",
+        "зум внутрь",
+        "детальнее"
+      ],
+      "en": [
+        "zoom into cluster",
+        "go deeper",
+        "dive in",
+        "closer look",
+        "enter group",
+        "open cluster",
+        "get closer",
+        "zoom in group",
+        "show more detail"
+      ]
+    },
+    "map.open": {
+      "ru": [
+        "войти в звезду",
+        "открыть звезду",
+        "залететь в звезду",
+        "перейти внутрь",
+        "открыть систему",
+        "зайти внутрь",
+        "войти внутрь",
+        "открыть карту"
+      ],
+      "en": [
+        "open star",
+        "enter star",
+        "go inside",
+        "zoom into star",
+        "enter system",
+        "open system",
+        "dive in",
+        "open node map"
+      ]
+    },
+    "map.overview": {
+      "ru": [
+        "показать всё",
+        "вся карта целиком",
+        "обзор целиком",
+        "вписать всё",
+        "размер по окну",
+        "весь космос",
+        "показать все звёзды",
+        "отдалить полностью",
+        "целиком"
+      ],
+      "en": [
+        "show everything",
+        "whole map",
+        "fit all",
+        "zoom out all",
+        "see it all",
+        "full view",
+        "entire space",
+        "show all stars",
+        "zoom way out"
+      ]
+    },
+    "map.pin": {
+      "ru": [
+        "приколоть",
+        "не потеряй это",
+        "запомнить место",
+        "оставить метку",
+        "прикрепить звезду",
+        "метка на карте",
+        "зафиксировать",
+        "пусть не уезжает",
+        "поставить закладку"
+      ],
+      "en": [
+        "stick a pin",
+        "keep it marked",
+        "mark location",
+        "save spot",
+        "keep it visible",
+        "attach marker",
+        "dont lose it",
+        "bookmark spot",
+        "hold it here"
+      ]
+    },
+    "map.quality.auto": {
+      "ru": [
+        "качество само",
+        "авто качество",
+        "подобрать качество",
+        "само подстроится",
+        "оптимальное качество",
+        "авто настройки",
+        "качество по умолчанию",
+        "не парься качество",
+        "само решит"
+      ],
+      "en": [
+        "auto quality",
+        "automatic quality",
+        "pick quality",
+        "default quality",
+        "auto settings",
+        "let it decide",
+        "smart quality",
+        "best quality auto",
+        "quality on auto"
+      ]
+    },
+    "map.quality.economy": {
+      "ru": [
+        "чтобы не тормозило",
+        "побольше скорости",
+        "слабое качество",
+        "минимум нагрузки",
+        "ленивый режим",
+        "бюджетный режим",
+        "сэкономить ресурсы",
+        "максимальная скорость"
+      ],
+      "en": [
+        "low quality",
+        "save resources",
+        "performance mode",
+        "less detail",
+        "fast mode",
+        "budget mode",
+        "light rendering",
+        "reduce load"
+      ]
+    },
+    "map.quality.high": {
+      "ru": [
+        "качество повыше",
+        "красивее картинка",
+        "максимум качества",
+        "четче",
+        "высокое качество",
+        "сделай красивее",
+        "улучшить графику",
+        "лучше отрисовка",
+        "побольше detail"
+      ],
+      "en": [
+        "high quality",
+        "better graphics",
+        "max quality",
+        "make it prettier",
+        "sharper map",
+        "ultra quality",
+        "improve visuals",
+        "crisp rendering",
+        "more detail"
+      ]
+    },
+    "map.quality.medium": {
+      "ru": [
+        "средняя картинка",
+        "нормальное качество",
+        "обычный режим",
+        "средняя детализация",
+        "не самое плохое качество",
+        "средний рендер",
+        "средние настройки",
+        "средний уровень"
+      ],
+      "en": [
+        "medium quality",
+        "normal quality",
+        "average detail",
+        "decent quality",
+        "mid quality",
+        "standard rendering",
+        "middle setting",
+        "not the worst quality"
+      ]
+    },
+    "map.quality.off": {
+      "ru": [
+        "скрыть карту",
+        "убрать звёзды",
+        "отключить карту",
+        "не показывать карту",
+        "без звёзд",
+        "убрать звёздочки",
+        "пустое небо",
+        "спрятать фон"
+      ],
+      "en": [
+        "hide star map",
+        "turn off stars",
+        "disable map",
+        "no starfield",
+        "hide the sky",
+        "remove background map",
+        "switch map off",
+        "no stars please"
+      ]
+    },
+    "map.relayout": {
+      "ru": [
+        "разложить звёзды",
+        "перестроить карту",
+        "собрать карту заново",
+        "звёзды криво",
+        "обновить карту",
+        "перерасположить узлы",
+        "пересобрать созвездия",
+        "сделай карту ровно"
+      ],
+      "en": [
+        "rebuild star map",
+        "rearrange stars",
+        "stars are messy",
+        "refresh map layout",
+        "regenerate map",
+        "reposition nodes",
+        "lay out map again",
+        "fix star positions"
+      ]
+    },
+    "map.up": {
+      "ru": [
+        "на уровень выше",
+        "выйти из группы",
+        "вернуться наверх",
+        "отступ на шаг",
+        "родительский уровень",
+        "разархивировать",
+        "отдалить от скопления",
+        "шаг назад по карте",
+        "назад из внутрь"
+      ],
+      "en": [
+        "go up a level",
+        "back out",
+        "one level up",
+        "exit group",
+        "parent level",
+        "zoom out of group",
+        "go back out",
+        "leave cluster",
+        "step back"
+      ]
+    },
+    "nav.back": {
+      "ru": [
+        "вернуться назад",
+        "шаг назад",
+        "предыдущий экран",
+        "отойти назад",
+        "куда я зашёл",
+        "назад по истории",
+        "вернуть как было"
+      ],
+      "en": [
+        "go back",
+        "one step back",
+        "previous screen",
+        "take me back",
+        "back a page",
+        "return to before",
+        "where did i come from"
+      ]
+    },
+    "nav.copyLink": {
+      "ru": [
+        "скопировать ссылку",
+        "вики ссылку",
+        "скопировать упоминание",
+        "ссылка на ноду",
+        "вставить ссылку",
+        "скопировать как текст",
+        "ссылка в буфер"
+      ],
+      "en": [
+        "copy link",
+        "copy wikilink",
+        "copy reference",
+        "link to node",
+        "paste as link",
+        "copy mention",
+        "copy as link text"
+      ]
+    },
+    "nav.copyPath": {
+      "ru": [
+        "скопировать адрес",
+        "взять путь",
+        "скопировать расположение",
+        "куда лежит файл",
+        "адрес в буфер",
+        "скопировать папку",
+        "путь в буфер обмена"
+      ],
+      "en": [
+        "copy address",
+        "copy location",
+        "copy file path",
+        "where it is",
+        "copy folder path",
+        "grab path",
+        "path to clipboard"
+      ]
+    },
+    "nav.find": {
+      "ru": [
+        "поиск по всем",
+        "искать везде",
+        "где это лежит",
+        "найти заметку",
+        "поискать",
+        "что где лежит",
+        "найти файл",
+        "поищу"
+      ],
+      "en": [
+        "search everything",
+        "find a note",
+        "where is it",
+        "look it up",
+        "search all",
+        "locate item",
+        "find file",
+        "search everywhere"
+      ]
+    },
+    "nav.forward": {
+      "ru": [
+        "вернуться вперёд",
+        "шаг вперёд",
+        "следующий экран",
+        "куда я шёл",
+        "вперёд по истории",
+        "вернуть назад отмену",
+        "дальше по истории"
+      ],
+      "en": [
+        "go forward",
+        "one step forward",
+        "next screen",
+        "ahead again",
+        "forward a page",
+        "redo navigation",
+        "where was i going"
+      ]
+    },
+    "nav.goTo": {
+      "ru": [
+        "показать ноду",
+        "прыгнуть к",
+        "открыть заметку",
+        "перейти к объекту",
+        "найти и открыть",
+        "показать на экране",
+        "к заметке",
+        "переместить камеру"
+      ],
+      "en": [
+        "jump to node",
+        "show node",
+        "focus on node",
+        "open note",
+        "take me there",
+        "center on it",
+        "go to item",
+        "show on screen"
+      ]
+    },
+    "nav.history": {
+      "ru": [
+        "кто менял",
+        "что я менял",
+        "история правок",
+        "журнал изменений",
+        "прошлые версии",
+        "что было раньше",
+        "откаты",
+        "вернуть прошлую версию"
+      ],
+      "en": [
+        "who changed what",
+        "edit history",
+        "revision list",
+        "activity log",
+        "past versions",
+        "change log",
+        "what changed"
+      ]
+    },
+    "nav.importReport": {
+      "ru": [
+        "что импортировалось",
+        "результаты импорта",
+        "отчёт загрузки",
+        "что загрузилось",
+        "список импорта",
+        "ошибки импорта",
+        "итог переноса"
+      ],
+      "en": [
+        "what got imported",
+        "import results",
+        "import summary",
+        "upload report",
+        "import log",
+        "import errors",
+        "what was loaded"
+      ]
+    },
+    "nav.mark.go.1": {
+      "ru": [
+        "перейти к закладке один",
+        "открыть сохранённое место",
+        "телепорт к метке",
+        "вернуться к точке",
+        "прыжок к первой метке",
+        "перейти к флажку",
+        "вспомнить место",
+        "открыть первую закладку"
+      ],
+      "en": [
+        "jump to spot one",
+        "open bookmark one",
+        "go back to saved spot",
+        "teleport to marker",
+        "recall saved place",
+        "navigate to mark one",
+        "return to bookmark",
+        "jump to flag"
+      ]
+    },
+    "nav.mark.go.2": {
+      "ru": [
+        "перейти к закладке два",
+        "открыть второе место",
+        "телепорт к метке два",
+        "вернуться к точке два",
+        "прыжок ко второй метке",
+        "перейти к флажку два",
+        "открыть вторую закладку",
+        "вспомнить точку два"
+      ],
+      "en": [
+        "jump to spot two",
+        "open bookmark two",
+        "go back to saved spot",
+        "teleport to marker two",
+        "recall second place",
+        "navigate to mark two",
+        "return to bookmark two",
+        "jump to flag two"
+      ]
+    },
+    "nav.mark.go.3": {
+      "ru": [
+        "перейти к закладке три",
+        "открыть третье место",
+        "телепорт к метке три",
+        "вернуться к точке три",
+        "прыжок к третьей метке",
+        "перейти к флажку три",
+        "открыть третью закладку",
+        "вспомнить точку три"
+      ],
+      "en": [
+        "jump to spot three",
+        "open bookmark three",
+        "go back to saved spot",
+        "teleport to marker three",
+        "recall third place",
+        "navigate to mark three",
+        "return to bookmark three",
+        "jump to flag three"
+      ]
+    },
+    "nav.mark.go.4": {
+      "ru": [
+        "перейти к закладке четыре",
+        "открыть четвёртое место",
+        "телепорт к метке четыре",
+        "вернуться к точке четыре",
+        "прыжок к четвёртой метке",
+        "перейти к флажку четыре",
+        "открыть четвёртую закладку",
+        "вспомнить точку четыре"
+      ],
+      "en": [
+        "jump to spot four",
+        "open bookmark four",
+        "go back to saved spot",
+        "teleport to marker four",
+        "recall fourth place",
+        "navigate to mark four",
+        "return to bookmark four",
+        "jump to flag four"
+      ]
+    },
+    "nav.mark.go.5": {
+      "ru": [
+        "перейти к закладке пять",
+        "открыть пятое место",
+        "телепорт к метке пять",
+        "вернуться к точке пять",
+        "прыжок к пятой метке",
+        "перейти к флажку пять",
+        "открыть пятую закладку",
+        "вспомнить точку пять"
+      ],
+      "en": [
+        "jump to spot five",
+        "open bookmark five",
+        "go back to saved spot",
+        "teleport to marker five",
+        "recall fifth place",
+        "navigate to mark five",
+        "return to bookmark five",
+        "jump to flag five"
+      ]
+    },
+    "nav.mark.set.1": {
+      "ru": [
+        "поставить закладку один",
+        "запомнить это место",
+        "отметить точку",
+        "сохранить позицию",
+        "поставить флажок",
+        "метка раз",
+        "закинуть закладку",
+        "запомнить место"
+      ],
+      "en": [
+        "save spot one",
+        "bookmark this spot",
+        "flag this place",
+        "remember this place",
+        "add marker one",
+        "pin location",
+        "save position",
+        "drop a pin"
+      ]
+    },
+    "nav.mark.set.2": {
+      "ru": [
+        "поставить закладку два",
+        "отметить второе место",
+        "сохранить точку два",
+        "поставить флажок два",
+        "метка два",
+        "вторая закладка",
+        "запомнить это место",
+        "фиксировать позицию"
+      ],
+      "en": [
+        "save spot two",
+        "bookmark this spot",
+        "flag second place",
+        "add marker two",
+        "pin location two",
+        "save position two",
+        "second bookmark",
+        "drop a pin here"
+      ]
+    },
+    "nav.mark.set.3": {
+      "ru": [
+        "поставить закладку три",
+        "отметить третье место",
+        "сохранить точку три",
+        "поставить флажок три",
+        "метка три",
+        "третья закладка",
+        "запомнить эту точку",
+        "фиксировать место"
+      ],
+      "en": [
+        "save spot three",
+        "bookmark this spot",
+        "flag third place",
+        "add marker three",
+        "pin location three",
+        "save position three",
+        "third bookmark",
+        "drop a pin here"
+      ]
+    },
+    "nav.mark.set.4": {
+      "ru": [
+        "поставить закладку четыре",
+        "отметить четвёртое место",
+        "сохранить точку четыре",
+        "поставить флажок четыре",
+        "метка четыре",
+        "четвёртая закладка",
+        "запомнить эту точку",
+        "фиксировать позицию"
+      ],
+      "en": [
+        "save spot four",
+        "bookmark this spot",
+        "flag fourth place",
+        "add marker four",
+        "pin location four",
+        "save position four",
+        "fourth bookmark",
+        "drop a pin here"
+      ]
+    },
+    "nav.mark.set.5": {
+      "ru": [
+        "поставить закладку пять",
+        "отметить пятое место",
+        "сохранить точку пять",
+        "поставить флажок пять",
+        "метка пять",
+        "пятая закладка",
+        "запомнить эту точку",
+        "фиксировать позицию"
+      ],
+      "en": [
+        "save spot five",
+        "bookmark this spot",
+        "flag fifth place",
+        "add marker five",
+        "pin location five",
+        "save position five",
+        "fifth bookmark",
+        "drop a pin here"
+      ]
+    },
+    "nav.nextArea": {
+      "ru": [
+        "следующая панель",
+        "переключить фокус",
+        "в другую зону",
+        "дальше по панелям",
+        "перейти в панель",
+        "следующий блок",
+        "переключить окно",
+        "следующая зона"
+      ],
+      "en": [
+        "next panel",
+        "switch focus",
+        "other pane",
+        "next section",
+        "cycle panels",
+        "move focus",
+        "next zone",
+        "next block"
+      ]
+    },
+    "nav.previous": {
+      "ru": [
+        "где я был",
+        "вернуться куда был",
+        "туда обратно",
+        "предыдущая страница",
+        "предыдущее место",
+        "переключить место",
+        "назад где был"
+      ],
+      "en": [
+        "where i was",
+        "go back there",
+        "previous place",
+        "last location",
+        "previous spot",
+        "toggle place",
+        "back to where i was"
+      ]
+    },
+    "nav.typePath": {
+      "ru": [
+        "адрес папки",
+        "ввести адрес",
+        "прописать путь",
+        "перейти по адресу",
+        "путь к папке",
+        "ввести название папки",
+        "указать папку",
+        "куда положить"
+      ],
+      "en": [
+        "enter path",
+        "type address",
+        "folder address",
+        "write path",
+        "go by path",
+        "input location",
+        "specify folder",
+        "set destination"
+      ]
+    }
+  }
+}

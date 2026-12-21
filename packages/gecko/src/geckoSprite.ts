@@ -17,10 +17,16 @@ export type GeckoAnimation =
   | 'file-created'
   | 'task-completed'
   | 'nodes-linked'
-  | 'deadline-near';
+  | 'deadline-near'
+  | 'search-thinking'
+  | 'search-found'
+  | 'search-empty';
 
 /** A pose drawn from the approved sheet; on a rope the gecko hangs in the held pose. */
-type FramePose = Exclude<GeckoAnimation, 'climb' | 'tail-hang'>;
+type FramePose = Exclude<
+  GeckoAnimation,
+  'climb' | 'tail-hang' | 'search-thinking' | 'search-found' | 'search-empty'
+>;
 
 export interface GeckoAnatomyFrame {
   face: {
@@ -354,15 +360,25 @@ export function drawGecko(
     ctx.restore();
     return;
   }
+  // Search reactions ride the approved reference poses: 100% sheet pixels,
+  // zero detached pixels.
+  const reference: GeckoAnimation =
+    animation === 'search-thinking'
+      ? 'task-created'
+      : animation === 'search-found'
+        ? 'task-completed'
+        : animation === 'search-empty'
+          ? 'deadline-near'
+          : animation;
   const pose: FramePose =
-    animation === 'climb' ? 'drag' : animation === 'tail-hang' ? 'walk' : animation;
+    reference === 'climb' ? 'drag' : reference === 'tail-hang' ? 'walk' : reference;
   const rig = rigOf(pose) ?? rigOf('idle');
   if (!rig) {
     ctx.restore();
     return;
   }
   const ms = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
-  const shown = rig === rigCache[pose] ? animation : 'idle';
+  const shown = rig === rigCache[pose] ? reference : 'idle';
   // Deform the connected artwork before turning the complete native frame.
   nativeLayer ??= context(canvas(SPRITE_WIDTH, SPRITE_HEIGHT));
   const layer = nativeLayer;

@@ -31,6 +31,7 @@ const LETTERS: Record<string, readonly string[]> = {
   '?': ['111', '001', '011', '000', '010'],
   '!': ['1', '1', '1', '0', '1'],
   '.': ['0', '0', '0', '0', '1'],
+  '✓': ['00001', '00010', '10100', '01000', '00000'],
 };
 
 const unit = (value: number) => value - Math.floor(value);
@@ -224,6 +225,29 @@ export function drawGeckoEffects(
       else sparkle(ctx, px, py, i % 2 ? 1 : 2, i % 2 ? COLORS.amber : COLORS.lime);
       ctx.restore();
     }
+  } else if (animation === 'search-thinking') {
+    punctuation(ctx, '?', x + 4, 4, ms, variant);
+  } else if (animation === 'search-found') {
+    const phase = unit(ms / 1300);
+    ctx.globalAlpha *= smooth(ms / 300);
+    glyph(ctx, '✓', x + 2, 2, variant === 2 ? 1.5 : 1, COLORS.lime);
+    const count = variant === 1 ? 5 : 3;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 - Math.PI / 3;
+      const radius = 7 + smooth(phase) * (variant === 2 ? 14 : 10);
+      ctx.save();
+      ctx.globalAlpha *= Math.sin(Math.PI * phase) * 0.8;
+      sparkle(
+        ctx,
+        x + 6 + Math.cos(angle) * radius,
+        8 + Math.sin(angle) * radius - phase * 4,
+        i % 2 ? 1 : 2,
+        i % 2 ? COLORS.amber : COLORS.lime,
+      );
+      ctx.restore();
+    }
+  } else if (animation === 'search-empty') {
+    punctuation(ctx, '!', x + 4, 4, ms, variant);
   } else if (animation === 'deadline-near') {
     punctuation(ctx, variant === 2 ? '...' : '!', x + 4, 4, ms, variant);
   } else if (animation === 'drag') {

@@ -57,6 +57,9 @@ export const GECKO_ANIMATION_VARIANTS: Record<GeckoAnimation, readonly [string, 
   'task-completed': ['Nods happily', 'Claps its paws', 'Stretches'],
   'nodes-linked': ['Checks the link', 'Runs a paw along it', 'Tests the tension'],
   'deadline-near': ['Notices the time', 'Gently reminds', 'Looks at the clock'],
+  'search-thinking': ['Wonders where it is', 'Checks the wires', 'Pauses to think'],
+  'search-found': ['Finds the mark', 'Nods at the result', 'Sparkles with joy'],
+  'search-empty': ['Shrugs at the gap', 'Signals nothing here', 'Points at the void'],
 };
 
 const TAU = Math.PI * 2;

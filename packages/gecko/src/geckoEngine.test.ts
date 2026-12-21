@@ -7,7 +7,11 @@ import {
   GECKO_REACTION_DURATIONS,
   GECKO_ROPE_DURATION,
   GECKO_ROPE_ENTRY_DURATION,
+  GECKO_ROPE_SAG,
   GeckoEngine,
+  nearestRopePoint,
+  ropePointAt,
+  ropeTangentAt,
 } from './geckoEngine';
 
 const makeEngine = (options: ConstructorParameters<typeof GeckoEngine>[0] = {}) =>
@@ -787,4 +791,144 @@ test('gait advances by traveled distance and stays frozen during event reactions
   fast.trigger('task-completed');
   fast.tick(1000);
   assert.equal(fast.snapshot.locomotionPhase, phase);
+});
+
+const cubicRope: GeckoRope = {
+  id: 'cubic',
+  start: { x: 100, y: 250 },
+  c1: { x: 200, y: 120 },
+  c2: { x: 400, y: 120 },
+  end: { x: 500, y: 250 },
+  sag: 0,
+};
+const tautRope: GeckoRope = { ...horizontalRope, sag: 0 };
+
+test('ropePointAt evaluates the exact cubic Bézier, straight segments and the sag term', () => {
+  const start = ropePointAt(cubicRope, 0);
+  const end = ropePointAt(cubicRope, 1);
+  const mid = ropePointAt(cubicRope, 0.5);
+  assert.ok(Math.abs(start.x - 100) < 1e-9 && Math.abs(start.y - 250) < 1e-9);
+  assert.ok(Math.abs(end.x - 500) < 1e-9 && Math.abs(end.y - 250) < 1e-9);
+  // B(0.5) = (start + 3·c1 + 3·c2 + end) / 8 for a cubic Bézier.
+  assert.ok(Math.abs(mid.x - (100 + 3 * 200 + 3 * 400 + 500) / 8) < 1e-9);
+  assert.ok(Math.abs(mid.y - (250 + 3 * 120 + 3 * 120 + 250) / 8) < 1e-9);
+  // A rope without control points stays a straight segment plus the default sag.
+  const straight = ropePointAt(horizontalRope, 0.5);
+  assert.ok(Math.abs(straight.x - 300) < 1e-9);
+  assert.ok(Math.abs(straight.y - (200 + GECKO_ROPE_SAG * 4 * 0.25)) < 1e-9);
+  // sag: 0 keeps taut Strata wires on the chord.
+  const taut = ropePointAt(tautRope, 0.5);
+  assert.ok(Math.abs(taut.y - 200) < 1e-9);
+  // Progress is clamped and the weight scales only the sag term.
+  assert.deepEqual(ropePointAt(cubicRope, -1), start);
+  assert.deepEqual(ropePointAt(cubicRope, 2), end);
+  const heavy = ropePointAt(horizontalRope, 0.5, 2);
+  assert.ok(Math.abs(heavy.y - (200 + GECKO_ROPE_SAG * 4 * 2 * 0.25)) < 1e-9);
+  // Only one control point falls back safely to the straight segment (no crash).
+  const halfCubic: GeckoRope = { ...cubicRope, c2: undefined };
+  assert.deepEqual(ropePointAt(halfCubic, 0.5), {
+    x: (cubicRope.start.x + cubicRope.end.x) / 2,
+    y: (cubicRope.start.y + cubicRope.end.y) / 2,
+  });
+});
+
+test('ropeTangentAt returns the analytic cubic derivative plus the sag slope', () => {
+  // B'(0) = 3·(c1 − start) and B'(1) = 3·(end − c2); sag: 0 adds nothing.
+  const t0 = ropeTangentAt(cubicRope, 0);
+  const t1 = ropeTangentAt(cubicRope, 1);
+  assert.ok(Math.abs(t0.x - 3 * (200 - 100)) < 1e-9);
+  assert.ok(Math.abs(t0.y - 3 * (120 - 250)) < 1e-9);
+  assert.ok(Math.abs(t1.x - 3 * (500 - 400)) < 1e-9);
+  assert.ok(Math.abs(t1.y - 3 * (250 - 120)) < 1e-9);
+  // The analytic tangent matches the numerical derivative of ropePointAt.
+  for (const t of [0.2, 0.5, 0.8]) {
+    const analytic = ropeTangentAt(cubicRope, t);
+    const h = 1e-4;
+    const before = ropePointAt(cubicRope, t - h);
+    const after = ropePointAt(cubicRope, t + h);
+    assert.ok(Math.abs(analytic.x - (after.x - before.x) / (2 * h)) < 1e-2);
+    assert.ok(Math.abs(analytic.y - (after.y - before.y) / (2 * h)) < 1e-2);
+  }
+  // A taut straight rope has a constant chord tangent; sag adds a vertical slope.
+  const a = ropeTangentAt(tautRope, 0.25);
+  const b = ropeTangentAt(tautRope, 0.75);
+  assert.ok(Math.abs(a.x - 400) < 1e-9 && Math.abs(a.y) < 1e-9);
+  assert.deepEqual(b, a);
+  const slack = ropeTangentAt(horizontalRope, 0.25);
+  assert.ok(Math.abs(slack.x - 400) < 1e-9);
+  assert.ok(Math.abs(slack.y - GECKO_ROPE_SAG * 4 * 0.5) < 1e-9);
+  // Only one control point falls back safely to the chord tangent.
+  const halfCubic: GeckoRope = { ...cubicRope, c2: undefined };
+  assert.deepEqual(ropeTangentAt(halfCubic, 0.5), { x: 400, y: 0 });
+});
+
+test('nearestRopePoint samples the curve to find the closest drop point', () => {
+  const mid = ropePointAt(cubicRope, 0.5);
+  const nearMid = nearestRopePoint(cubicRope, { x: mid.x + 1, y: mid.y + 1 });
+  assert.ok(nearMid.distance < 2);
+  assert.ok(Math.abs(nearMid.progress - 0.5) < 0.15);
+  const atStart = nearestRopePoint(cubicRope, { x: 100, y: 250 });
+  assert.ok(atStart.distance < 1e-9);
+  assert.equal(atStart.progress, 0);
+  const atEnd = nearestRopePoint(cubicRope, { x: 500, y: 250 });
+  assert.ok(atEnd.distance < 1e-9);
+  assert.equal(atEnd.progress, 1);
+  // A point far below the curve reports a real distance, not zero.
+  const far = nearestRopePoint(cubicRope, { x: 300, y: 600 });
+  assert.ok(far.distance > 300);
+  // Degenerate single-point ropes stay safe.
+  const point = { id: 'point', start: { x: 5, y: 5 }, end: { x: 5, y: 5 } };
+  const hit = nearestRopePoint(point, { x: 5, y: 5 });
+  assert.equal(hit.distance, 0);
+});
+
+test('setRopes keeps valid cubic ropes and drops degenerate or non-finite ones', () => {
+  const engine = makeEngine();
+  const brokenC1: GeckoRope = { ...cubicRope, id: 'broken', c1: { x: Number.NaN, y: 0 } };
+  const halfCubic: GeckoRope = { ...cubicRope, id: 'half', c2: undefined };
+  const brokenSag: GeckoRope = { ...cubicRope, id: 'sag', sag: Number.NaN };
+  const short: GeckoRope = { id: 'short', start: { x: 10, y: 10 }, end: { x: 20, y: 10 } };
+  engine.setRopes([brokenC1, halfCubic, brokenSag, short]);
+  assert.equal(engine.climbRope(), false);
+  engine.setRopes([cubicRope, tautRope]);
+  assert.equal(engine.climbRope('cubic'), true);
+  engine.tick(GECKO_ROPE_ENTRY_DURATION + 160);
+  assert.equal(engine.snapshot.animation, 'climb');
+  assertGripOnCubicRope(engine, cubicRope);
+});
+
+const assertGripOnCubicRope = (engine: GeckoEngine, rope: GeckoRope) => {
+  const state = engine.snapshot;
+  assert.notEqual(state.ropeProgress, null);
+  const point = ropePointAt(rope, state.ropeProgress!, state.ropeWeight);
+  assert.ok(Math.abs(state.x + 48 - point.x) <= 0.51);
+  assert.ok(Math.abs(state.y + 36 - point.y) <= 0.51);
+};
+
+test('search reactions run with their own durations and priorities', () => {
+  const engine = makeEngine();
+  assert.equal(GECKO_REACTION_DURATIONS['search-thinking'], 1800);
+  assert.equal(GECKO_REACTION_DURATIONS['search-found'], 1600);
+  assert.equal(GECKO_REACTION_DURATIONS['search-empty'], 1800);
+  engine.trigger('search-thinking');
+  assert.equal(engine.snapshot.mode, 'reacting');
+  assert.equal(engine.snapshot.animation, 'search-thinking');
+  engine.tick(GECKO_REACTION_DURATIONS['search-thinking']);
+  assert.equal(engine.snapshot.mode, 'home');
+  engine.trigger('search-found');
+  engine.tick(GECKO_REACTION_DURATIONS['search-found']);
+  assert.equal(engine.snapshot.mode, 'home');
+  engine.trigger('search-empty');
+  engine.tick(GECKO_REACTION_DURATIONS['search-empty']);
+  assert.equal(engine.snapshot.mode, 'home');
+  // found (70) preempts empty (35); the displaced reaction keeps playing after.
+  engine.trigger('search-empty');
+  engine.tick(300);
+  engine.trigger('search-found');
+  assert.equal(engine.snapshot.animation, 'search-found');
+  assert.equal(engine.snapshot.queueLength, 1);
+  engine.tick(GECKO_REACTION_DURATIONS['search-found']);
+  assert.equal(engine.snapshot.animation, 'search-empty');
+  engine.tick(GECKO_REACTION_DURATIONS['search-empty']);
+  assert.equal(engine.snapshot.mode, 'home');
 });

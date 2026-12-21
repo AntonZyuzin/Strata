@@ -21,6 +21,7 @@ import {
   type GeckoNode,
   type GeckoRope,
   type GeckoSnapshot,
+  nearestRopePoint,
 } from './geckoEngine';
 import {
   drawGecko,
@@ -52,6 +53,7 @@ export type GeckoHandle = {
   climbRope(id?: string): void;
   climbNode(id?: string): void;
   setNodes(nodes: readonly GeckoNode[]): void;
+  setRopes(ropes: readonly GeckoRope[]): void;
 };
 
 export type GeckoCompanionProps = {
@@ -67,6 +69,8 @@ export type GeckoCompanionProps = {
   hidden?: boolean;
   onStateChange?: (snapshot: GeckoSnapshot) => void;
   onRopeFrame?: (snapshot: GeckoSnapshot) => void;
+  /** A short click hands the anchor to the host instead of petting (e.g. smart search). */
+  onLaunch?: (anchor: { x: number; y: number }) => void;
   style?: CSSProperties;
   /** The gecko's accessible name: what a click, a double click and the keys do. */
   label?: string;
@@ -86,6 +90,7 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
     hidden = false,
     onStateChange,
     onRopeFrame,
+    onLaunch,
     style,
     label = 'Gecko. Click to pet, double-click to walk. Arrows move it, Escape sends it home.',
     hint = 'Pet · Double-click to walk · Drag to move',
@@ -104,11 +109,15 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
   if (!engineRef.current) engineRef.current = new GeckoEngine();
   const engine = engineRef.current;
   const nodesRef = useRef<readonly GeckoNode[]>(nodes ?? []);
+  const ropesRef = useRef<readonly GeckoRope[]>(ropes ?? []);
   const callback = useRef(onStateChange);
   callback.current = onStateChange;
   const ropeCallback = useRef(onRopeFrame);
   ropeCallback.current = onRopeFrame;
+  const launch = useRef(onLaunch);
+  launch.current = onLaunch;
   const clicks = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointer = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const motion = useRef(false);
@@ -118,9 +127,12 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
   pausedRef.current = paused;
 
   // Stable: it reads refs only, so the effects that call it do not restart.
+  // Clears both pending press timers: the single-click debounce and the hold-to-pet.
   const clearClick = useCallback(() => {
     if (clicks.current !== null) clearTimeout(clicks.current);
     clicks.current = null;
+    if (hold.current !== null) clearTimeout(hold.current);
+    hold.current = null;
   }, []);
 
   useEffect(() => {
@@ -156,6 +168,10 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
       setNodes: (surfaces) => {
         nodesRef.current = surfaces;
         engine.setNodes(surfaces);
+      },
+      setRopes: (surfaces) => {
+        ropesRef.current = surfaces;
+        engine.setRopes(surfaces);
       },
     }),
     [engine],
@@ -219,6 +235,7 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
   }, [engine, pixelScale]);
 
   useEffect(() => {
+    ropesRef.current = ropes ?? [];
     engine.setRopes(ropes ?? []);
   }, [engine, ropes]);
   useEffect(() => {
@@ -244,6 +261,11 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
     let transitionStart = -Infinity;
     let presentedAngle = engine.snapshot.motionAngle;
     let lastRopePaint = -Infinity;
+    // Steady-state canvas repaints are throttled to ~15 fps (HANDOFF.md §5);
+    // pose/animation/facing/mode/status changes still repaint immediately.
+    const PAINT_INTERVAL_MS = 66;
+    let lastPaint = -Infinity;
+    let lastVisual = '';
     const ease = (value: number) => {
       const t = Math.max(0, Math.min(1, value));
       return t * t * (3 - 2 * t);
@@ -289,36 +311,42 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
         const poseKey = `${bodyAnimation}:${renderVariant}:${state.sequenceId}`;
         if (lastPoseKey !== poseKey) transitionStart = now;
         lastPoseKey = poseKey;
-        drawGecko(
-          liveContext,
-          bodyAnimation,
-          motion.current ? 0 : (state.nodeElapsedMs ?? state.elapsedMs),
-          state.facing,
-          {
-            variant: renderVariant,
-            ropeAngle: state.ropeAngle,
-            gripPhase: state.gripPhase,
-            locomotionPhase: state.locomotionPhase,
-            motionAngle: presentedAngle,
-            tailHangProgress: state.tailHangProgress,
-            reducedMotion: motion.current,
-            renderScale: RENDER_SCALE,
-          },
-        );
-        context.setTransform(1, 0, 0, 1, 0, 0);
-        context.clearRect(0, 0, live.width, live.height);
-        context.imageSmoothingEnabled = false;
-        const t = motion.current ? 1 : Math.min(1, (now - transitionStart) / 180);
-        // One opaque connected pose: cross-fading unrelated poses duplicated limbs.
-        context.drawImage(live, 0, 0);
-        if (effectsContext)
-          drawGeckoEffects(effectsContext, state.animation, state.elapsedMs, {
-            variant: renderVariant,
-            facing: state.facing,
-            renderScale: RENDER_SCALE,
-            reducedMotion: motion.current,
-            intensity: t < 1 ? ease(t) : 1,
-          });
+        const visualKey = `${poseKey}|${state.animation}|${state.facing}|${state.mode}|${status}`;
+        const visualChanged = visualKey !== lastVisual;
+        if (visualChanged || now - lastPaint >= PAINT_INTERVAL_MS) {
+          lastVisual = visualKey;
+          lastPaint = now;
+          drawGecko(
+            liveContext,
+            bodyAnimation,
+            motion.current ? 0 : (state.nodeElapsedMs ?? state.elapsedMs),
+            state.facing,
+            {
+              variant: renderVariant,
+              ropeAngle: state.ropeAngle,
+              gripPhase: state.gripPhase,
+              locomotionPhase: state.locomotionPhase,
+              motionAngle: presentedAngle,
+              tailHangProgress: state.tailHangProgress,
+              reducedMotion: motion.current,
+              renderScale: RENDER_SCALE,
+            },
+          );
+          context.setTransform(1, 0, 0, 1, 0, 0);
+          context.clearRect(0, 0, live.width, live.height);
+          context.imageSmoothingEnabled = false;
+          const t = motion.current ? 1 : Math.min(1, (now - transitionStart) / 180);
+          // One opaque connected pose: cross-fading unrelated poses duplicated limbs.
+          context.drawImage(live, 0, 0);
+          if (effectsContext)
+            drawGeckoEffects(effectsContext, state.animation, state.elapsedMs, {
+              variant: renderVariant,
+              facing: state.facing,
+              renderScale: RENDER_SCALE,
+              reducedMotion: motion.current,
+              intensity: t < 1 ? ease(t) : 1,
+            });
+        }
         const stamp = `${state.ropeId}:${Math.round((state.ropeProgress ?? 0) * 1000)}:${state.ropeWeight}`;
         if (stamp !== lastRopeStamp && (now - lastRopePaint >= 32 || state.ropeId === null)) {
           lastRopeStamp = stamp;
@@ -382,6 +410,13 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
     const point = localPoint(event);
     pointer.current = { id: event.pointerId, ...point, moved: false };
     suppressClick.current = false;
+    clearClick();
+    // A hold without drag (350 ms) pets the gecko instead of launching anything.
+    hold.current = setTimeout(() => {
+      hold.current = null;
+      suppressClick.current = true;
+      if (!hiddenRef.current && !pausedRef.current && !document.hidden) engine.pet();
+    }, 350);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const move = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -404,29 +439,16 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
     const press = pointer.current;
     if (!press || press.id !== event.pointerId) return;
     pointer.current = null;
+    clearClick();
     if (press.moved) {
       engine.endDrag();
       suppressClick.current = true;
       const point = localPoint(event);
       let nearest: { id: string; distance: number } | null = null;
-      for (const rope of ropes ?? []) {
-        const dx = rope.end.x - rope.start.x;
-        const dy = rope.end.y - rope.start.y;
-        const lengthSquared = dx * dx + dy * dy;
-        if (lengthSquared < 1) continue;
-        const u = Math.max(
-          0,
-          Math.min(
-            1,
-            ((point.x - rope.start.x) * dx + (point.y - rope.start.y) * dy) / lengthSquared,
-          ),
-        );
-        const distance = Math.hypot(
-          point.x - rope.start.x - u * dx,
-          point.y - rope.start.y - u * dy,
-        );
-        if (distance <= 18 && (!nearest || distance < nearest.distance))
-          nearest = { id: rope.id, distance };
+      for (const rope of ropesRef.current) {
+        const hit = nearestRopePoint(rope, point);
+        if (hit.distance <= 22 && (!nearest || hit.distance < nearest.distance))
+          nearest = { id: rope.id, distance: hit.distance };
       }
       const node = nodesRef.current
         .map((surface) => ({
@@ -447,6 +469,22 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
     if (press.moved) engine.cancelDrag();
     pointer.current = null;
     suppressClick.current = true;
+    clearClick();
+  };
+
+  // A short click (or Enter/Space) hands the gecko's anchor to the host when
+  // it can launch something, and pets the gecko otherwise.
+  const activate = () => {
+    const onLaunchProp = launch.current;
+    if (onLaunchProp) {
+      const state = engine.snapshot;
+      onLaunchProp({
+        x: (state.renderX ?? state.x) + (SPRITE_WIDTH * pixelScale) / 2,
+        y: state.renderY ?? state.y,
+      });
+    } else if (!hiddenRef.current && !pausedRef.current && !document.hidden) {
+      engine.pet();
+    }
   };
 
   return (
@@ -481,18 +519,21 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
             return;
           }
           clearClick();
-          if (event.detail === 0) engine.pet();
+          if (event.detail === 0) activate();
           else if (event.detail === 1)
             clicks.current = setTimeout(() => {
-              if (!hiddenRef.current && !pausedRef.current && !document.hidden) engine.pet();
               clicks.current = null;
+              activate();
             }, 280);
         }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!paused) engine.pet();
+        }}
         onDoubleClick={() => {
-          if (!paused) {
-            clearClick();
-            engine.wander();
-          }
+          clearClick();
+          if (!paused) engine.wander();
         }}
         onKeyDown={(event) => {
           if (paused) return;

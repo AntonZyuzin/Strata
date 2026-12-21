@@ -7,7 +7,10 @@ export type GeckoEvent =
   | 'file-created'
   | 'task-completed'
   | 'nodes-linked'
-  | 'deadline-near';
+  | 'deadline-near'
+  | 'search-thinking'
+  | 'search-found'
+  | 'search-empty';
 
 export type GeckoMode =
   | 'home'
@@ -55,6 +58,21 @@ export interface GeckoRope {
   readonly id: string;
   readonly start: { readonly x: number; readonly y: number };
   readonly end: { readonly x: number; readonly y: number };
+  /** First cubic control point; without it (and `c2`) the rope is a straight segment. */
+  readonly c1?: { readonly x: number; readonly y: number } | undefined;
+  /** Second cubic control point. */
+  readonly c2?: { readonly x: number; readonly y: number } | undefined;
+  /** Vertical slack in CSS pixels; 0 for taut Strata wires. Defaults to GECKO_ROPE_SAG. */
+  readonly sag?: number | undefined;
+}
+
+/** A point on a rope curve plus how far the query point is from it. */
+export interface RopePointHit {
+  readonly x: number;
+  readonly y: number;
+  /** Curve parameter in [0, 1] of the closest sampled point. */
+  readonly progress: number;
+  readonly distance: number;
 }
 
 export interface GeckoSnapshot {
@@ -117,6 +135,9 @@ export const GECKO_REACTION_DURATIONS: Readonly<Record<GeckoEvent | 'pet', numbe
     'task-completed': 2400,
     'nodes-linked': 2400,
     'deadline-near': 2600,
+    'search-thinking': 1800,
+    'search-found': 1600,
+    'search-empty': 1800,
     pet: 1800,
   },
 );
@@ -126,7 +147,10 @@ const EVENT_PRIORITY: Record<GeckoEvent, number> = {
   'nodes-linked': 60,
   'project-created': 50,
   'task-created': 40,
+  'search-thinking': 45,
   'file-created': 30,
+  'search-found': 70,
+  'search-empty': 35,
   'deadline-near': 10,
 };
 
@@ -161,6 +185,125 @@ const smooth = (value: number) => {
 };
 const nonnegative = (value: number | undefined, fallback: number) =>
   value !== undefined && Number.isFinite(value) ? Math.max(0, value) : fallback;
+
+/**
+ * Point on a rope at `progress` in [0, 1]: the exact cubic Bézier through
+ * start/c1/c2/end when both control points are present, a straight segment
+ * otherwise, plus vertical slack `sag * 4 * weight * t * (1 - t)`.
+ */
+export function ropePointAt(
+  rope: GeckoRope,
+  progress: number,
+  weight = 1,
+): { x: number; y: number } {
+  const t = clamp(progress, 0, 1);
+  const point = rope.c1 && rope.c2 ? cubicAt(rope, t) : linearAt(rope, t);
+  const sag = (rope.sag ?? GECKO_ROPE_SAG) * 4 * weight * t * (1 - t);
+  return { x: point.x, y: point.y + sag };
+}
+
+/** Analytic derivative of `ropePointAt` with respect to `progress`, including slack. */
+export function ropeTangentAt(
+  rope: GeckoRope,
+  progress: number,
+  weight = 1,
+): { x: number; y: number } {
+  const t = clamp(progress, 0, 1);
+  const tangent = rope.c1 && rope.c2 ? cubicTangentAt(rope, t) : linearTangentAt(rope);
+  const sagSlope = (rope.sag ?? GECKO_ROPE_SAG) * 4 * weight * (1 - 2 * t);
+  return { x: tangent.x, y: tangent.y + sagSlope };
+}
+
+/** Closest sampled point on a rope curve to `point`, for drag-drop and climbing. */
+export function nearestRopePoint(
+  rope: GeckoRope,
+  point: { x: number; y: number },
+  samples = 24,
+): RopePointHit {
+  const count = Math.max(1, Math.floor(samples));
+  let bestX = 0;
+  let bestY = 0;
+  let bestProgress = 0;
+  let bestDistance = Infinity;
+  for (let index = 0; index <= count; index++) {
+    const progress = index / count;
+    const candidate = ropePointAt(rope, progress);
+    const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
+    if (distance < bestDistance) {
+      bestX = candidate.x;
+      bestY = candidate.y;
+      bestProgress = progress;
+      bestDistance = distance;
+    }
+  }
+  return { x: bestX, y: bestY, progress: bestProgress, distance: bestDistance };
+}
+
+/**
+ * Analytic projection of `point` onto the rope's start-end chord, in [0, 1].
+ * For straight ropes this is the exact closest-chord parameter; for curves it
+ * seeds local refinement without sampling error.
+ */
+export function ropeProjectionAt(rope: GeckoRope, point: { x: number; y: number }): number {
+  const dx = rope.end.x - rope.start.x;
+  const dy = rope.end.y - rope.start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared < 1) return 0;
+  return clamp(
+    ((point.x - rope.start.x) * dx + (point.y - rope.start.y) * dy) / lengthSquared,
+    0,
+    1,
+  );
+}
+
+function linearAt(rope: GeckoRope, t: number): Point {
+  return {
+    x: rope.start.x + (rope.end.x - rope.start.x) * t,
+    y: rope.start.y + (rope.end.y - rope.start.y) * t,
+  };
+}
+
+function linearTangentAt(rope: GeckoRope): Point {
+  return { x: rope.end.x - rope.start.x, y: rope.end.y - rope.start.y };
+}
+
+function cubicAt(rope: GeckoRope, t: number): Point {
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const c = 3 * u * t * t;
+  const d = t * t * t;
+  return {
+    x: a * rope.start.x + b * rope.c1!.x + c * rope.c2!.x + d * rope.end.x,
+    y: a * rope.start.y + b * rope.c1!.y + c * rope.c2!.y + d * rope.end.y,
+  };
+}
+
+function cubicTangentAt(rope: GeckoRope, t: number): Point {
+  const u = 1 - t;
+  return {
+    x:
+      3 * u * u * (rope.c1!.x - rope.start.x) +
+      6 * u * t * (rope.c2!.x - rope.c1!.x) +
+      3 * t * t * (rope.end.x - rope.c2!.x),
+    y:
+      3 * u * u * (rope.c1!.y - rope.start.y) +
+      6 * u * t * (rope.c2!.y - rope.c1!.y) +
+      3 * t * t * (rope.end.y - rope.c2!.y),
+  };
+}
+
+/** Sampled arc length of a rope curve between two progress values. */
+function ropeArcLength(rope: GeckoRope, from: number, to: number, samples = 16): number {
+  let length = 0;
+  let previous = ropePointAt(rope, from);
+  for (let index = 1; index <= samples; index++) {
+    const point = ropePointAt(rope, from + ((to - from) * index) / samples);
+    length += Math.hypot(point.x - previous.x, point.y - previous.y);
+    previous = point;
+  }
+  return length;
+}
 
 /**
  * Timer-free companion state machine. Call tick from your render loop and feed it
@@ -233,11 +376,9 @@ export class GeckoEngine {
     const rope = this.rope && this.ropes.get(this.rope.id);
     const weight = this.ropeWeight;
     const direction = this.rope && this.rope.to < this.rope.from ? -1 : 1;
-    const tangentX = rope ? (rope.end.x - rope.start.x) * direction : 0;
-    const tangentY =
-      rope && this.rope
-        ? (rope.end.y - rope.start.y + 48 * weight * (1 - 2 * this.rope.progress)) * direction
-        : 0;
+    const tangent = rope && this.rope ? ropeTangentAt(rope, this.rope.progress, weight) : undefined;
+    const tangentX = tangent ? tangent.x * direction : 0;
+    const tangentY = tangent ? tangent.y * direction : 0;
     return Object.freeze({
       x: Math.round(this.position.x),
       y: Math.round(this.position.y),
@@ -363,10 +504,20 @@ export class GeckoEngine {
         !rope.start ||
         !rope.end ||
         ![rope.start.x, rope.start.y, rope.end.x, rope.end.y].every(Number.isFinite) ||
-        Math.hypot(rope.end.x - rope.start.x, rope.end.y - rope.start.y) < 24
+        Math.hypot(rope.end.x - rope.start.x, rope.end.y - rope.start.y) < 24 ||
+        (rope.c1 !== undefined) !== (rope.c2 !== undefined) ||
+        (rope.c1 !== undefined && ![rope.c1.x, rope.c1.y].every(Number.isFinite)) ||
+        (rope.c2 !== undefined && ![rope.c2.x, rope.c2.y].every(Number.isFinite)) ||
+        (rope.sag !== undefined && !Number.isFinite(rope.sag))
       )
         continue;
-      next.set(rope.id, { id: rope.id, start: { ...rope.start }, end: { ...rope.end } });
+      next.set(rope.id, {
+        id: rope.id,
+        start: { ...rope.start },
+        end: { ...rope.end },
+        ...(rope.c1 && rope.c2 ? { c1: { ...rope.c1 }, c2: { ...rope.c2 } } : {}),
+        ...(rope.sag !== undefined ? { sag: rope.sag } : {}),
+      });
     }
     this.ropes = next;
     this.refreshRope();
@@ -436,31 +587,31 @@ export class GeckoEngine {
       x: this.position.x + this.spriteWidth / 2,
       y: this.position.y + this.spriteHeight / 2,
     };
-    let choice: { rope: GeckoRope; from: number; to: number; distance: number } | undefined;
+    let choice:
+      | { rope: GeckoRope; from: number; to: number; progress: number; distance: number }
+      | undefined;
     for (const rope of this.ropes.values()) {
       if (id !== undefined && rope.id !== id) continue;
       const interval = this.usableRopeInterval(rope);
       if (!interval) continue;
-      let distance = Infinity;
-      for (let index = 0; index <= 12; index++) {
-        const point = this.ropePoint(
-          rope,
-          interval.from + ((interval.to - interval.from) * index) / 12,
-        );
-        distance = Math.min(distance, Math.hypot(point.x - foot.x, point.y - foot.y));
-      }
-      if (!choice || distance < choice.distance) choice = { rope, ...interval, distance };
+      const hit = nearestRopePoint(rope, foot);
+      // Straight ropes keep the exact analytic chord projection; curves use the
+      // sampled nearest point, which refinement-free callers can polish further.
+      const progress = clamp(
+        rope.c1 && rope.c2 ? hit.progress : ropeProjectionAt(rope, foot),
+        interval.from,
+        interval.to,
+      );
+      const point = this.ropePoint(rope, progress);
+      const distance = Math.hypot(point.x - foot.x, point.y - foot.y);
+      if (!choice || distance < choice.distance)
+        choice = { rope, from: interval.from, to: interval.to, progress, distance };
     }
     if (!choice) return false;
     this.wake();
     this.detachNode();
     this.waypoints = [];
-    const dx = choice.rope.end.x - choice.rope.start.x;
-    const dy = choice.rope.end.y - choice.rope.start.y;
-    const projection =
-      ((foot.x - choice.rope.start.x) * dx + (foot.y - choice.rope.start.y) * dy) /
-      (dx * dx + dy * dy);
-    const from = clamp(projection, choice.from, choice.to);
+    const from = choice.progress;
     const to = from > (choice.from + choice.to) / 2 ? choice.from : choice.to;
     this.rope = {
       id: choice.rope.id,
@@ -994,13 +1145,7 @@ export class GeckoEngine {
   }
 
   private ropePoint(rope: GeckoRope, progress: number, weight = 1): Point {
-    return {
-      x: rope.start.x + (rope.end.x - rope.start.x) * progress,
-      y:
-        rope.start.y +
-        (rope.end.y - rope.start.y) * progress +
-        GECKO_ROPE_SAG * 4 * weight * progress * (1 - progress),
-    };
+    return ropePointAt(rope, progress, weight);
   }
 
   /** Find an interior segment where the body center can grip the rope in bounds. */
@@ -1025,11 +1170,7 @@ export class GeckoEngine {
     if (!best) return undefined;
     const from = Math.max(0.2, best.from);
     const to = Math.min(0.8, best.to);
-    if (
-      to - from < 0.12 ||
-      Math.hypot(rope.end.x - rope.start.x, rope.end.y - rope.start.y) * (to - from) < 24
-    )
-      return undefined;
+    if (to - from < 0.12 || ropeArcLength(rope, from, to) < 24) return undefined;
     return { from, to };
   }
 
@@ -1051,7 +1192,8 @@ export class GeckoEngine {
               Math.sin(progress * Math.PI) * 20,
           })
         : target;
-    this.facing = (rope.end.x - rope.start.x) * (this.rope.to - this.rope.from) >= 0 ? 1 : -1;
+    const tangent = ropeTangentAt(rope, this.rope.progress, this.ropeWeight);
+    this.facing = tangent.x * (this.rope.to - this.rope.from) >= 0 ? 1 : -1;
   }
 
   private refreshRope(): void {

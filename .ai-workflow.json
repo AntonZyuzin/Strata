@@ -2,6 +2,7 @@
   "project": "strata",
   "stack": "pnpm-monorepo+rust+tauri+wasm",
   "single_test_cmd": "pnpm --dir {pkg} exec vitest run {rel_tests}",
+  "format_cmd": "pnpm exec biome format --write {files}",
   "invariants_script": "scripts/ai/check-invariants.py",
   "i18n_dirs": [
     "packages/i18n/"

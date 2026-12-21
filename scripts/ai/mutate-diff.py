@@ -26,10 +26,12 @@ MUTATION_RULES: list[tuple[str, re.Pattern, str]] = [
     ("neq2_to_eq2", re.compile(r"!=(?!=)"), "=="),
     ("gte_to_gt", re.compile(r">="), ">"),
     ("lte_to_lt", re.compile(r"<="), "<"),
+    ("gt_to_lt", re.compile(r" > "), " < "),
+    ("lt_to_gt", re.compile(r" < "), " > "),
     ("and_to_or", re.compile(r"&&"), "||"),
     ("or_to_and", re.compile(r"\|\|"), "&&"),
-    ("true_to_false", re.compile(r"\btrue\b"), "false"),
-    ("false_to_true", re.compile(r"\bfalse\b"), "true"),
+    ("true_to_false", re.compile(r"(?<!['\"])\btrue\b(?!['\"])"), "false"),
+    ("false_to_true", re.compile(r"(?<!['\"])\bfalse\b(?!['\"])"), "true"),
 ]
 
 CODE_EXTS = {".ts", ".tsx", ".js", ".jsx", ".rs"}
@@ -93,12 +95,36 @@ def should_skip_line(line: str) -> bool:
         return True
     if "console." in s or "log." in s:
         return True
+    # Skip JSX attribute / prop lines (e.g. aria-modal="true", ref={box}, className="...")
+    if re.match(r"^[a-zA-Z0-9_\-]+\s*=\s*['\"{]", s) or s.startswith("<"):
+        return True
     return False
 
 
-def pick_mutants(repo: Path, changed: dict[str, list[int]], max_mutants: int) -> list[dict]:
+def imported_stems(repo: Path, test_files: list[str]) -> set[str]:
+    stems: set[str] = set()
+    for tf in test_files:
+        p = repo / tf
+        if not p.is_file():
+            continue
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"from\s+['\"]([^'\"]+)['\"]", txt):
+            target = m.group(1)
+            stem = Path(target).stem
+            if stem:
+                stems.add(stem)
+    return stems
+
+
+def pick_mutants(repo: Path, changed: dict[str, list[int]], max_mutants: int, test_files: list[str]) -> list[dict]:
+    stems = imported_stems(repo, test_files)
+    # Prioritize files actually imported by the touched test files
+    eligible_items = sorted(changed.items())
+    imported_items = [(r, lns) for r, lns in eligible_items if Path(r).stem in stems]
+    ordered = imported_items if imported_items else eligible_items
+
     mutants: list[dict] = []
-    for rel, line_nums in sorted(changed.items()):
+    for rel, line_nums in ordered:
         if is_test_file(rel):
             continue
         p = repo / rel
@@ -179,7 +205,7 @@ def main() -> int:
 
     changed = git_changed_lines(repo, args.base)
     test_files = find_test_files(repo, args.base, args.test)
-    mutants = pick_mutants(repo, changed, args.max_mutants)
+    mutants = pick_mutants(repo, changed, args.max_mutants, test_files)
 
     if not mutants or not test_files:
         res = {

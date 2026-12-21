@@ -6593,7 +6593,7 @@ test.describe('a workspace on the core', () => {
     await expect.poll(() => iconState(page, plan)).toMatchObject({ core: 'game-icons/lorc/owl' });
     await select(page, 'Карта');
     await page.keyboard.press('KeyZ');
-    await expect(palette.getByRole('textbox', { name: 'Найти иконку' })).toHaveAttribute(
+    await expect(palette.getByRole('combobox', { name: 'Найти иконку' })).toHaveAttribute(
       'title',
       /Ctrl\+Enter — для всего вида/,
     );

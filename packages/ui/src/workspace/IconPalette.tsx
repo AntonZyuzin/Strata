@@ -5,11 +5,13 @@ import {
   type CSSProperties,
   type DragEvent,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { activeOptionId, listboxId, optionId } from '../combobox';
 import type { IconName } from '../icons/Icon';
 import { pointerMoved } from '../pointer';
 import { loadSizes, saveSizes } from '../prefs';
@@ -257,6 +259,12 @@ export function IconPalette(props: {
 
   // The node's own icon is under the keys when the palette opens, once it is listed.
   const at = Math.max(0, key === null ? 0 : cells.findIndex((c) => c.value === key));
+  // The combobox ids (WCAG 4.1.2): the input controls the grid listbox, its
+  // `aria-activedescendant` names the active cell — none when the grid is
+  // empty, so it never dangles.
+  const ids = useId();
+  const listId = listboxId(ids);
+  const activeId = activeOptionId(ids, cells.length, at);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `at` — the cell moved
   useEffect(() => {
     grid.current?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest' });
@@ -337,6 +345,7 @@ export function IconPalette(props: {
     return (
       <div
         key={c.value}
+        id={optionId(ids, i)}
         role="option"
         tabIndex={-1}
         aria-selected={i === at}
@@ -415,6 +424,11 @@ export function IconPalette(props: {
               value={query}
               aria-label={t(locale, 'icons.query')}
               title={t(locale, 'icons.keys')}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={true}
+              aria-controls={listId}
+              aria-activedescendant={activeId}
               spellCheck={false}
               autoComplete="off"
               onChange={(e) => {
@@ -474,7 +488,13 @@ export function IconPalette(props: {
             ))}
           </fieldset>
         </div>
-        <div ref={grid} className="icon-grid" role="listbox" aria-label={t(locale, 'icons.grid')}>
+        <div
+          ref={grid}
+          id={listId}
+          className="icon-grid"
+          role="listbox"
+          aria-label={t(locale, 'icons.grid')}
+        >
           {groups.length > 1 ? (
             // The groups under their names; one group needs none (owner, 2026-10-24).
             groups.map((g, k) => {

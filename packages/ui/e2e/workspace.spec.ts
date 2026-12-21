@@ -1740,7 +1740,9 @@ for (const deviceScaleFactor of [1, 2]) {
       expect(await overflowing(page, '.command-palette'), `${locale} unavailable`).toEqual([]);
       const unavailable = await box(page, '.command-palette');
       await query.fill('Мельница');
-      await expect(empty).toContainText('Мельница');
+      const findRow = palette.locator('.tab-menu-row.is-current');
+      await expect(findRow).toHaveAttribute('role', 'option');
+      await expect(findRow).toContainText('Мельница');
       expect(await overflowing(page, '.command-palette'), `${locale} nothing`).toEqual([]);
       boxes.push({
         palette: frame,
@@ -1748,7 +1750,7 @@ for (const deviceScaleFactor of [1, 2]) {
         rows,
         unavailable,
         nothing: await box(page, '.command-palette'),
-        line: await box(page, '.command-palette .tab-menu-empty'),
+        line: await box(page, '.command-palette .tab-menu-row.is-current'),
       });
       await query.press('Escape');
       await expect(palette).toHaveCount(0);
@@ -5758,10 +5760,16 @@ test.describe('a workspace on the core', () => {
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
     await input.fill('Мельница');
-    // Its own line: not the Tab menu's «создать заметку».
-    await expect(palette.locator('.tab-menu-empty')).toHaveText(
-      'Нет команды «Мельница». Enter — найти ноду',
-    );
+    // Its own option: not the Tab menu's «создать заметку».
+    const findRow = palette.locator('.tab-menu-row.is-current');
+    await expect(findRow).toHaveAttribute('role', 'option');
+    await expect(findRow).toHaveAttribute('aria-selected', 'true');
+    await expect(findRow.locator('.tab-menu-label')).toHaveText('Найти ноду «Мельница»');
+    const findId = await findRow.getAttribute('id');
+    expect(findId).not.toBeNull();
+    await expect(input).toHaveAttribute('role', 'combobox');
+    await expect(input).toHaveAttribute('aria-expanded', 'true');
+    await expect(input).toHaveAttribute('aria-activedescendant', findId ?? '');
     await input.press('Enter');
     await expect(palette).toHaveCount(0);
     const find = page.locator('.find-menu');
@@ -5782,10 +5790,11 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
     await page.keyboard.press('Control+p');
     await input.fill('Дневник');
-    await expect(palette.locator('.tab-menu-empty')).toHaveText(
-      'Нет команды «Дневник». Enter — найти ноду',
+    await expect(palette.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText(
+      'Найти ноду «Дневник»',
     );
-    await input.press('Enter');
+    // The option is clickable, not only reachable by `Enter`.
+    await palette.locator('.tab-menu-row.is-current').click();
     const search = page.locator('.map-search');
     await expect(search.locator('input')).toBeFocused();
     await expect(search.locator('input')).toHaveValue('Дневник');

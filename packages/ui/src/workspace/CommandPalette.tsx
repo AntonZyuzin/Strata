@@ -1,6 +1,16 @@
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { SearchClient } from '@strata/search';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  activeOptionId,
+  activeOptionIndex,
+  handlePaletteKey,
+  listboxId,
+  optionId,
+  optionRowClass,
+  showsEmptyNote,
+  showsFindAction,
+} from '../combobox';
 import { pointerMoved } from '../pointer';
 import {
   COMMANDS,
@@ -190,12 +200,17 @@ export function CommandPalette(props: {
   }, [index]);
 
   const label = t(locale, 'cmd.title');
-  const said =
-    empty === 'nothing'
-      ? t(locale, 'cmd.nothing', { q: query.trim() })
-      : empty === 'unavailable'
-        ? t(locale, 'cmd.unavailable')
-        : null;
+  // The combobox ids (WCAG 4.1.2): the input controls the listbox, its
+  // `aria-activedescendant` names the active option — the find action's own
+  // id when no command matches.
+  const ids = useId();
+  const listId = listboxId(ids);
+  const findId = `${ids}-find`;
+  const findAction = showsFindAction(empty);
+  const findLabel = findAction ? t(locale, 'cmd.findNode', { q: query.trim() }) : null;
+  const said = showsEmptyNote(empty) ? t(locale, 'cmd.unavailable') : null;
+  const active = activeOptionIndex(rows.length, index);
+  const activeId = activeOptionId(ids, rows.length, index, findAction ? findId : undefined);
   return (
     <>
       <div className="menu-backdrop" onPointerDown={props.onClose} />
@@ -213,6 +228,11 @@ export function CommandPalette(props: {
             value={query}
             aria-label={label}
             title={`${label} · ${t(locale, 'cmd.keys')}`}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={true}
+            aria-controls={listId}
+            aria-activedescendant={activeId}
             spellCheck={false}
             autoComplete="off"
             // biome-ignore lint/a11y/noAutofocus: the palette opens on its key to be typed into
@@ -234,12 +254,12 @@ export function CommandPalette(props: {
             }}
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === 'Escape') props.onClose();
-              else if (e.key === 'Enter') run(index);
-              else if (e.key === 'ArrowDown') setIndex((i) => Math.min(rows.length - 1, i + 1));
-              else if (e.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
-              else return;
-              e.preventDefault();
+              const handled = handlePaletteKey(e.key, rows.length, index, {
+                close: props.onClose,
+                run: () => run(index),
+                setIndex,
+              });
+              if (handled) e.preventDefault();
             }}
           />
           <label
@@ -265,17 +285,33 @@ export function CommandPalette(props: {
             <span>{t(locale, 'cmd.all')}</span>
           </label>
         </div>
-        <div ref={list} className="tab-menu-list" role="listbox" aria-label={label}>
+        <div ref={list} id={listId} className="tab-menu-list" role="listbox" aria-label={label}>
           {said ? (
             <div className="tab-menu-empty" title={said}>
               {said}
             </div>
           ) : null}
+          {findLabel ? (
+            <div
+              id={findId}
+              role="option"
+              tabIndex={-1}
+              aria-selected={true}
+              className="tab-menu-row is-current"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                run(0);
+              }}
+            >
+              <span className="tab-menu-label" title={findLabel}>
+                {findLabel}
+              </span>
+              <span className="tab-menu-detail" />
+            </div>
+          ) : null}
           {rows.map((r, i) => {
             const title = titleOf(locale, r.command);
-            const cls = ['tab-menu-row'];
-            if (i === index) cls.push('is-current');
-            if (r.why) cls.push('is-unavailable');
+            const cls = optionRowClass(i, active, r.why);
             return [
               r.header ? (
                 <div key={`h:${r.header}`} className="tab-menu-header" role="presentation">
@@ -284,11 +320,12 @@ export function CommandPalette(props: {
               ) : null,
               <div
                 key={r.command.id}
+                id={optionId(ids, i)}
                 role="option"
                 tabIndex={-1}
-                aria-selected={i === index}
+                aria-selected={i === active}
                 aria-disabled={r.why ? true : undefined}
-                className={cls.join(' ')}
+                className={cls}
                 onPointerMove={(e) => {
                   if (moved(e)) setIndex(i);
                 }}

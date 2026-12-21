@@ -2,7 +2,8 @@ import type { Resolved, TreeItem } from '@strata/backend';
 import { glyphUrl } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import type { SearchContext } from '@strata/search';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { activeOptionId, activeOptionIndex, listboxId, optionId, pageDownIndex } from '../combobox';
 import { pointerMoved } from '../pointer';
 import {
   completePath,
@@ -179,6 +180,13 @@ export function TabMenu(props: {
     ],
   );
   const ready = paths ? answer !== null : query.trim() === '' || ranking?.query === query;
+  // The combobox ids (WCAG 4.1.2): the input controls the listbox, its
+  // `aria-activedescendant` names the active option — none when the list is
+  // empty, so it never dangles.
+  const ids = useId();
+  const listId = listboxId(ids);
+  const active = activeOptionIndex(items.length, index);
+  const activeId = activeOptionId(ids, items.length, index);
   /** The path's segment that named nothing. */
   const missing = paths ? missingSpan(query, answer) : undefined;
   const input = useRef<HTMLInputElement>(null);
@@ -290,7 +298,8 @@ export function TabMenu(props: {
         return;
       case 'PageDown':
         e.preventDefault();
-        setIndex((i) => Math.min(n - 1, i + 5));
+        // An empty list keeps its index (B4): `pageDownIndex` clamps to the last.
+        setIndex((i) => pageDownIndex(n, i, 5));
         return;
       case 'PageUp':
         e.preventDefault();
@@ -333,6 +342,11 @@ export function TabMenu(props: {
             value={query}
             aria-label={label}
             title={`${label} · ${t(locale, 'menu.findKeys')}`}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={true}
+            aria-controls={listId}
+            aria-activedescendant={activeId}
             spellCheck={false}
             autoComplete="off"
             readOnly={waiting !== null}
@@ -354,7 +368,7 @@ export function TabMenu(props: {
             {props.target}
           </div>
         ) : null}
-        <div className="tab-menu-list" role="listbox" aria-label={label}>
+        <div id={listId} className="tab-menu-list" role="listbox" aria-label={label}>
           {items.length === 0 && ready && query.trim() !== '' ? (
             <div className="tab-menu-empty">
               {missing
@@ -376,10 +390,11 @@ export function TabMenu(props: {
               ) : null,
               <div
                 key={item.id}
+                id={optionId(ids, i)}
                 role="option"
                 tabIndex={-1}
-                aria-selected={i === index}
-                className={i === index ? 'tab-menu-row is-current' : 'tab-menu-row'}
+                aria-selected={i === active}
+                className={i === active ? 'tab-menu-row is-current' : 'tab-menu-row'}
                 onPointerMove={(e) => {
                   if (moved(e)) setIndex(i);
                 }}

@@ -1,7 +1,7 @@
 import { type ImportItem } from '@strata/backend';
 import { describe, expect, it } from 'vitest';
 import { nextReportFocus } from './ImportReportWindow';
-import { keepsOverlayKeys, overlayOpenOf } from './WorkspaceScreen';
+import { keepsFocusFromCanvas, keepsOverlayKeys, overlayOpenOf } from './WorkspaceScreen';
 
 /** What the screen holds while nothing of it covers the canvas. */
 type ScreenState = Parameters<typeof overlayOpenOf>[0];
@@ -50,15 +50,38 @@ const closedScreen: ScreenState = {
   covered: false,
 };
 
+/** What the screen holds while only what `showIn` clears over the canvas is open (Д3). */
+const clearingScreen: Parameters<typeof keepsFocusFromCanvas>[0] = {
+  iconPick: null,
+  colorPick: null,
+  bgPick: null,
+  help: false,
+  finder: null,
+  palette: false,
+  removal: null,
+  emptying: null,
+  interrupted: null,
+  importReport: null,
+  ownPick: null,
+  boardFocus: false,
+  viewerFocus: false,
+  noteWaits: false,
+  covered: false,
+};
+
 describe('nextReportFocus', () => {
   it('moves to the next unfixed actionable line after the one fixed', () => {
     const items = report(skipped(), ghost(), skipped(), ghost(), ghostAlias(), ambiguous());
     expect(nextReportFocus(items, new Set([1]), 1)).toBe(3);
+    // An earlier line already fixed is skipped (Д2).
+    expect(nextReportFocus(items, new Set([1, 3]), 1)).toBe(4);
   });
 
   it('moves back to the nearest earlier line at the last one fixed', () => {
-    const items = report(ghost(), skipped(), skipped(), skipped(), ghost());
-    expect(nextReportFocus(items, new Set(), 4)).toBe(0);
+    // Two earlier actionable lines: the nearest one (2), not the first (0).
+    const items = report(ghost(), skipped(), ghost(), skipped(), ghost());
+    expect(nextReportFocus(items, new Set([4]), 4)).toBe(2);
+    expect(nextReportFocus(items, new Set([2, 4]), 4)).toBe(0);
   });
 
   it('asks for the close when nothing actionable is left', () => {
@@ -114,8 +137,22 @@ describe('keepsOverlayKeys', () => {
     expect(keepsOverlayKeys(true, true)).toBe(true);
   });
 
-  it('keeps them while the screen holds no overlay', () => {
+  it('keeps them off an inactive canvas even without an overlay', () => {
     expect(keepsOverlayKeys(false, false)).toBe(true);
     expect(keepsOverlayKeys(false, true)).toBe(true);
+  });
+});
+
+describe('keepsFocusFromCanvas', () => {
+  it('is false while only what showIn clears is open', () => {
+    expect(keepsFocusFromCanvas(clearingScreen)).toBe(false);
+  });
+
+  it('is true while the import report is open', () => {
+    expect(keepsFocusFromCanvas({ ...clearingScreen, importReport: {} })).toBe(true);
+  });
+
+  it('is true while the trash is being emptied', () => {
+    expect(keepsFocusFromCanvas({ ...clearingScreen, emptying: {} })).toBe(true);
   });
 });

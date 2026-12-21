@@ -442,6 +442,48 @@ export function keepsOverlayKeys(active: boolean, overlay: boolean): boolean {
   return !active || overlay;
 }
 
+/**
+ * The overlays a shown network does NOT close (Д3): `showIn` clears the menu,
+ * the name, the external list and the star map of the active canvas, but a
+ * pick, a dialog or a board's focus stays over it. While one is open the
+ * canvas must not take the focus.
+ */
+export function keepsFocusFromCanvas(state: {
+  iconPick: unknown;
+  colorPick: unknown;
+  bgPick: unknown;
+  help: boolean;
+  finder: unknown;
+  palette: boolean;
+  removal: unknown;
+  emptying: unknown;
+  interrupted: unknown;
+  importReport: unknown;
+  ownPick: unknown;
+  boardFocus: boolean;
+  viewerFocus: boolean;
+  noteWaits: boolean;
+  covered: boolean;
+}): boolean {
+  return (
+    state.iconPick !== null ||
+    state.colorPick !== null ||
+    state.bgPick !== null ||
+    state.help ||
+    state.finder !== null ||
+    state.palette ||
+    state.removal !== null ||
+    state.emptying !== null ||
+    state.interrupted !== null ||
+    state.importReport !== null ||
+    state.ownPick !== null ||
+    state.boardFocus ||
+    state.viewerFocus ||
+    state.noteWaits ||
+    state.covered
+  );
+}
+
 export function WorkspaceScreen(props: {
   locale: Locale;
   home: HomeBackend;
@@ -1553,8 +1595,11 @@ export function WorkspaceScreen(props: {
       ed.hoverCard = hoverCardRef.current;
       ed.minimap.open = minimapRef.current;
       // The keys are the active canvas's (ADR-0015); an overlay open when it
-      // arrives keeps its keys until it goes (Д3).
-      if (keepsOverlayKeys(active, overlayOpenRef.current)) ed.setOverlayOpen(true);
+      // arrives keeps its keys until it goes (Д3). A shown active canvas has
+      // its menu, name, external list and star map cleared below, so only the
+      // overlays it keeps can hold the keys; a quiet pane keeps them all.
+      if (keepsOverlayKeys(active, quiet ? overlayOpenRef.current : keepFocusRef.current))
+        ed.setOverlayOpen(true);
       p.editor = ed;
       // A step waits for the windows' edits: one that takes a window's node
       // to the trash finds its text written (06 §2.2).
@@ -1607,8 +1652,9 @@ export function WorkspaceScreen(props: {
       if (kept.length > 0) ed.selectNodes(kept);
       if (active && !quiet) {
         // Focus stays on the open overlay's control, never on a canvas it
-        // covers (Д3).
-        if (!overlayOpenRef.current) v.canvas.focus();
+        // covers (Д3). The menu, name, external list and star map are cleared
+        // above, so only an overlay a shown network keeps can hold the focus.
+        if (!keepFocusRef.current) v.canvas.focus();
         setDetails(null);
       }
       refreshTrash();
@@ -2349,6 +2395,27 @@ export function WorkspaceScreen(props: {
    *  renders, so it reads this, not the state of the render that made it. */
   const overlayOpenRef = useRef(false);
   overlayOpenRef.current = overlayOpen;
+  /** The overlays `showIn` leaves open over the canvas (Д3): while one is
+   *  open the shown canvas takes no focus, however `active` it becomes. */
+  const keepFocus = keepsFocusFromCanvas({
+    iconPick,
+    colorPick,
+    bgPick,
+    help,
+    finder,
+    palette,
+    removal,
+    emptying,
+    interrupted,
+    importReport,
+    ownPick,
+    boardFocus,
+    viewerFocus,
+    noteWaits,
+    covered,
+  });
+  const keepFocusRef = useRef(false);
+  keepFocusRef.current = keepFocus;
 
   useEffect(() => {
     // «Настройки» in front cover the canvas: its keys are off too (✅ Q-06-23).

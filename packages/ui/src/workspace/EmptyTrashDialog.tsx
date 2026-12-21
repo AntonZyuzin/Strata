@@ -7,7 +7,7 @@ import { Icon } from '../icons/Icon';
  * «Очистить корзину?» (06 §12.4): one concise line — how many nodes go for
  * good, what went inside a network with it counted too. The safe button is
  * the default and has the focus (07 §8.2): `Enter` on it, `Esc` and
- * «Отмена» take nothing; `Tab` goes round inside. Each line is one line in
+ * «Отмена» take nothing; `Tab` goes round inside. The one warning line fits
  * both languages, cut with its whole text in the tooltip.
  */
 export function EmptyTrashDialog(props: {

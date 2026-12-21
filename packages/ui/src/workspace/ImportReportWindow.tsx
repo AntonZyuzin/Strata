@@ -122,6 +122,7 @@ export function ImportReportWindow(props: {
   const prevDoneSize = useRef(props.done?.size ?? 0);
   /** The targets of an ambiguous link, in a menu at its button. */
   const [menu, setMenu] = useState<{
+    index: number;
     x: number;
     y: number;
     items: MenuEntry[];
@@ -145,6 +146,7 @@ export function ImportReportWindow(props: {
       void actions.targets(item).then(
         (t) =>
           setMenu({
+            index,
             x: at.left,
             y: at.bottom,
             name: item.link ?? '',
@@ -300,7 +302,17 @@ export function ImportReportWindow(props: {
           y={menu.y}
           label={t(locale, 'import.act.targets', { name: menu.name })}
           items={menu.items}
-          onClose={() => setMenu(null)}
+          // A closed menu gives the focus back to the line's button (Д3): it
+          // never drops to the document's body, and a refused or skipped pick
+          // leaves it where the user was.
+          onClose={() => {
+            const idx = menu.index;
+            setMenu(null);
+            const btn = box.current?.querySelector<HTMLButtonElement>(
+              `button[data-import-act="${idx}"]`,
+            );
+            (btn ?? close.current)?.focus();
+          }}
         />
       ) : null}
     </div>

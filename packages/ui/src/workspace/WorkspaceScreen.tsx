@@ -393,6 +393,55 @@ const GESTURE_HINTS: ReadonlySet<HintKey> = new Set<HintKey>([
   'proto.hint.marquee',
 ]);
 
+/**
+ * Anything that holds the keys over the canvas (Д3): a menu, a pick, a
+ * dialog, the star map, a board's focus. The values arrive as the screen
+ * holds them — `null` for a closed menu or pick, a boolean for a switch —
+ * so the rule reads as the component reads it.
+ */
+export function overlayOpenOf(state: {
+  menu: unknown;
+  iconPick: unknown;
+  colorPick: unknown;
+  bgPick: unknown;
+  help: boolean;
+  name: unknown;
+  finder: unknown;
+  palette: boolean;
+  modal: boolean;
+  view3d: string;
+  boardFocus: boolean;
+  viewerFocus: boolean;
+  noteWaits: boolean;
+  covered: boolean;
+}): boolean {
+  return (
+    state.menu !== null ||
+    state.iconPick !== null ||
+    state.colorPick !== null ||
+    state.bgPick !== null ||
+    state.help ||
+    state.name !== null ||
+    state.finder !== null ||
+    state.palette ||
+    state.modal ||
+    state.view3d !== '2d' ||
+    state.boardFocus ||
+    state.viewerFocus ||
+    state.noteWaits ||
+    state.covered
+  );
+}
+
+/**
+ * The canvas's keys (ADR-0015): an inactive canvas is never the one the keys
+ * work with, and one created between renders while an overlay is open takes
+ * its leave with it, until the overlay goes (Д3).
+ */
+export function keepsOverlayKeys(active: boolean, overlay: boolean): boolean {
+  return !active || overlay;
+}
+
 export function WorkspaceScreen(props: {
   locale: Locale;
   home: HomeBackend;
@@ -1503,8 +1552,9 @@ export function WorkspaceScreen(props: {
       ed.snap = snapRef.current;
       ed.hoverCard = hoverCardRef.current;
       ed.minimap.open = minimapRef.current;
-      // The keys are the active canvas's (ADR-0015).
-      if (!active) ed.setOverlayOpen(true);
+      // The keys are the active canvas's (ADR-0015); an overlay open when it
+      // arrives keeps its keys until it goes (Д3).
+      if (keepsOverlayKeys(active, overlayOpenRef.current)) ed.setOverlayOpen(true);
       p.editor = ed;
       // A step waits for the windows' edits: one that takes a window's node
       // to the trash finds its text written (06 §2.2).
@@ -1556,7 +1606,9 @@ export function WorkspaceScreen(props: {
       }
       if (kept.length > 0) ed.selectNodes(kept);
       if (active && !quiet) {
-        v.canvas.focus();
+        // Focus stays on the open overlay's control, never on a canvas it
+        // covers (Д3).
+        if (!overlayOpenRef.current) v.canvas.focus();
         setDetails(null);
       }
       refreshTrash();
@@ -2276,26 +2328,8 @@ export function WorkspaceScreen(props: {
     ownPick !== null;
   /** A note's window waits for its text: the keys are its own, not the canvas's (06 §13.1). */
   const noteWaits = note !== null && note.doc === null;
-
-  useEffect(() => {
-    // «Настройки» in front cover the canvas: its keys are off too (✅ Q-06-23).
-    editor.current?.setOverlayOpen(
-      menu !== null ||
-        iconPick !== null ||
-        colorPick !== null ||
-        bgPick !== null ||
-        help ||
-        name !== null ||
-        finder !== null ||
-        palette ||
-        modal ||
-        view3d !== '2d' ||
-        boardFocus ||
-        viewerFocus ||
-        noteWaits ||
-        covered,
-    );
-  }, [
+  /** Anything that holds the keys over the canvas (Д3). */
+  const overlayOpen = overlayOpenOf({
     menu,
     iconPick,
     colorPick,
@@ -2310,7 +2344,16 @@ export function WorkspaceScreen(props: {
     viewerFocus,
     noteWaits,
     covered,
-  ]);
+  });
+  /** The overlay state when a canvas is created (Д3): `showIn` runs between
+   *  renders, so it reads this, not the state of the render that made it. */
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = overlayOpen;
+
+  useEffect(() => {
+    // «Настройки» in front cover the canvas: its keys are off too (✅ Q-06-23).
+    editor.current?.setOverlayOpen(overlayOpen);
+  }, [overlayOpen]);
   // The window that waited went, or another note's took its place: what was
   // pasted into it goes too.
   const noteId = note?.id;

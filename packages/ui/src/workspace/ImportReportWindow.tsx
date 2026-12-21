@@ -10,6 +10,7 @@ import type { GlyphName } from '@strata/design-tokens';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
+import { keepTab } from '../focusTrap';
 import { Icon, type IconName } from '../icons/Icon';
 import { Glyph } from '../TabBar';
 
@@ -73,6 +74,26 @@ function actOf(item: ImportItem): Act | null {
 }
 
 /**
+ * Where focus goes once a line is fixed (Д2, 2026-12-14 review): the next
+ * unfixed actionable line after it, else the nearest earlier one, else
+ * `'close'` for the window's `×` — focus never drops to the document's body.
+ */
+export function nextReportFocus(
+  items: readonly ImportItem[],
+  done: ReadonlySet<number>,
+  fixedIndex: number,
+): number | 'close' {
+  const actionable = items.flatMap((item, idx) =>
+    actOf(item) !== null && !done.has(idx) ? [idx] : [],
+  );
+  return (
+    actionable.find((idx) => idx > fixedIndex) ??
+    actionable.findLast((idx) => idx < fixedIndex) ??
+    'close'
+  );
+}
+
+/**
  * The report of an import (13 §3.6, S1 step 7): what came in, then the
  * sections — ghosts, ambiguous links, unsupported syntax, changed names,
  * properties, canvases, skipped files. A line with a node goes to it (09
@@ -95,6 +116,10 @@ export function ImportReportWindow(props: {
   const { locale, report, actions } = props;
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus(), []);
+  const box = useRef<HTMLElement>(null);
+  /** The line fixed last: focus moves on from its place (Д2). */
+  const lastFixed = useRef<number | null>(null);
+  const prevDoneSize = useRef(props.done?.size ?? 0);
   /** The targets of an ambiguous link, in a menu at its button. */
   const [menu, setMenu] = useState<{
     x: number;
@@ -106,7 +131,12 @@ export function ImportReportWindow(props: {
     if (!actions) return;
     const failed = (e: unknown) => props.onFailed?.(e);
     // A line is ticked once its fix is in; a refusal leaves it as it was.
-    const fix = (p: Promise<void>) => void p.then(() => props.onDone?.(index), failed);
+    // The line fixed last is where focus moves on from (Д2).
+    const fix = (p: Promise<void>) =>
+      void p.then(() => {
+        lastFixed.current = index;
+        props.onDone?.(index);
+      }, failed);
     const kind = actOf(item);
     if (kind === 'create') fix(actions.create(item));
     if (kind === 'pick') fix(actions.pick(item));
@@ -128,16 +158,39 @@ export function ImportReportWindow(props: {
       );
     }
   };
+  // A fixed line leaves focus on the next unfixed actionable line after it,
+  // else on the nearest earlier one, else on the close `×` (Д2): focus never
+  // drops to the document's body while the report is open.
+  useEffect(() => {
+    const size = props.done?.size ?? 0;
+    if (size > prevDoneSize.current) {
+      const target = nextReportFocus(
+        report.items,
+        props.done ?? new Set<number>(),
+        lastFixed.current ?? -1,
+      );
+      const button =
+        target === 'close'
+          ? undefined
+          : box.current?.querySelector<HTMLButtonElement>(`button[data-import-act="${target}"]`);
+      if (button) button.focus();
+      else close.current?.focus();
+    }
+    prevDoneSize.current = size;
+  }, [props.done, report.items]);
   const title = t(locale, 'import.title');
   const counts = COUNTS.filter(([k]) => report.counts[k] > 0);
   return (
     <div className="dialog-backdrop">
       <section
+        ref={box}
         className="window import-report"
         role="dialog"
+        aria-modal="true"
         aria-labelledby="import-title"
         onKeyDown={(e) => {
           e.stopPropagation();
+          keepTab(e, box.current);
           if (e.key === 'Escape') props.onClose();
         }}
       >
@@ -224,6 +277,7 @@ export function ImportReportWindow(props: {
                         <button
                           type="button"
                           className="import-act"
+                          data-import-act={index}
                           title={t(locale, `import.act.${kind}Hint` as MessageKey, {
                             name: item.link ?? '',
                           })}

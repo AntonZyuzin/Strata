@@ -114,33 +114,23 @@ export interface CardRow {
   title?: string;
   /** «Внутри»: the kinds inside and how many of each, as icons with numbers. */
   kinds?: [NodeKind, number][];
-  /** The names past those of `value`: how many, on a plate «+N», and theirs in its tooltip. */
-  rest?: { n: number; names: string };
 }
 
 /**
- * How many names a row of inputs or outputs shows (08 §6.2); the rest are
- * «+N». Five did not fit the value's 32 ch even when short (☑ Q-08-18).
+ * «Входы» or «Выходы» (08 §6.2, ☑ Q-08-18): every neighbour's name in the
+ * value, cut with an ellipsis where it does not fit; past one neighbour the
+ * label carries the count. A node with no name is «Без имени».
  */
-export const CARD_NAMES = 3;
-/** How many of the rest the tooltip of «+N» names; past them, «…». */
-const REST_NAMES = 30;
-
-/**
- * «Входы» or «Выходы» (08 §6.2, ☑ Q-08-18): the first names in the value,
- * cut with an ellipsis where they do not fit; the rest counted on a plate
- * «+N», their names in its tooltip. A node with no name is «Без имени».
- */
-function namesRow(label: string, nodes: readonly { name: string }[], untitled: string): CardRow {
-  const names = nodes.map((n) => n.name || untitled);
-  const value = names.slice(0, CARD_NAMES).join(', ');
-  const rest = names.slice(CARD_NAMES);
-  if (rest.length === 0) return { label, value };
-  const told = rest.slice(0, REST_NAMES).join(', ');
+function namesRow(
+  label: string,
+  countLabel: string,
+  nodes: readonly { name: string }[],
+  untitled: string,
+): CardRow {
+  const value = nodes.map((n) => n.name || untitled).join(', ');
   return {
-    label,
+    label: nodes.length > 1 ? countLabel : label,
     value,
-    rest: { n: rest.length, names: rest.length > REST_NAMES ? `${told}, …` : told },
   };
 }
 
@@ -193,8 +183,21 @@ export function fullRows(
   if (more.keys.length > 0) rows.push({ label: L('map.card.key'), value: more.keys.join(', ') });
   // The ends of its wires by name, not by number (tester 2026-11-26, B1).
   const untitled = L('note.untitled');
-  if (d.inputs.length > 0) rows.push(namesRow(L('map.card.in'), d.inputs, untitled));
-  if (d.outputs.length > 0) rows.push(namesRow(L('map.card.out'), d.outputs, untitled));
+  if (d.inputs.length > 0) {
+    rows.push(
+      namesRow(L('map.card.in'), L('map.card.inCount', { n: d.inputs.length }), d.inputs, untitled),
+    );
+  }
+  if (d.outputs.length > 0) {
+    rows.push(
+      namesRow(
+        L('map.card.out'),
+        L('map.card.outCount', { n: d.outputs.length }),
+        d.outputs,
+        untitled,
+      ),
+    );
+  }
   const also = d.places.filter((p) => p !== primary).map((p) => pathLabel(p.path));
   if (also.length > 0) rows.push({ label: L('map.card.also'), value: also.join('; ') });
   return rows;
@@ -235,12 +238,6 @@ export function fullCard(
         part.append(icon(k), document.createTextNode(String(n)));
         dd.append(part);
       }
-    } else if (r.rest) {
-      // The names cut with an ellipsis, told in full by their tooltip; the
-      // plate «+N» after them keeps its width and names the rest.
-      const rest = el('span', 'map-card-rest', `+${r.rest.n}`);
-      rest.title = r.rest.names;
-      dd.append(el('span', 'map-card-names', r.value), rest);
     } else {
       dd.textContent = r.value;
     }

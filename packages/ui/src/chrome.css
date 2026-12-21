@@ -583,11 +583,15 @@ button:focus-visible {
   outline: var(--u) dashed var(--st-color-frame);
 }
 
+/* The chip rides the text line: 1lh resolves against the line-height it
+   inherits from .cm-content (never overridden here), and the global
+   box-sizing: border-box keeps the 1u border inward inside that 1lh. */
 .cm-st-embed-chip {
   display: inline-flex;
   align-items: center;
   gap: calc(2 * var(--u));
   max-width: 100%;
+  height: 1lh;
   padding: 0 calc(3 * var(--u));
   vertical-align: bottom;
   border: var(--u) solid var(--st-color-frame);
@@ -608,6 +612,8 @@ button:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* Centers the text inside the chip's 1lh - 2u inner height (07 §8.2). */
+  line-height: 1;
 }
 
 .cm-st-embed-ghost {
@@ -1256,7 +1262,9 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 
-.map-card-value:not(:has(.map-card-kind, .map-card-names)) {
+/* The value spans the whole column, ellipsised; the count rides its label
+   (08 §6.2). */
+.map-card-value:not(:has(.map-card-kind)) {
   display: block;
 }
 
@@ -1264,26 +1272,6 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: calc(2 * var(--u));
-}
-
-/* «Входы» and «Выходы» (08 §6.2): the names cut with an ellipsis, those
-   past them counted on a plate «+N» that keeps its width. */
-.map-card-value:has(.map-card-names) {
-  gap: calc(4 * var(--u));
-}
-
-.map-card-names {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.map-card-rest {
-  flex: none;
-  padding: 0 calc(3 * var(--u));
-  background: var(--st-color-surface-sunken);
-  color: var(--st-color-text-muted);
 }
 
 .proto-top {
@@ -1736,7 +1724,8 @@ button:focus-visible {
 
 /* The bubbles' size in this network (06 §4.2): the label's column as wide
    as the longest language has it, the choices one strip; the one the node
-   has stays pressed in, as in Windows 98 (07 §8.2). */
+   has stays selected with the lime fill of the segmented controls, one
+   selection style across the chrome (07 §8.2). */
 .icon-size {
   display: flex;
   align-items: center;
@@ -1777,9 +1766,22 @@ button:focus-visible {
   border-left: 0;
 }
 
-.icon-size-choice[aria-pressed="true"] {
-  background: var(--st-color-surface-sunken);
-  box-shadow: var(--st-bevel-sunken);
+/* The selected size keeps the lime selection fill on hover too, so
+   button:hover's #303035 never repaints it (07 §8.2). */
+.icon-size-choice[aria-pressed="true"],
+.icon-size-choice[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--st-color-selection-bg);
+  color: var(--st-color-selection-fg);
+  box-shadow: none;
+}
+
+.icon-size-choice[aria-pressed="true"]:active:not(:disabled) {
+  box-shadow: none;
+  padding-top: 0;
+}
+
+.icon-size-choice[aria-pressed="true"]:focus-visible {
+  box-shadow: 0 0 0 var(--u) var(--st-color-shadow);
 }
 
 /* The query and, beside it, the kind's icon that takes a preset back and
@@ -4420,8 +4422,8 @@ button.ws-path-step:active:not(:disabled) {
 
 /* The panel's foot, the trash (06 §12.4): «Корзина (N)» folds its rows;
    «Очистить корзину» stands on its line, flat as the bar's tools, its right
-   edge on the «Вернуть» buttons' and its middle on the line's. The button
-   scrolls with the rows. */
+   edge on the «Вернуть» icon buttons' and its middle on the line's. The
+   buttons scroll with the rows. */
 .layers-foot {
   position: relative;
   flex: none;
@@ -4442,26 +4444,34 @@ button.ws-path-step:active:not(:disabled) {
   color: var(--st-color-text-muted);
 }
 
-.layers-trash-empty {
-  position: absolute;
-  top: calc(3 * var(--u));
-  right: calc(16 * var(--u));
+/* The restore icon button shares the flat chrome of «Очистить корзину»
+   (06 §12.4). */
+.layers-trash-empty,
+.layers-trash-restore {
   border-color: transparent;
   box-shadow: none;
   background: transparent;
 }
 
-.layers-trash-empty:hover:not(:disabled) {
+.layers-trash-empty {
+  position: absolute;
+  top: calc(3 * var(--u));
+  right: calc(16 * var(--u));
+}
+
+.layers-trash-empty:hover:not(:disabled),
+.layers-trash-restore:hover:not(:disabled) {
   background: var(--st-color-surface-raised);
   border-color: var(--st-color-frame);
 }
 
+/* The row step matches .layer-row's 32u, the restore button centered in it. */
 .layers-trash li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: calc(4 * var(--u));
-  margin-top: calc(3 * var(--u));
+  min-height: calc(32 * var(--u));
 }
 
 .trash-name {

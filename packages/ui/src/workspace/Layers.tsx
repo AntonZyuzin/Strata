@@ -428,9 +428,12 @@ export function Layers(props: {
                   <span className="trash-name" title={item.name}>
                     {item.name || t(locale, 'note.untitled')}
                   </span>
-                  <button type="button" onClick={() => props.onRestore(item)}>
-                    {t(locale, 'ws.restore')}
-                  </button>
+                  <IconButton
+                    icon="undo"
+                    className="layers-trash-restore"
+                    label={t(locale, 'ws.restore')}
+                    onClick={() => props.onRestore(item)}
+                  />
                 </li>
               ))}
             </ul>

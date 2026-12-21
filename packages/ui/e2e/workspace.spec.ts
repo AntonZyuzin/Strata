@@ -2131,8 +2131,8 @@ for (const deviceScaleFactor of [1, 2]) {
     test.setTimeout(150_000);
     const boxes = [];
     const main = 'Сценарий финальной битвы с боссом';
-    // Seven neighbours of long names (B1): one input, six outputs — past the
-    // three names a row shows, «+3» (☑ Q-08-18).
+    // Seven neighbours of long names (B1): one input, six outputs — the count
+    // rides the label, every name in the value (☑ Q-08-18).
     const before = 'Раскадровка второго акта перед битвой';
     const after = [
       'Музыкальная тема финального сражения',
@@ -2161,24 +2161,28 @@ for (const deviceScaleFactor of [1, 2]) {
       await page.mouse.move(p.x, p.y);
       await page.keyboard.press('Shift+KeyI');
       const card = page.locator('.ws-info-card');
-      // The core gives them by name; the rest are named in the plate's tooltip.
-      await expect(card.locator('.map-card-rest')).toHaveText('+3');
-      await expect(card.locator('.map-card-rest')).toHaveAttribute(
+      // No «+N» plate: the count rides the label, every name in the value
+      // with the full list in its tooltip (08 §6.2, ☑ Q-08-18).
+      await expect(card.locator('.map-card-rest')).toHaveCount(0);
+      await expect(card.locator('.map-card-label').last()).toHaveText(
+        locale === 'ru-RU' ? 'Выходы · 6' : 'Outputs · 6',
+      );
+      await expect(card.locator('.map-card-value').last()).toHaveAttribute(
         'title',
-        [...after].sort().slice(3).join(', '),
+        [...after].sort().join(', '),
       );
       expect(await overflowing(page, '.ws-info-card'), `${locale} the card must fit`).toEqual([]);
       boxes.push({
         card: await box(page, '.ws-info-card'),
         title: await box(page, '.ws-info-card .map-card-title'),
         label: await box(page, '.ws-info-card .map-card-label:first-of-type'),
-        rest: await box(page, '.ws-info-card .map-card-rest'),
+        value: await box(page, '.ws-info-card .map-card-value:last-of-type'),
       });
       await card.locator('.window-close').click();
       await context.close();
     }
     const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
-    for (const part of ['card', 'title', 'label', 'rest'] as const) {
+    for (const part of ['card', 'title', 'label', 'value'] as const) {
       for (const k of ['x', 'y', 'width', 'height'] as const) {
         expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
       }
@@ -2679,6 +2683,11 @@ for (const deviceScaleFactor of [1, 2]) {
       expect(Math.abs(button.x + button.width - (restore.x + restore.width))).toBeLessThanOrEqual(
         0.5,
       );
+      // The restore button is a 24u icon button, as wide as «Очистить
+      // корзину», and the row steps 32u like .layer-row (06 §12.4).
+      expect(Math.abs(restore.width - button.width)).toBeLessThanOrEqual(0.5);
+      const trashRow = await box(page, '.layers-trash li');
+      expect(Math.abs(trashRow.height - 32)).toBeLessThanOrEqual(0.5);
       await page.locator('.layers-trash-empty').click();
       const dialog = page.locator('.empty-trash-dialog');
       await expect(dialog).toBeVisible();

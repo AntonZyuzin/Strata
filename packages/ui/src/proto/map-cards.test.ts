@@ -1,6 +1,6 @@
 import type { Linked, NodeDetails } from '@strata/backend';
 import { describe, expect, it } from 'vitest';
-import { CARD_NAMES, type CardRow, fullRows } from './map-cards';
+import { type CardRow, fullRows } from './map-cards';
 
 /** A note with nothing to say past its kind but what a test gives it. */
 function details(over: Partial<NodeDetails> = {}): NodeDetails {
@@ -30,40 +30,42 @@ const row = (all: CardRow[], label: string) => all.find((r) => r.label === label
 describe('the full card (08 §6.2, 06 §4.4)', () => {
   it('names the inputs and the outputs, each row only when there are some (☑ Q-08-18)', () => {
     const r = rows(details({ inputs: ends('Палитра'), outputs: ends('Звук', 'Свет') }));
+    // One neighbour: the plain label; several: the count rides in the label.
     expect(row(r, 'Входы')).toEqual({ label: 'Входы', value: 'Палитра' });
-    expect(row(r, 'Выходы')).toEqual({ label: 'Выходы', value: 'Звук, Свет' });
-    const en = rows(details({ outputs: ends('Sound') }), 'en');
-    expect(row(en, 'Outputs')?.value).toBe('Sound');
-    expect(row(en, 'Inputs')).toBeUndefined();
+    expect(row(r, 'Выходы · 2')).toEqual({ label: 'Выходы · 2', value: 'Звук, Свет' });
+    const en = rows(details({ outputs: ends('Sound'), inputs: ends('Palette') }), 'en');
+    expect(row(en, 'Inputs')).toEqual({ label: 'Inputs', value: 'Palette' });
+    expect(row(en, 'Outputs')).toEqual({ label: 'Outputs', value: 'Sound' });
+    const en2 = rows(details({ outputs: ends('Sound', 'Light') }), 'en');
+    expect(row(en2, 'Outputs · 2')).toEqual({ label: 'Outputs · 2', value: 'Sound, Light' });
     // No number of wires anywhere, «← N · → M» is gone.
     expect(r.some((x) => /[←→]/.test(x.value))).toBe(false);
   });
 
-  it('shows at most three names; the rest are «+N», named in its tooltip', () => {
+  it('counts every name in the label, no «+N» plate (☑ Q-08-18)', () => {
     const names = Array.from({ length: 6 }, (_, i) => `Нода ${i + 1}`);
-    const out = row(rows(details({ outputs: ends(...names) })), 'Выходы');
-    expect(CARD_NAMES).toBe(3);
-    expect(out?.value).toBe('Нода 1, Нода 2, Нода 3');
-    expect(out?.rest).toEqual({ n: 3, names: 'Нода 4, Нода 5, Нода 6' });
-    // Exactly three: no plate.
-    const three = row(rows(details({ inputs: ends(...names.slice(0, 3)) })), 'Входы');
-    expect(three).toEqual({ label: 'Входы', value: 'Нода 1, Нода 2, Нода 3' });
+    const all = 'Нода 1, Нода 2, Нода 3, Нода 4, Нода 5, Нода 6';
+    const out = row(rows(details({ outputs: ends(...names) })), 'Выходы · 6');
+    expect(out).toEqual({ label: 'Выходы · 6', value: all });
+    const en = rows(details({ outputs: ends(...names) }), 'en');
+    expect(row(en, 'Outputs · 6')).toEqual({ label: 'Outputs · 6', value: all });
   });
 
-  it('names thirty of the rest in the tooltip, then «…»', () => {
-    const names = Array.from({ length: CARD_NAMES + 40 }, (_, i) => `N${i + 1}`);
-    const rest = row(rows(details({ inputs: ends(...names) })), 'Входы')?.rest;
-    expect(rest?.n).toBe(40);
-    expect(rest?.names.split(', ')).toHaveLength(31);
-    expect(rest?.names.startsWith('N4, N5, ')).toBe(true);
-    expect(rest?.names.endsWith('N33, …')).toBe(true);
+  it('keeps all forty names in the value, the count in the label', () => {
+    const names = Array.from({ length: 40 }, (_, i) => `N${i + 1}`);
+    const inRow = row(rows(details({ inputs: ends(...names) })), 'Входы · 40');
+    expect(inRow?.value.split(', ')).toHaveLength(40);
+    expect(inRow?.value.startsWith('N1, N2, ')).toBe(true);
+    expect(inRow?.value.endsWith(', N40')).toBe(true);
   });
 
   it('says «Без имени» for a node with no name', () => {
-    const r = rows(details({ inputs: ends('', 'Палитра') }));
-    expect(row(r, 'Входы')?.value).toBe('Без имени, Палитра');
+    const one = row(rows(details({ inputs: ends('') })), 'Входы');
+    expect(one).toEqual({ label: 'Входы', value: 'Без имени' });
     const en = rows(details({ inputs: ends('') }), 'en');
-    expect(row(en, 'Inputs')?.value).toBe('Untitled');
+    expect(row(en, 'Inputs')).toEqual({ label: 'Inputs', value: 'Untitled' });
+    const two = row(rows(details({ inputs: ends('', 'Палитра') })), 'Входы · 2');
+    expect(two).toEqual({ label: 'Входы · 2', value: 'Без имени, Палитра' });
   });
 
   it('a node without wires has neither row', () => {

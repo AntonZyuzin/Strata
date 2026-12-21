@@ -1,0 +1,47 @@
+{
+  "project": "strata",
+  "stack": "pnpm-monorepo+rust+tauri+wasm",
+  "single_test_cmd": "pnpm --dir {pkg} exec vitest run {rel_tests}",
+  "invariants_script": "scripts/ai/check-invariants.py",
+  "i18n_dirs": [
+    "packages/i18n/"
+  ],
+  "check_cyrillic_tsx": true,
+  "risk_paths": [
+    "crates/strata-core/",
+    "crates/strata-core-wasm/",
+    "crates/strata-layout/",
+    "crates/strata-desktop/",
+    "packages/backend/src/sync.ts",
+    "packages/canvas/",
+    "corpus/"
+  ],
+  "graph_notes": [
+    "WASM boundary (crates/strata-*-wasm -> packages/*/pkg) and Tauri invoke() IPC are not linked by static call graph; use rg for Rust<->TS hops.",
+    "Run `pnpm wasm` before `pnpm typecheck` whenever any `crates/*-wasm` file changed."
+  ],
+  "gates": [
+    {
+      "name": "lint",
+      "cmd": "pnpm exec biome check packages crates",
+      "timeout": 120
+    },
+    {
+      "name": "typecheck",
+      "cmd": "pnpm typecheck",
+      "timeout": 180
+    },
+    {
+      "name": "tests",
+      "cmd": "pnpm test",
+      "timeout": 240
+    },
+    {
+      "name": "rust",
+      "cmd": "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test",
+      "only_if_paths": ["crates/", "Cargo.toml", "Cargo.lock"],
+      "slow": true,
+      "timeout": 420
+    }
+  ]
+}

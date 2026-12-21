@@ -14,6 +14,8 @@
     "test": "pnpm -r test",
     "lint": "biome check .",
     "format": "biome format --write .",
+    "check:gates": "python3 scripts/ai/run-gates.py",
+    "map:lint": "python3 scripts/ai/map-lint.py",
     "desktop:dev": "pnpm --dir crates/strata-desktop exec tauri dev",
     "desktop:build": "pnpm --dir crates/strata-desktop exec tauri build"
   },

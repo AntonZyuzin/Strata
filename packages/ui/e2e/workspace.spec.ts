@@ -3296,10 +3296,7 @@ test.describe('a workspace on the core', () => {
     const dialog = page.getByRole('alertdialog', { name: 'Очистить корзину?' });
     const cancel = dialog.getByRole('button', { name: 'Отмена', exact: true });
     const confirm = dialog.getByRole('button', { name: 'Очистить', exact: true });
-    await expect(dialog.locator('.empty-trash-line')).toHaveText([
-      '1 нода удалится навсегда',
-      'Это не отменить',
-    ]);
+    await expect(dialog.locator('.empty-trash-line')).toHaveText(['1 нода удалится навсегда']);
     await expect(cancel).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);

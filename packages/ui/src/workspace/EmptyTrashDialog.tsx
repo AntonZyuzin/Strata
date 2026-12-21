@@ -4,11 +4,11 @@ import { keepTab } from '../focusTrap';
 import { Icon } from '../icons/Icon';
 
 /**
- * «Очистить корзину?» (06 §12.4): how many nodes go for good — what went
- * inside a network with it counted too — and that it cannot be undone. The
- * safe button is the default and has the focus (07 §8.2): `Enter` on it,
- * `Esc` and «Отмена» take nothing; `Tab` goes round inside. Each line is
- * one line in both languages, cut with its whole text in the tooltip.
+ * «Очистить корзину?» (06 §12.4): one concise line — how many nodes go for
+ * good, what went inside a network with it counted too. The safe button is
+ * the default and has the focus (07 §8.2): `Enter` on it, `Esc` and
+ * «Отмена» take nothing; `Tab` goes round inside. Each line is one line in
+ * both languages, cut with its whole text in the tooltip.
  */
 export function EmptyTrashDialog(props: {
   locale: Locale;
@@ -23,7 +23,6 @@ export function EmptyTrashDialog(props: {
   useEffect(() => cancel.current?.focus(), []);
   const title = t(locale, 'ws.emptyTrashAsk');
   const count = t(locale, 'ws.emptyTrashText', { n: props.count });
-  const final = t(locale, 'ws.emptyTrashFinal');
   return (
     <div className="dialog-backdrop">
       <section
@@ -48,9 +47,6 @@ export function EmptyTrashDialog(props: {
           <div id="empty-trash-text">
             <p className="dialog-text empty-trash-line" title={count}>
               {count}
-            </p>
-            <p className="dialog-text empty-trash-line" title={final}>
-              {final}
             </p>
           </div>
           <div className="dialog-actions">

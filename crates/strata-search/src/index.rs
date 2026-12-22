@@ -1,7 +1,7 @@
 //! The names of a workspace and their ranking (09 §2.5–2.6).
 
 use crate::find::Find;
-use crate::norm::{initials, norm, switch_layout};
+use crate::norm::{initials, norm, other_layout};
 use crate::stage::{Asked, prefix_distance, score, stage_of, typo_stage, typos_allowed};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -88,12 +88,12 @@ pub struct Visit {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase")]
 pub enum Scope {
-    /// The whole workspace (`Ctrl+O`).
+    /// The whole workspace.
     #[default]
     All,
-    /// The nodes placed in a network: those of the canvas (`Ctrl+F`, the Tab menu).
+    /// The nodes placed in a network: those of the canvas.
     In { net: String },
-    /// Everything under a node, at any depth (`Ctrl+F` with «поддерево», the star map's cluster).
+    /// Everything under a node, at any depth.
     Under { net: String },
 }
 
@@ -284,7 +284,7 @@ impl Index {
     pub fn query(&self, query: &str, ctx: &Context) -> Vec<u32> {
         let inside = self.scope(&ctx.scope);
         let direct = norm(query);
-        let other = norm(&switch_layout(query));
+        let other = other_layout(query);
         let mut best: Fast<u32, i32> = Fast::default();
         for (q, offset) in [(&direct, 0), (&other, -20)] {
             if q.is_empty() || (offset != 0 && *q == direct) {
@@ -562,7 +562,8 @@ impl Index {
 }
 
 /// A short list ranked by the stage and the length only (§2.5 without the
-/// node's signals): the kinds and templates of the Tab menu. Indices into
+/// node's signals): the commands, kinds and templates of the search window.
+/// Indices into
 /// `names` with their scores, best first; 1000 is the name exactly.
 pub fn rank_names(query: &str, names: &[String], limit: usize) -> Vec<(u32, i32)> {
     let asked = query.chars().count();

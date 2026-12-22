@@ -1057,11 +1057,11 @@ async function connect(page: Page, from: string, to: string) {
   }, ends);
 }
 
-/** «История изменений» opened from the palette by its name in the page's language. */
+/** «История изменений» opened by `Ctrl+P` and its name in the page's language. */
 async function openHistory(page: Page, name: string) {
   await page.keyboard.press('Control+p');
   await page.keyboard.type(name);
-  await expect(page.locator('.command-palette .tab-menu-row.is-current')).toContainText(name);
+  await expect(page.locator('.search-window .tab-menu-row.is-current')).toContainText(name);
   await page.keyboard.press('Enter');
   await expect(page.locator('.history-window [role="option"]').first()).toBeVisible();
 }
@@ -1543,19 +1543,19 @@ test.describe('the welcome window', () => {
   // A first start in Russian: nothing said to the welcome yet.
   test.use({ locale: 'ru-RU', storageState: { cookies: [], origins: [] } });
 
-  test('greets each start until told not to; «Все клавиши…», «Настройки» and the palette reach it (06 §17.2)', async ({
+  test('greets each start until told not to; «Все клавиши…», «Настройки» and its command reach it (06 §17.2)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
     await page.goto('/?plain');
     const welcome = page.locator('.welcome-window');
     await expect(welcome.locator('h1')).toHaveText('Добро пожаловать в Gexogon');
-    // One window finds and creates (☑ Q-09-11): one row for `Tab`, `Ctrl+O` and the double click.
-    await expect(welcome.locator('.help-row dt').first()).toHaveText('Найти или создать');
-    await expect(welcome.locator('.help-row dd').first()).toHaveText(
-      /^Tab · (Ctrl|⌘)\+O · двойной клик по пустому$/,
-    );
-    await expect(welcome.getByText('Перейти к ноде', { exact: true })).toHaveCount(0);
+    // One window creates and finds: a row for the keys of each.
+    const step = (name: string) =>
+      welcome.locator('.help-row', { has: page.getByText(name, { exact: true }) }).locator('dd');
+    await expect(welcome.locator('.help-row dt').first()).toHaveText('Создать ноду');
+    await expect(step('Создать ноду')).toHaveText('Tab · двойной клик по пустому');
+    await expect(step('Поиск')).toHaveText(/^(Ctrl|⌘)\+F · (Ctrl|⌘)\+O · (Ctrl|⌘)\+P$/);
     await expect(welcome.getByText('К ближайшей ноде', { exact: true })).toBeVisible();
     await expect(welcome.getByRole('button', { name: 'Начать' })).toBeFocused();
     // «Все клавиши…»: the whole table over it; Esc closes the table only.
@@ -1587,11 +1587,11 @@ test.describe('the welcome window', () => {
     await page.reload();
     await expect(welcome).toBeVisible();
     await welcome.getByRole('button', { name: 'Начать' }).click();
-    // In a workspace: the palette opens it, and the canvas keeps no keys under it.
+    // In a workspace: its command opens it, and the canvas keeps no keys under it.
     await createWorkspace(page, 'Приветствие');
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('приветствие');
+    await page.locator('.search-window input').fill('приветствие');
     await page.keyboard.press('Enter');
     await expect(welcome).toBeVisible();
     await expect(welcome.getByRole('button', { name: 'Начать' })).toBeFocused();
@@ -1656,115 +1656,112 @@ for (const deviceScaleFactor of [1, 2]) {
   });
 }
 
-for (const deviceScaleFactor of [1, 2]) {
-  test(`the star map's search keeps its size in RU and EN @${deviceScaleFactor}x (08 §10)`, async ({
+for (const { viewport, deviceScaleFactor } of LAYOUTS.filter(
+  (l) => l.deviceScaleFactor % 1 === 0,
+)) {
+  test(`the search window stands in the middle and keeps its frame, whatever it shows, in RU and EN at ${viewport.width}×${viewport.height} @${deviceScaleFactor}x (09 §3)`, async ({
     browser,
-  }) => {
-    test.setTimeout(90_000);
-    const boxes = [];
-    for (const locale of ['ru-RU', 'en-US'] as const) {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor,
-        locale,
-      });
+  }, info) => {
+    test.setTimeout(120_000);
+    type Frame = Awaited<ReturnType<typeof box>>;
+    const sides: Record<string, Frame>[] = [];
+    for (const [locale, folder] of [
+      ['ru-RU', 'Папка'],
+      ['en-US', 'Folder'],
+    ] as const) {
+      const context = await browser.newContext({ viewport, deviceScaleFactor, locale });
       const page = await context.newPage();
       await page.goto('/?plain');
-      await createWorkspace(page, 'Карта');
-      await createNode(page, 640, 400, 'Звезда с очень длинным именем для проверки');
+      await createWorkspace(page, 'Поиск');
+      await diveInto(page, folder, 'Уровни, локации и всё, что между ними');
+      const mid = { x: viewport.width * 0.6, y: viewport.height * 0.5 };
+      await createNode(page, mid.x, mid.y, 'Мельница за туманным лесом у самой реки');
       await settled(page);
-      await page.locator('.tabbar-tools [aria-pressed]').click();
+      const win = page.locator('.search-window');
+      const input = win.locator('input');
+      const frames: Record<string, Frame> = {};
+      /** The window in this state: its text whole, itself on the screen. */
+      const seen = async (state: string) => {
+        expect(await overflowing(page, '.search-window'), `${locale} ${state}`).toEqual([]);
+        const b = await box(page, '.search-window');
+        expect(b.y + b.height, `${locale} ${state}`).toBeLessThanOrEqual(viewport.height);
+        frames[state] = b;
+        await win.screenshot({ path: info.outputPath(`${locale}-${state}.png`) });
+      };
+      await page.keyboard.press('Control+f');
+      await expect(input).toBeFocused();
+      await seen('nodes');
+      await input.fill('мельн');
+      // The node, then the note one would make of the query.
+      await expect(win.locator('.tab-menu-row')).toHaveCount(2);
+      await expect(win.locator('.tab-menu-header')).toHaveCount(2);
+      await seen('found');
+      // `Ctrl+P` in the same window; «удалить» needs a node chosen: grey, with the reason.
+      await page.keyboard.press('Control+p');
+      await input.fill('');
+      await expect(win.locator('.tab-menu-header').first()).toBeVisible();
+      await seen('commands');
+      await input.fill('удалить');
+      await expect(win.locator('.tab-menu-row.is-unavailable').first()).toBeVisible();
+      await seen('grey');
+      await input.fill('/');
+      await expect(win.locator('.tab-menu-row')).toHaveCount(1);
+      await seen('path');
+      await input.press('Escape');
+      await expect(win).toHaveCount(0);
+      await page.mouse.move(mid.x, mid.y);
+      await page.keyboard.press('Tab');
+      await expect(win.locator('.tab-menu-row')).toHaveCount(7);
+      await seen('create');
+      // The note just made stays chosen: the line says a wire goes from it, the
+      // row of another node that `Enter` ties it (06 §5.3).
+      await input.fill('Звук');
+      await input.press('Enter');
+      await expect(win).toHaveCount(0);
+      await page.keyboard.press('Tab');
+      await input.fill('мельн');
+      await expect(win.locator('.tab-menu-row')).toHaveCount(2);
+      await input.press('ArrowDown');
+      await expect(win.locator('.tab-menu-target')).toBeVisible();
+      await expect(win.locator('.tab-menu-row.is-current button')).toHaveCount(2);
+      await seen('wire');
+      await input.press('Escape');
+      // On the star map the same window (08 §6.1).
+      await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+      await page.keyboard.press('KeyM');
       await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', {
         timeout: 30_000,
       });
-      await page.keyboard.press('Control+o');
-      await page.locator('.map-search input').fill('Звезда');
-      await expect(page.locator('.map-search .tab-menu-row')).toHaveCount(1);
-      expect(await overflowing(page, '.map-search'), `${locale} text must fit`).toEqual([]);
-      boxes.push({
-        window: await box(page, '.map-search'),
-        row: await box(page, '.map-search .tab-menu-row'),
-      });
+      await page.keyboard.press('Control+f');
+      await input.fill('мельнциа');
+      await expect(win.locator('.tab-menu-row')).toHaveCount(1);
+      await seen('map');
+      await input.fill('ъъъъъъ');
+      await expect(win.locator('.tab-menu-empty')).toBeVisible();
+      await seen('nothing');
+      sides.push(frames);
       await context.close();
     }
-    const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
-    for (const part of ['window', 'row'] as const) {
+    const [ru, en] = sides as [Record<string, Frame>, Record<string, Frame>];
+    const first = ru.nodes as Frame;
+    expect(Math.abs(first.x + first.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1);
+    for (const [state, a] of Object.entries(ru)) {
+      const b = en[state] as Frame;
       for (const k of ['x', 'y', 'width', 'height'] as const) {
-        expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
+        expect(
+          Math.abs(b[k] - a[k]),
+          `${state} ${k}: RU ${a[k]} vs EN ${b[k]}`,
+        ).toBeLessThanOrEqual(0.5);
+      }
+      // Only its foot moves: the field stays where one types.
+      for (const k of ['x', 'y', 'width'] as const) {
+        expect(Math.abs(a[k] - first[k]), `${state} ${k}`).toBeLessThanOrEqual(0.5);
       }
     }
   });
 }
 
 for (const deviceScaleFactor of [1, 2]) {
-  test(`the command palette keeps its size in RU and EN @${deviceScaleFactor}x (09 §3.5)`, async ({
-    browser,
-  }) => {
-    test.setTimeout(60_000);
-    const boxes = [];
-    for (const locale of ['ru-RU', 'en-US'] as const) {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor,
-        locale,
-      });
-      const page = await context.newPage();
-      await page.goto('/?plain');
-      await createWorkspace(page, 'Команды');
-      await createNode(page, 640, 400, 'Мельница');
-      await select(page, 'Мельница');
-      await page.keyboard.press('Control+p');
-      const palette = page.locator('.command-palette');
-      await expect(palette).toBeVisible();
-      await expect(palette.locator('.palette-query')).toBeFocused();
-      expect(await overflowing(page, '.command-palette'), `${locale} the palette must fit`).toEqual(
-        [],
-      );
-      const rows = await palette.locator('.tab-menu-row').count();
-      const frame = await box(page, '.command-palette');
-      const row = await box(page, '.command-palette .tab-menu-row.is-current');
-      await palette.locator('.palette-query').press('Escape');
-      await expect(palette).toHaveCount(0);
-      // Its own lines for a query that shows no row (☑ Q-09-11): nothing
-      // chosen, «удалить» cannot run; no command is named «Мельница».
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Control+p');
-      const query = palette.locator('.palette-query');
-      const empty = palette.locator('.tab-menu-empty');
-      await query.fill('удалить');
-      await expect(empty).toHaveText(
-        locale === 'ru-RU'
-          ? 'Сейчас недоступно — видно с «Все команды»'
-          : 'Not available now — shown with “All commands”',
-      );
-      expect(await overflowing(page, '.command-palette'), `${locale} unavailable`).toEqual([]);
-      const unavailable = await box(page, '.command-palette');
-      await query.fill('Мельница');
-      const findRow = palette.locator('.tab-menu-row.is-current');
-      await expect(findRow).toHaveAttribute('role', 'option');
-      await expect(findRow).toContainText('Мельница');
-      expect(await overflowing(page, '.command-palette'), `${locale} nothing`).toEqual([]);
-      boxes.push({
-        palette: frame,
-        row,
-        rows,
-        unavailable,
-        nothing: await box(page, '.command-palette'),
-        line: await box(page, '.command-palette .tab-menu-row.is-current'),
-      });
-      await query.press('Escape');
-      await expect(palette).toHaveCount(0);
-      await context.close();
-    }
-    const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
-    expect(en.rows).toBe(ru.rows);
-    for (const part of ['palette', 'row', 'unavailable', 'nothing', 'line'] as const) {
-      for (const k of ['x', 'y', 'width', 'height'] as const) {
-        expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
-      }
-    }
-  });
-
   test(`the list behind «↗N» keeps its size in RU and EN @${deviceScaleFactor}x (06 §14)`, async ({
     browser,
   }) => {
@@ -1808,84 +1805,6 @@ for (const deviceScaleFactor of [1, 2]) {
     }
     const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
     for (const part of ['list', 'row', 'path', 'origin', 'footer', 'asking'] as const) {
-      for (const k of ['x', 'y', 'width', 'height'] as const) {
-        expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
-      }
-    }
-  });
-
-  test(`«Найти или создать» and the find bar keep their size in RU and EN @${deviceScaleFactor}x (09 §3.3–3.4, ☑ Q-06-26)`, async ({
-    browser,
-  }) => {
-    test.setTimeout(90_000);
-    const boxes = [];
-    for (const [locale, folder] of [
-      ['ru-RU', 'Папка'],
-      ['en-US', 'Folder'],
-    ] as const) {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor,
-        locale,
-      });
-      const page = await context.newPage();
-      await page.goto('/?plain');
-      await createWorkspace(page, 'Поиск');
-      await diveInto(page, folder, 'Уровни, локации и всё, что между ними');
-      await createNode(page, 640, 400, 'Мельница за туманным лесом у самой реки');
-      await settled(page);
-      await page.keyboard.press('Control+o');
-      const goto = page.locator('.find-menu');
-      await goto.locator('input').fill('мельн');
-      // The node, then the note one would make of the query.
-      await expect(goto.locator('.tab-menu-row')).toHaveCount(2);
-      await expect(goto.locator('.tab-menu-header')).toHaveCount(2);
-      expect(await overflowing(page, '.find-menu'), `${locale} the window must fit`).toEqual([]);
-      const gotoBox = await box(page, '.find-menu');
-      const row = await box(page, '.find-menu .tab-menu-row >> nth=0');
-      await goto.locator('input').press('Escape');
-      await page.keyboard.press('Control+f');
-      const bar = page.locator('.gecko-launcher');
-      await bar.locator('input').fill('мельнциа');
-      await expect(
-        bar.locator('.gecko-row .tab-menu-label', {
-          hasText: 'Мельница за туманным лесом у самой реки',
-        }),
-      ).toBeVisible();
-      expect(await overflowing(page, '.gecko-launcher'), `${locale} the bar must fit`).toEqual([]);
-      const bar2d = await box(page, '.gecko-launcher');
-      const input2d = await box(page, '.gecko-launcher input');
-      // The same launcher on the star map (08 §6.1).
-      await bar.locator('input').press('Escape');
-      await expect(bar).toHaveCount(0);
-      await page.evaluate(() => window.__strataWs?.view.canvas.focus());
-      await page.keyboard.press('KeyM');
-      await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', {
-        timeout: 30_000,
-      });
-      await page.keyboard.press('Control+f');
-      await bar.locator('input').fill('мельнциа');
-      await expect(
-        bar.locator('.gecko-row .tab-menu-label', {
-          hasText: 'Мельница за туманным лесом у самой реки',
-        }),
-      ).toBeVisible();
-      expect(
-        await overflowing(page, '.gecko-launcher'),
-        `${locale} the map's bar must fit`,
-      ).toEqual([]);
-      boxes.push({
-        goto: gotoBox,
-        row,
-        bar: bar2d,
-        input: input2d,
-        bar3d: await box(page, '.gecko-launcher'),
-        input3d: await box(page, '.gecko-launcher input'),
-      });
-      await context.close();
-    }
-    const [ru, en] = boxes as [(typeof boxes)[number], (typeof boxes)[number]];
-    for (const part of ['goto', 'row', 'bar', 'input', 'bar3d', 'input3d'] as const) {
       for (const k of ['x', 'y', 'width', 'height'] as const) {
         expect(Math.abs(en[part][k] - ru[part][k]), `${part} ${k}`).toBeLessThanOrEqual(0.5);
       }
@@ -2443,7 +2362,7 @@ for (const deviceScaleFactor of [1, 2]) {
       await enter(page, 'Папка');
       await page.evaluate(() => window.__strataWs?.view.canvas.focus());
       await page.keyboard.press('Control+p');
-      await page.locator('.command-palette .palette-query').fill('background');
+      await page.locator('.search-window input').fill('background');
       await page.keyboard.press('Enter');
       const palette = page.locator('.bg-palette');
       await expect(palette).toBeVisible();
@@ -2838,13 +2757,13 @@ test.describe('a workspace on the core', () => {
     ]);
     await ctx.getByText('Скопировать путь', { exact: true }).click();
     await expect(page.locator('.toast', { hasText: 'Скопировано: /Проекты/Игра' })).toBeVisible();
-    // The palette's «Ввести путь» at the root, where the path is not shown.
+    // The command «Ввести путь» at the root, where the path is not shown.
     await path.getByRole('button', { name: 'Пути', exact: true }).click();
     await expect(path.locator('ol')).toHaveCount(0);
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
     await page.keyboard.type('ввести путь');
-    await expect(page.locator('.command-palette .tab-menu-row.is-current')).toContainText(
+    await expect(page.locator('.search-window .tab-menu-row.is-current')).toContainText(
       'Ввести путь',
     );
     await page.keyboard.press('Enter');
@@ -2865,7 +2784,7 @@ test.describe('a workspace on the core', () => {
     await twoWays(page);
     // In «Игра», come to through «Фильм».
     await enter(page, 'Игра');
-    const goto = page.locator('.find-menu');
+    const goto = page.locator('.search-window');
     const input = goto.locator('input');
     const rows = goto.locator('.tab-menu-label');
     const here = page.locator('.ws-path [aria-current="location"]');
@@ -2936,14 +2855,15 @@ test.describe('a workspace on the core', () => {
     await page.keyboard.press('Shift+F6');
     await page.keyboard.press('Shift+F6');
     await expect(page.locator('.layer-row.is-here .layer-name')).toBeFocused();
-    // The palette's «Следующая область» does what F6 does.
+    // The command «Следующая область» does what F6 does.
     await page.keyboard.press('Control+p');
     await page.keyboard.type('следующая область');
-    await expect(page.locator('.command-palette .tab-menu-row.is-current')).toContainText(
+    await expect(page.locator('.search-window .tab-menu-row.is-current')).toContainText(
       'Следующая область',
     );
     await page.keyboard.press('Enter');
-    expect(await area()).toBe('path');
+    // `Enter` may be ahead of the engine: the window waits for its answer (09 §3.2).
+    await expect.poll(area).toBe('path');
     // `Tab` on the path's button goes on through the Chrome: the Tab menu is
     // the canvas's key, not the button's (06 §1.1).
     const focused = () => page.evaluate(() => document.activeElement?.outerHTML ?? '');
@@ -3305,7 +3225,7 @@ test.describe('a workspace on the core', () => {
     const summary = foot.locator('summary');
     await expect(summary).toHaveText('Корзина (1)');
     // `Ctrl+O` finds it in the trash for now.
-    const goto = page.locator('.find-menu');
+    const goto = page.locator('.search-window');
     await page.keyboard.press('Control+o');
     await goto.locator('input').fill('ушла');
     await expect(goto.locator('.tab-menu-header')).toHaveText(['В корзине', 'Создать']);
@@ -3369,7 +3289,7 @@ test.describe('a workspace on the core', () => {
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+o');
     await goto.locator('input').fill('ушла');
-    await expect(goto.getByRole('option')).toHaveText(['Заметка «ушла»']);
+    await expect(goto.locator('.tab-menu-label')).toHaveText(['Заметка «ушла»']);
     await expect(goto.locator('.tab-menu-header')).toHaveCount(0);
     await goto.locator('input').press('Escape');
     // The journal: the user's purge, which no revert brings back (10 §10.4).
@@ -4757,11 +4677,11 @@ test.describe('a workspace on the core', () => {
     await toMap();
     expect(await map()).not.toBeNull();
     await page.keyboard.press('Control+o');
-    const search = page.locator('.map-search input');
+    const search = page.locator('.search-window input');
     await expect(search).toBeFocused();
     await search.fill('Эскиз');
     await search.press('Enter');
-    await expect(page.locator('.map-search')).toHaveCount(0);
+    await expect(page.locator('.search-window')).toHaveCount(0);
     const known = await ids();
     expect(known.sketch).toBeTruthy();
     await expect
@@ -4773,6 +4693,15 @@ test.describe('a workspace on the core', () => {
     // Enter on a note: its window over the map, the map stays (08 §6.3).
     await page.keyboard.press('Enter');
     await expect(page.locator('.note-window h2')).toHaveText('Эскиз');
+    await expect(ws).toHaveAttribute('data-view', '3d');
+    // The search opens from its text here too, and gives the keys back (06 §1.1).
+    const overMap = page.locator('.note-window .cm-content');
+    await overMap.click();
+    await page.keyboard.press('ControlOrMeta+o');
+    await expect(page.locator('.search-window input')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.search-window')).toHaveCount(0);
+    await expect(overMap).toBeFocused();
     await expect(ws).toHaveAttribute('data-view', '3d');
     await page.locator('.note-window .window-close').click();
     await expect(page.locator('.note-window')).toHaveCount(0);
@@ -4795,8 +4724,8 @@ test.describe('a workspace on the core', () => {
     // I into the folder's cluster, U back to the space.
     await toMap();
     await page.keyboard.press('Control+o');
-    await page.locator('.map-search input').fill('Арт');
-    await page.locator('.map-search input').press('Enter');
+    await page.locator('.search-window input').fill('Арт');
+    await page.locator('.search-window input').press('Enter');
     await expect
       .poll(() => page.evaluate(() => window.__strataWs?.map()?.selectedId()))
       .toBe(known.art);
@@ -4964,10 +4893,10 @@ test.describe('a workspace on the core', () => {
     // What a flag does is in its tooltip (owner 2026-11-15 asked what E is).
     await expect(
       page.getByRole('menuitemcheckbox', { name: 'Шаблон' }).locator('.context-menu-label'),
-    ).toHaveAttribute('title', /Tab-меню/);
+    ).toHaveAttribute('title', /«Шаблоны»/);
     await page.keyboard.press('Escape');
 
-    // The template in the Tab menu: its copy keeps its flags but «Шаблон».
+    // The template after `Tab`: its copy keeps its flags but «Шаблон».
     await page.mouse.move(650, 600);
     await page.keyboard.press('Tab');
     await expect(page.locator('.tab-menu-header', { hasText: 'Шаблоны' })).toBeVisible();
@@ -5052,22 +4981,30 @@ test.describe('a workspace on the core', () => {
     await settled(page);
     await page.keyboard.press('KeyU');
     await expect(ws).toHaveAttribute('data-depth', '1');
-    const goto = page.locator('.find-menu');
+    const goto = page.locator('.search-window');
     const first = goto.locator('.tab-menu-row').first();
     await page.keyboard.press('Control+o');
     await goto.locator('input').fill('мельн');
-    // The node first, where it lies on the right; «Создать» after it (☑ Q-06-26).
+    // The node first, where it lies on the right; «Создать» after it.
     await expect(first.locator('.tab-menu-label')).toHaveText('Мельница');
-    await expect(first.locator('.tab-menu-detail')).toHaveText('Уровни');
+    await expect(first.locator('.tab-menu-detail')).toHaveText(/Уровни$/);
     await goto.locator('input').press('Enter');
     await expect(goto).toHaveCount(0);
     // Its network on the canvas, the node selected at the flight's end.
     await expect(ws).toHaveAttribute('data-depth', '2');
     await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Мельница');
-    // An empty query offers the nodes visited last.
+    // An empty query offers the nodes visited last, but not the one chosen: one is there.
     await page.keyboard.press('Control+o');
-    await expect(goto.locator('.tab-menu-row').first()).toContainText('Мельница');
+    await expect(first).toHaveAttribute('data-row', 'command');
+    await expect(goto.getByText('Мельница')).toHaveCount(0);
     await goto.locator('input').press('Escape');
+    await page.keyboard.press('KeyU');
+    await expect(ws).toHaveAttribute('data-depth', '1');
+    await page.keyboard.press('Control+o');
+    await expect(first).toContainText('Мельница');
+    await goto.locator('input').press('Enter');
+    await expect(ws).toHaveAttribute('data-depth', '2');
+    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Мельница');
     // A node in the trash is found too and comes back.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Delete');
@@ -5088,12 +5025,229 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-depth', '2');
   });
 
-  test('Tab and Ctrl+O open one window «Найти или создать»: a node goes, or is wired from the selection; Ctrl+O puts the nodes first (☑ Q-06-26)', async ({
+  test('one window in the middle of the screen for every key, the gecko and «Ноды»; Esc gives the keys back (✅ owner 2026-12-22, 09 §3.1)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
     await page.goto('/?plain');
     await createWorkspace(page, 'Одно окно');
+    await createNode(page, 500, 360, 'Мельница');
+    const win = page.locator('.search-window');
+    const input = win.locator('input');
+    const canvas = page.locator('.proto-canvas canvas').first();
+    const nodes = 'Найти ноду, команду или создать новую';
+    const ways: [string, () => Promise<void>, string][] = [
+      ['Ctrl+F', () => page.keyboard.press('Control+f'), nodes],
+      ['Ctrl+O', () => page.keyboard.press('Control+o'), nodes],
+      ['Ctrl+P', () => page.keyboard.press('Control+p'), 'Найти команду или ноду'],
+      ['Tab', () => page.keyboard.press('Tab'), 'Имя новой ноды или поиск'],
+      ['double click', () => page.mouse.dblclick(900, 620), 'Имя новой ноды или поиск'],
+      ['the gecko', () => page.locator('[data-gecko-actor]').click(), nodes],
+      ['«Ноды»', () => page.locator('.layers-search').click(), nodes],
+    ];
+    const spots: string[] = [];
+    for (const [how, open, asks] of ways) {
+      await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+      await page.mouse.move(900, 620);
+      await open();
+      await expect(win, how).toHaveCount(1);
+      await expect(input, how).toBeFocused();
+      await expect(input, how).toHaveAttribute('placeholder', asks);
+      const b = await box(page, '.search-window');
+      expect(Math.abs(b.x + b.width / 2 - 640), how).toBeLessThanOrEqual(1);
+      spots.push([b.x, b.y, b.width].join(' '));
+      await page.keyboard.press('Escape');
+      await expect(win, how).toHaveCount(0);
+      await expect(canvas, how).toBeFocused();
+    }
+    expect(new Set(spots).size, spots.join(' | ')).toBe(1);
+    // A press beside it closes it and does nothing under it.
+    await page.keyboard.press('Control+f');
+    await page.mouse.click(900, 740);
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+  });
+
+  test('Ctrl+F, Ctrl+O and Ctrl+P in the open window say what goes first; the query stays, chosen to be typed over (09 §3.1)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Что первым');
+    await createNode(page, 500, 360, 'Отменить встречу');
+    await createNode(page, 760, 460, 'Мельница');
+    const win = page.locator('.search-window');
+    const input = win.locator('input');
+    const first = win.locator('.tab-menu-row').first();
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('отмен');
+    await expect(first.locator('.tab-menu-label')).toHaveText('Отменить встречу');
+    // There is a step to undo: its command goes first after `Ctrl+P`.
+    await page.keyboard.press('Control+p');
+    await expect(first.locator('.tab-menu-label')).toHaveText('Отменить');
+    await expect(first.locator('.search-tail')).toHaveText('Ctrl+Z');
+    await expect(win).toHaveCount(1);
+    await expect(input).toHaveValue('отмен');
+    await page.keyboard.press('Control+o');
+    await expect(first.locator('.tab-menu-label')).toHaveText('Отменить встречу');
+    await page.keyboard.type('мельн');
+    await expect(input).toHaveValue('мельн');
+    await expect(first.locator('.tab-menu-label')).toHaveText('Мельница');
+    await page.keyboard.press('Escape');
+    // From `Tab` the same: the node before «Создать», and nothing is made.
+    await page.mouse.move(420, 620);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('мельн');
+    await expect(first).toContainText('Заметка «мельн»');
+    await page.keyboard.press('Control+f');
+    await expect(first.locator('.tab-menu-label')).toHaveText('Мельница');
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    expect((await graphNow(page)).names).toEqual(['Мельница', 'Отменить встречу']);
+  });
+
+  test('Ctrl+F, Ctrl+O and Ctrl+P open the window from a note, a field of the panel and a board; Esc gives the keys back there (06 §1.1, 09 §3.1)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const files: string[] = [];
+    page.on('filechooser', () => files.push('chooser'));
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Отовсюду');
+    await createNode(page, 430, 300, 'Черновик');
+    await createNode(page, 430, 560, 'доска: Эскиз');
+    await createTask(page, 'Записать звук');
+    const win = page.locator('.search-window');
+    const input = win.locator('input');
+    const keys = [
+      ['f', 'Найти ноду, команду или создать новую'],
+      ['o', 'Найти ноду, команду или создать новую'],
+      ['p', 'Найти команду или ноду'],
+    ] as const;
+    /** Each key opens the window from `at`, and `Esc` leaves the keys there. */
+    const opensFrom = async (at: Locator) => {
+      for (const [key, ask] of keys) {
+        await expect(at).toBeFocused();
+        await page.keyboard.press(`ControlOrMeta+${key}`);
+        await expect(input).toBeFocused();
+        await expect(input).toHaveAttribute('placeholder', ask);
+        await page.keyboard.press('Escape');
+        await expect(win).toHaveCount(0);
+      }
+      await expect(at).toBeFocused();
+    };
+    // A field of the panel: what was typed stays, and is typed on.
+    const about = page.locator('.ws-inspector .ins-description .cm-content');
+    await about.click();
+    await page.keyboard.type('Дождь');
+    await opensFrom(about);
+    await page.keyboard.type(' и ветер');
+    await expect(about).toHaveText('Дождь и ветер');
+    // A note: its window stays under the search, `Esc` closes one at a time.
+    await select(page, 'Черновик');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    const text = page.locator('.note-window .cm-content');
+    await expect(text).toBeFocused();
+    await page.keyboard.type('Река');
+    await opensFrom(text);
+    await page.keyboard.type(' течёт');
+    await expect(text).toHaveText('Река течёт');
+    if (process.platform === 'darwin') {
+      // On a Mac `Ctrl+F` moves the caret in a text, as everywhere there.
+      await page.keyboard.press('Control+f');
+      await expect(win).toHaveCount(0);
+      await expect(text).toBeFocused();
+    }
+    // What is chosen has the keys on the canvas, not the note one came from.
+    await page.keyboard.press('ControlOrMeta+o');
+    await page.keyboard.type('эскиз');
+    await page.keyboard.press('Enter');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
+    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Эскиз');
+    // A board: Excalidraw's «open» asks for no file, its «find» takes nothing.
+    await page.keyboard.press('Enter');
+    const board = page.locator('.board-window .excalidraw').first();
+    await expect(board).toBeVisible({ timeout: 30_000 });
+    await board
+      .locator('canvas')
+      .last()
+      .click({ position: { x: 120, y: 120 } });
+    await opensFrom(board);
+    await expect(page.locator('.board-window')).toHaveCount(1);
+    expect(files).toEqual([]);
+    // A palette's own field keeps the keys: the search does not open over it.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.board-window')).toHaveCount(0);
+    await page.keyboard.press('KeyZ');
+    const icons = page.getByRole('dialog').locator('input').first();
+    await expect(icons).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+o');
+    await expect(win).toHaveCount(0);
+    await expect(icons).toBeFocused();
+  });
+
+  test('what the search opens is over the window it was asked from; from a window over the whole canvas it goes where one sees it (06 §2.2, 09 §3.2)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Сверху');
+    await createNode(page, 430, 560, 'доска: Эскиз');
+    await createNode(page, 560, 420, 'Черновик');
+    const note = page.locator('.note-window');
+    const board = page.locator('.board-window');
+    const search = page.locator('.search-window');
+    /** The window on top where the note and the board overlap, and a point of the note beside the board. */
+    const stack = () =>
+      page.evaluate(() => {
+        const rect = (q: string) => (document.querySelector(q) as Element).getBoundingClientRect();
+        const n = rect('.note-window');
+        const b = rect('.board-window');
+        const x = (Math.max(n.left, b.left) + Math.min(n.right, b.right)) / 2;
+        const y = (Math.max(n.top, b.top) + Math.min(n.bottom, b.bottom)) / 2;
+        const top = document.elementFromPoint(x, y)?.closest('.note-window, .board-window');
+        return {
+          top: top?.classList.contains('note-window') ? 'note' : top ? 'board' : 'none',
+          beside: { x: (n.left + n.right) / 2, y: (b.bottom + n.bottom) / 2 },
+          below: n.bottom - b.bottom,
+        };
+      });
+    await select(page, 'Черновик');
+    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+    await page.keyboard.press('Enter');
+    await expect(note.locator('.cm-content')).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+o');
+    await page.keyboard.type('эскиз');
+    await page.keyboard.press('Shift+Enter');
+    await expect(board.locator('.excalidraw').first()).toBeVisible({ timeout: 30_000 });
+    await expect(note).toHaveCount(1);
+    await expect.poll(async () => (await stack()).top).toBe('board');
+    // A press on the note beneath brings it up again.
+    const { beside, below } = await stack();
+    expect(below).toBeGreaterThan(8);
+    await page.mouse.click(beside.x, beside.y);
+    await expect.poll(async () => (await stack()).top).toBe('note');
+    // The note over the whole canvas: the search goes to the board's bubble, and the canvas is seen.
+    await note.getByRole('button', { name: 'На весь экран · Shift+Enter' }).click();
+    await expect(note).toHaveAttribute('data-mode', 'full');
+    await note.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+o');
+    await page.keyboard.type('эскиз');
+    await page.keyboard.press('Enter');
+    await expect(search).toHaveCount(0);
+    await expect(note).toHaveAttribute('data-mode', 'float');
+    await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
+    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Эскиз');
+  });
+
+  test('Tab wires a node to the selection, Ctrl+O goes to it: the key says what goes first and what Enter does (09 §3.1–3.2)', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Связать или перейти');
     const ws = page.locator('.workspace');
     await makeFolder(page, 'Архив', 420, 300);
     await enter(page, 'Архив');
@@ -5101,17 +5255,22 @@ test.describe('a workspace on the core', () => {
     await leave(page);
     await createNode(page, 820, 460, 'Дневник');
     await settled(page);
-    const menu = page.locator('.find-menu');
+    const menu = page.locator('.search-window');
     const rows = menu.locator('.tab-menu-row');
     const mill = rows.filter({ hasText: 'Мельница' });
-    // `Tab` at the cursor, nothing selected: «Создать» first, the node below,
-    // where it lies on its right.
+    // `Tab`, nothing selected: «Создать» first, the node below, where it lies
+    // on its right.
     await page.mouse.move(300, 600);
     await page.keyboard.press('Tab');
     await page.keyboard.type('мельн');
     await expect(rows.first()).toContainText('Заметка «мельн»');
-    await expect(mill.locator('.tab-menu-detail')).toHaveText('Архив');
+    await expect(mill.locator('.tab-menu-detail')).toHaveText(/Архив$/);
     // Nothing to wire it from: the node is gone to, as `Ctrl+O` does; nothing made.
+    const from = menu.locator('.tab-menu-target');
+    const acts = mill.locator('.search-act');
+    await expect(from).toHaveCount(0);
+    await page.keyboard.press('ArrowDown');
+    await expect(acts).toHaveText(['Открыть', 'Показать здесь']);
     await mill.click();
     await expect(menu).toHaveCount(0);
     await expect(ws).toHaveAttribute('data-depth', '2');
@@ -5121,33 +5280,184 @@ test.describe('a workspace on the core', () => {
     await leave(page);
     await select(page, 'Дневник');
     await page.keyboard.press('Tab');
+    // The window says so: from what under its field, in the row what `Enter` does.
+    await expect(from).toHaveText('Нить от «Дневник»');
     await page.keyboard.type('мельн');
-    await mill.click();
+    await expect(rows.first()).toContainText('Заметка «мельн»');
+    await page.keyboard.press('ArrowDown');
+    await expect(acts).toHaveText(['Связать', 'Открыть']);
+    await expect(acts.first()).toHaveAttribute('title', 'Связать · Enter');
+    await acts.first().click();
     await expect(ws).toHaveAttribute('data-nodes', '3');
     await expect.poll(async () => (await graphNow(page)).edges).toEqual(['Дневник→Мельница']);
-    // `Ctrl+O`: over the canvas one sees, centred; the nodes first, «Создать» after them.
+    // `Shift+Tab`: a sibling, wired from the same node.
+    await select(page, 'Мельница');
+    await page.keyboard.press('Shift+Tab');
+    await expect(from).toHaveText('Нить от «Дневник»');
+    await page.keyboard.press('Escape');
+    // `Ctrl+O`: the nodes first, «Создать» after them.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+o');
     await expect(menu.locator('input')).toBeFocused();
     await page.keyboard.type('мельн');
     await expect(menu.locator('.tab-menu-header')).toHaveText(['Ноды', 'Создать']);
     await expect(rows.first().locator('.tab-menu-label')).toHaveText('Мельница');
-    await expect(rows.first().locator('.tab-menu-detail')).toHaveText('уже здесь');
-    const frame = await box(page, '.find-menu');
-    const seen = await page.evaluate(() => {
-      const hook = window.__strataWs as WsHook;
-      const r = hook.view.canvas.getBoundingClientRect();
-      return { left: r.left, width: r.width - (hook.editor()?.coveredRight() ?? 0) };
-    });
-    expect(Math.abs(frame.x + frame.width / 2 - (seen.left + seen.width / 2))).toBeLessThanOrEqual(
-      1,
-    );
+    await expect(rows.first().locator('.tab-menu-detail')).toHaveText('на этом холсте');
+    await expect(from).toHaveCount(0);
     // A note made from it stands in the middle of the canvas, wired from nothing.
     await menu.locator('input').fill('Идея');
     await expect(rows.first()).toContainText('Заметка «Идея»');
     await page.keyboard.press('Enter');
     await expect(ws).toHaveAttribute('data-nodes', '4');
     await expect.poll(async () => (await graphNow(page)).edges).toEqual(['Дневник→Мельница']);
+  });
+
+  test('«назад» with nowhere to go back to is grey and first: Enter undoes nothing (09 §3.5)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Назад некуда');
+    const ws = page.locator('.workspace');
+    await createNode(page, 420, 600, 'Мельница');
+    await createNode(page, 700, 600, 'Дневник');
+    const win = page.locator('.search-window');
+    const first = win.locator('.tab-menu-row').first();
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('назад');
+    await expect(first).toHaveClass(/is-unavailable/);
+    await expect(first.locator('.tab-menu-label')).toHaveText('Назад');
+    await expect(first.locator('.tab-menu-detail')).toHaveText('Назад некуда');
+    // The window stays with its reason; the last step is not taken back.
+    await page.keyboard.press('Enter');
+    await expect(win).toHaveCount(1);
+    await expect(ws).toHaveAttribute('data-nodes', '2');
+    await page.keyboard.press('Escape');
+    // Somewhere to go: the same word goes there.
+    await makeFolder(page, 'Архив', 560, 720);
+    await enter(page, 'Архив');
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('назад');
+    await expect(first).not.toHaveClass(/is-unavailable/);
+    await page.keyboard.press('Enter');
+    await expect(ws).toHaveAttribute('data-depth', '1');
+    await expect(ws).toHaveAttribute('data-nodes', '3');
+  });
+
+  test('a list longer than its rows says how many more, «Ещё N» shows them by the keys and the mouse (09 §3.2)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Длинный список');
+    const ws = page.locator('.workspace');
+    await createNode(page, 600, 420, 'Дождь');
+    // Sixteen of them: all chosen and copied, four times.
+    for (const n of [2, 4, 8, 16]) {
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('ControlOrMeta+d');
+      await expect(ws).toHaveAttribute('data-nodes', String(n));
+    }
+    await settled(page);
+    const win = page.locator('.search-window');
+    const nodes = win.locator('[data-row="node"]');
+    const more = win.locator('[data-row="more"]');
+    const current = win.locator('.tab-menu-row.is-current');
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('дождь');
+    await expect(nodes).toHaveCount(10);
+    await expect(more).toHaveText('Ещё 6');
+    // From the foot up: «Выделить на холсте», then it.
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await expect(current).toHaveText('Ещё 6');
+    await page.keyboard.press('Enter');
+    // The window stays, on the first of the rows it was in place of.
+    await expect(nodes).toHaveCount(16);
+    await expect(more).toHaveCount(0);
+    await expect(nodes.nth(10)).toHaveClass(/is-current/);
+    await expect(win.locator('input')).toBeFocused();
+    // Another query begins with the first rows again; the mouse does the same.
+    await win.locator('input').fill('дожд');
+    await expect(nodes).toHaveCount(10);
+    await more.click();
+    await expect(nodes).toHaveCount(16);
+    // A path's list too (09 §4.4): what lies in the network it names.
+    await win.locator('input').fill('/');
+    await expect(nodes).toHaveCount(12);
+    await expect(more).toHaveText('Ещё 4');
+    // `Tab` completes a name, and this row has none.
+    await page.keyboard.press('ArrowUp');
+    await expect(current).toHaveText('Ещё 4');
+    await page.keyboard.press('Tab');
+    await expect(win.locator('input')).toHaveValue('/');
+    await page.keyboard.press('Enter');
+    await expect(nodes).toHaveCount(16);
+  });
+
+  test('a third click on what a double click opened chooses nothing and closes nothing (06 §5.1, 09 §3.2)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Лишний щелчок');
+    const ws = page.locator('.workspace');
+    const win = page.locator('.search-window');
+    /** One more click of the series, as the browser counts it. */
+    const again = async (n: number) => {
+      await page.mouse.down({ clickCount: n });
+      await page.mouse.up({ clickCount: n });
+    };
+    // The window comes up under the pointer, a row of «Создать» right there.
+    await page.mouse.dblclick(640, 262);
+    await expect(win.locator('.tab-menu-row')).toHaveCount(7);
+    expect(
+      await page.evaluate(
+        () => document.elementFromPoint(640, 262)?.closest('.tab-menu-row') !== null,
+      ),
+    ).toBe(true);
+    await again(3);
+    await again(4);
+    await expect(win).toHaveCount(1);
+    await expect(ws).toHaveAttribute('data-nodes', '0');
+    await page.keyboard.press('Escape');
+    // Beside the window the third click would close it at once.
+    await page.mouse.dblclick(1100, 320);
+    await expect(win).toHaveCount(1);
+    await again(3);
+    await expect(win).toHaveCount(1);
+    await expect(win.locator('input')).toBeFocused();
+    // A click of its own is a choice, though the mouse has not moved since.
+    await page.keyboard.press('Escape');
+    await page.mouse.dblclick(640, 262);
+    await expect(win.locator('.tab-menu-row')).toHaveCount(7);
+    await again(1);
+    await expect(win).toHaveCount(0);
+    await expect(ws).toHaveAttribute('data-nodes', '1');
+  });
+
+  test('a double click on a row is one choice: the canvas under the window gets none of it (09 §3.2)', async ({
+    page,
+  }) => {
+    await page.goto('/?plain');
+    await createWorkspace(page, 'Двойной щелчок');
+    const ws = page.locator('.workspace');
+    const win = page.locator('.search-window');
+    await createNode(page, 420, 640, 'Мельница');
+    await expect(page.locator('.ws-inspector')).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+f');
+    await page.keyboard.type('мельн');
+    const row = win.locator('.tab-menu-row').first();
+    await expect(row).toContainText('Мельница');
+    const at = await row.boundingBox();
+    if (!at) throw new Error('no row');
+    const [x, y] = [at.x + 200, at.y + at.height / 2];
+    await page.mouse.dblclick(x, y);
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.ws-inspector')).toContainText('Мельница');
+    // The series is over: a click there is the canvas's own again.
+    await page.waitForTimeout(600);
+    await expect(page.locator('.ws-inspector')).toHaveCount(1);
+    await expect(ws).toHaveAttribute('data-nodes', '1');
+    await page.mouse.click(640, 700);
+    await expect(page.locator('.ws-inspector')).toHaveCount(0);
   });
 
   test('Ctrl+\\ opens a second canvas beside the first: its own network, the active one framed; a bubble dropped on it moves there, Alt+Ctrl+Shift places an appearance, Ctrl+Z takes it back in both (☑ Q-06-27, ADR-0015)', async ({
@@ -5235,33 +5545,18 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-active', 'second');
     await page.keyboard.press('KeyU');
     await expect.poll(async () => (await panesNow(page)).nets).toEqual([root, root]);
-    // The windows of its keys stand on it, not on the first (☑ Q-09-11):
-    // `Tab` at the cursor, `Ctrl+O` and the palette over its top.
+    // The search window stands in the middle of the screen whichever canvas is
+    // active (✅ owner 2026-12-22); what it makes goes to the active one.
     const second = await box(page, '.proto-canvas[data-pane="second"]');
-    const onSecond = async (selector: string) => {
-      const b = await box(page, selector);
-      expect(b.x, selector).toBeGreaterThanOrEqual(second.x);
-      expect(b.x + b.width, selector).toBeLessThanOrEqual(second.x + second.width);
-    };
-    await page.mouse.move(second.x + second.width / 2, second.y + 160);
-    await page.keyboard.press('Tab');
-    await onSecond('.find-menu');
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.find-menu')).toHaveCount(0);
-    await page.keyboard.press('Control+o');
-    await onSecond('.find-menu');
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.find-menu')).toHaveCount(0);
-    await page.keyboard.press('Control+p');
-    await onSecond('.command-palette');
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.command-palette')).toHaveCount(0);
-    // Unified Gecko launcher centres over the canvas it searches.
-    await page.keyboard.press('Control+f');
-    const bar = await box(page, '.gecko-launcher');
-    expect(Math.abs(bar.x + bar.width / 2 - (second.x + second.width / 2))).toBeLessThanOrEqual(1);
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
+    const win = page.locator('.search-window');
+    for (const key of ['Tab', 'Control+o', 'Control+p', 'Control+f']) {
+      await page.mouse.move(second.x + second.width / 2, second.y + 160);
+      await page.keyboard.press(key);
+      const b = await box(page, '.search-window');
+      expect(Math.abs(b.x + b.width / 2 - 640), key).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(win, key).toHaveCount(0);
+    }
     await expect(ws).toHaveAttribute('data-active', 'second');
     // `Ctrl+\` closes it; it opens again where it was.
     await page.keyboard.press('Control+Backslash');
@@ -5366,76 +5661,94 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
   });
 
-  test('Ctrl+F and Gecko open unified smart search: nodes, colloquial actions, typos, Esc keeps selection', async ({
+  test('Ctrl+F finds nodes and commands in one list: the matches light up, «Выделить на холсте» takes them all, Esc gives back (09 §3.2–3.3)', async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     await page.goto('/?plain');
     await createWorkspace(page, 'Найти');
     await createTask(page, 'Анимация удара');
     await createNode(page, 900, 250, 'Аниматик');
     await createNode(page, 900, 550, 'Звук');
     await select(page, 'Звук');
-    const selected = () =>
-      page.evaluate(() => {
+    const names = (of: 'lit' | 'selected') =>
+      page.evaluate((of) => {
         const ws = window.__strataWs;
         const g = ws?.graph();
-        return (ws?.editor()?.selected ?? []).map((id) => g?.nodes.get(id)?.name).sort();
-      });
+        const ids = of === 'lit' ? ws?.view.lens : ws?.editor()?.selected;
+        return ids ? [...ids].map((id) => g?.nodes.get(id)?.name).sort() : null;
+      }, of);
+    const win = page.locator('.search-window');
+    const field = win.locator('input');
+    const labels = win.locator('.tab-menu-label');
+    const current = win.locator('.tab-menu-row.is-current .tab-menu-label');
+    // A mask, then a kind too, as in Houdini Find: the rest dims (07 §4.5).
     await page.keyboard.press('Control+f');
-    const bar = page.locator('.gecko-launcher');
-    const field = bar.locator('input');
-    await expect(field).toHaveAttribute('role', 'combobox');
-    await expect(field).toHaveAttribute('aria-expanded', 'true');
-    // Typo still ranks the intended node through strata-search.
-    await field.fill('анимцаия');
-    await expect(
-      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Анимация удара' }),
-    ).toBeVisible();
-    // Esc closes without changing selection.
+    await field.fill('аним*');
+    await expect(labels).toHaveText(['Выделить на холсте 2 ноды', 'Анимация удара', 'Аниматик']);
+    // The lens follows the rows' render: an effect after it (WebKit under load).
+    await expect.poll(() => names('lit')).toEqual(['Аниматик', 'Анимация удара']);
+    await field.fill('аним* @задача');
+    await expect(labels).toHaveText(['Анимация удара']);
+    await expect.poll(() => names('lit')).toEqual(['Анимация удара']);
+    // Esc: the selection as it was, nothing dimmed.
     await field.press('Escape');
-    await expect(bar).toHaveCount(0);
-    expect(await selected()).toEqual(['Звук']);
-    // Colloquial RU query finds the Colors command and runs it.
+    await expect(win).toHaveCount(0);
+    expect(await names('selected')).toEqual(['Звук']);
+    await expect.poll(() => names('lit')).toBeNull();
+    // A filter's first row takes every match on the canvas.
+    await page.keyboard.press('Control+f');
+    await field.fill('аним*');
+    await expect(current).toHaveText('Выделить на холсте 2 ноды');
+    await field.press('Enter');
+    await expect(win).toHaveCount(0);
+    expect(await names('selected')).toEqual(['Аниматик', 'Анимация удара']);
+    await expect.poll(() => names('lit')).toBeNull();
+    // A typo still finds the node meant; Enter goes to it.
+    await page.keyboard.press('Control+f');
+    await field.fill('анимцаия');
+    await expect(current).toHaveText('Анимация удара');
+    await field.press('Enter');
+    await expect(win).toHaveCount(0);
+    await expect.poll(() => names('selected')).toEqual(['Анимация удара']);
+    // A command in plain words runs from the same list.
     await page.keyboard.press('Control+f');
     await field.fill('покрасить');
-    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Цвет ноды');
+    await expect(current).toHaveText('Цвет ноды');
     await field.press('Enter');
-    await expect(bar).toHaveCount(0);
+    await expect(win).toHaveCount(0);
     await expect(page.locator('.color-palette')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.color-palette')).toHaveCount(0);
-    // Enter on a node row jumps to and selects it.
-    await page.keyboard.press('Control+f');
-    await field.fill('Анимация удара');
-    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Анимация удара');
-    await field.press('Enter');
-    await expect(bar).toHaveCount(0);
-    await expect.poll(selected).toEqual(['Анимация удара']);
-    // Clicking the Gecko opens the same launcher anchored above it.
-    await page.locator('[data-gecko-actor]').click();
-    await expect(page.locator('.gecko-launcher.is-anchored')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
   });
 
-  test('the filter of «Ноды» keeps the matches and the way to them (09 §2)', async ({ page }) => {
+  test('«Ноды» have the search at their top: its button opens the window, the tree stays whole (09 §3.1)', async ({
+    page,
+  }) => {
     await page.goto('/?plain');
-    await createWorkspace(page, 'Фильтр');
+    await createWorkspace(page, 'Поиск в «Нодах»');
     await diveInto(page, 'Папка', 'Уровни');
     await createNode(page, 500, 300, 'Мельница');
     await createNode(page, 800, 300, 'Река');
     await settled(page);
     const rows = page.locator('.ws-layers .layer-label');
     await expect(rows).toHaveText(['Уровни', 'Мельница', 'Река']);
-    const filter = page.locator('.layers-filter input');
+    const button = page.locator('.ws-layers').getByRole('button', { name: 'Поиск', exact: true });
+    const win = page.locator('.search-window');
+    await button.click();
+    await expect(win.locator('input')).toBeFocused();
     // The other keyboard layout finds too (09 §2.4).
-    await filter.fill('vtkmybwf');
-    await expect(rows).toHaveText(['Уровни', 'Мельница']);
-    await expect(page.locator('.layer-row.is-way .layer-label')).toHaveText(['Уровни']);
-    await filter.press('Enter');
-    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Мельница');
-    await filter.press('Escape');
+    await page.keyboard.type('vtkmybwf');
+    await expect(win.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText('Мельница');
     await expect(rows).toHaveText(['Уровни', 'Мельница', 'Река']);
+    await page.keyboard.press('Enter');
+    await expect(win).toHaveCount(0);
+    await expect(page.locator('.ws-inspector .ins-title-name')).toHaveText('Мельница');
+    // Reached by the keys, the button has them back after `Esc` (06 §1.1).
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(win.locator('input')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(win).toHaveCount(0);
+    await expect(button).toBeFocused();
   });
 
   test('a [[link]] to no node is a ghost: a click makes the note, Shift+click its kind (05 §8.5, 06 §14)', async ({
@@ -5494,7 +5807,7 @@ test.describe('a workspace on the core', () => {
     await settled(page);
     await expect.poll(ghosts).toEqual(['Идея']);
 
-    // Shift+click: the Tab menu with the kinds for its name.
+    // Shift+click: the search window with the kinds for its name.
     const q = await at(page, 'Идея');
     await page.keyboard.down('Shift');
     await page.mouse.click(q.x, q.y);
@@ -5626,7 +5939,7 @@ test.describe('a workspace on the core', () => {
     expect(await camAt()).toEqual(still);
   });
 
-  test("the palette: «/» goes on as a path, «?» opens the keys, «Все команды» shows the rest grey, the bar's steps run (09 §3.5)", async ({
+  test("Ctrl+P: «/» goes on as a path, «?» opens the keys, what cannot run is grey with the reason, the bar's steps run (09 §3.5)", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -5634,22 +5947,17 @@ test.describe('a workspace on the core', () => {
     await createWorkspace(page, 'Префиксы');
     await makeFolder(page, 'Архив', 520, 320);
     await page.mouse.click(400, 650);
-    const palette = page.locator('.command-palette');
-    const input = palette.locator('.palette-query');
-    // `/`: `Ctrl+O`'s path mode takes the query on, typed on from its end.
+    const win = page.locator('.search-window');
+    const input = win.locator('input');
+    const current = win.locator('.tab-menu-row.is-current .tab-menu-label');
+    // `/`: the same window takes a path (09 §4.4).
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
-    await page.keyboard.type('/');
-    await expect(palette).toHaveCount(0);
-    const goto = page.locator('.find-menu');
-    const query = goto.locator('input');
-    await expect(query).toBeFocused();
-    await expect(query).toHaveValue('/');
-    await page.keyboard.type('Архив');
-    await expect(query).toHaveValue('/Архив');
-    await expect(goto.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText('Архив');
+    await page.keyboard.type('/Архив');
+    await expect(input).toHaveValue('/Архив');
+    await expect(current).toHaveText('Архив');
     await page.keyboard.press('Enter');
-    await expect(goto).toHaveCount(0);
+    await expect(win).toHaveCount(0);
     const archive = await idOf(page, 'Архив');
     await expect
       .poll(() => page.evaluate(() => window.__strataWs?.editor()?.selected))
@@ -5658,46 +5966,30 @@ test.describe('a workspace on the core', () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+p');
     await page.keyboard.type('?');
-    await expect(palette).toHaveCount(0);
+    await expect(win).toHaveCount(0);
     await expect(page.locator('.help-window')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('.help-window')).toHaveCount(0);
-    // Nothing chosen: no «Удалить»; «Все команды» shows it grey, why in its tooltip.
+    // Nothing chosen: «Удалить» is grey, why — on its right.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+p');
     await input.fill('удалить');
-    // Said in its own words; `Enter` runs nothing and goes nowhere (☑ Q-09-11).
-    await expect(palette.locator('.tab-menu-empty')).toHaveText(
-      'Сейчас недоступно — видно с «Все команды»',
-    );
-    await input.press('Enter');
-    await expect(palette).toBeVisible();
-    await expect(page.locator('.find-menu')).toHaveCount(0);
-    const all = palette.locator('.palette-all');
-    await all.click();
-    await expect(all.locator('input')).toBeChecked();
-    await expect(input).toBeFocused();
-    const grey = palette.locator('.tab-menu-row.is-unavailable').first();
-    await expect(grey).toBeVisible();
-    await expect(grey.locator('.tab-menu-label')).toHaveAttribute('title', /Ничего не выделено/);
+    const grey = win.locator('.tab-menu-row.is-unavailable').first();
+    await expect(grey).toHaveClass(/is-current/);
+    await expect(grey.locator('.tab-menu-detail')).toHaveText('Ничего не выделено');
     await expect(grey).toHaveAttribute('aria-disabled', 'true');
-    // A grey row does not run: the palette stays.
+    // It does not run, by the key or by the mouse: the window stays.
     await input.press('Enter');
-    await expect(palette).toBeVisible();
-    // The choice stays on the device.
-    await input.press('Escape');
-    await page.keyboard.press('Control+p');
-    await expect(all.locator('input')).toBeChecked();
-    await all.click();
-    await expect(all.locator('input')).not.toBeChecked();
-    // The tab bar's steps: «Настройки» from the palette.
+    await grey.click({ force: true });
+    await expect(win).toBeVisible();
+    await expect(input).toBeFocused();
+    await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '1');
+    // The tab bar's steps: «Настройки».
     await input.fill('настройки');
-    await expect(palette.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText(
-      'Настройки',
-    );
+    await expect(current).toHaveText('Настройки');
     await input.press('Enter');
-    await expect(palette).toHaveCount(0);
+    await expect(win).toHaveCount(0);
     await expect(page.locator('.settings')).toBeVisible();
   });
 
@@ -5707,8 +5999,8 @@ test.describe('a workspace on the core', () => {
     await page.goto('/?plain');
     await createWorkspace(page, 'Палитра');
     await createNode(page, 500, 360, 'Север');
-    const palette = page.locator('.command-palette');
-    const input = palette.locator('.palette-query');
+    const palette = page.locator('.search-window');
+    const input = palette.locator('input');
     const rows = palette.locator('.tab-menu-row');
     // A pointer resting where the rows open chooses none: the first is current.
     await page.keyboard.press('Control+p');
@@ -5725,17 +6017,11 @@ test.describe('a workspace on the core', () => {
     await expect(rows.nth(4)).toHaveClass(/is-current/);
     await input.press('Escape');
     await page.mouse.move(20, 780);
-    // Nothing chosen: no «Удалить»; the minimap by its English name.
+    // The minimap by its English name.
     await page.keyboard.press('Control+p');
-    await input.fill('удалить');
-    await expect(palette.locator('.tab-menu-empty')).toHaveText(
-      'Сейчас недоступно — видно с «Все команды»',
-    );
     await input.fill('minimap');
     await expect(palette.locator('.tab-menu-row').first()).toContainText('Мини-карта');
-    await expect(palette.locator('.tab-menu-row').first().locator('.tab-menu-detail')).toHaveText(
-      'O',
-    );
+    await expect(palette.locator('.tab-menu-row').first().locator('.search-tail')).toHaveText('O');
     await input.press('Enter');
     await expect(palette).toHaveCount(0);
     await expect(page.locator('.canvas-minimap')).toBeVisible();
@@ -5765,7 +6051,7 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
   });
 
-  test('Ctrl+P: a name no command has goes on to «Найти или создать», on the star map to its search (☑ Q-09-11)', async ({
+  test('Ctrl+P with a node’s name goes to the node, on the star map too: no second window (09 §3.2)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -5773,112 +6059,41 @@ test.describe('a workspace on the core', () => {
     await createWorkspace(page, 'Мимо команд');
     await createNode(page, 500, 360, 'Мельница');
     await createNode(page, 760, 460, 'Дневник');
-    const palette = page.locator('.command-palette');
-    const input = palette.locator('.palette-query');
+    const win = page.locator('.search-window');
+    const input = win.locator('input');
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
     await input.fill('Мельница');
-    // Its own option: not the Tab menu's «создать заметку».
-    const findRow = palette.locator('.tab-menu-row.is-current');
-    await expect(findRow).toHaveAttribute('role', 'option');
-    await expect(findRow).toHaveAttribute('aria-selected', 'true');
-    await expect(findRow.locator('.tab-menu-label')).toHaveText('Найти ноду «Мельница»');
-    const findId = await findRow.getAttribute('id');
-    expect(findId).not.toBeNull();
+    // The combobox names its option (WCAG 4.1.2).
+    const row = win.locator('.tab-menu-row.is-current');
+    await expect(row).toHaveAttribute('role', 'option');
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await expect(row.locator('.tab-menu-label')).toHaveText('Мельница');
+    const id = await row.getAttribute('id');
+    expect(id).not.toBeNull();
     await expect(input).toHaveAttribute('role', 'combobox');
     await expect(input).toHaveAttribute('aria-expanded', 'true');
-    await expect(input).toHaveAttribute('aria-activedescendant', findId ?? '');
+    await expect(input).toHaveAttribute('aria-activedescendant', id ?? '');
     await input.press('Enter');
-    await expect(palette).toHaveCount(0);
-    const find = page.locator('.find-menu');
-    await expect(find.locator('input')).toBeFocused();
-    await expect(find.locator('input')).toHaveValue('Мельница');
-    await expect(find.locator('.tab-menu-header').first()).toHaveText('Ноды');
-    await expect(find.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText('Мельница');
-    // `Enter` goes to it, as after `Ctrl+O`.
-    await page.keyboard.press('Enter');
-    await expect(find).toHaveCount(0);
+    await expect(win).toHaveCount(0);
     const mill = await idOf(page, 'Мельница');
     await expect
       .poll(() => page.evaluate(() => window.__strataWs?.editor()?.selected))
       .toEqual([mill]);
-    // On the star map: its search, with the name.
+    // On the star map: a click on its row flies to the star.
+    const diary = await idOf(page, 'Дневник');
     const ws = page.locator('.workspace');
     await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
     await page.keyboard.press('Control+p');
     await input.fill('Дневник');
-    await expect(palette.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText(
-      'Найти ноду «Дневник»',
-    );
-    // The option is clickable, not only reachable by `Enter`.
-    await palette.locator('.tab-menu-row.is-current').click();
-    const search = page.locator('.map-search');
-    await expect(search.locator('input')).toBeFocused();
-    await expect(search.locator('input')).toHaveValue('Дневник');
-    await expect(search.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText('Дневник');
-  });
-
-  test('Ctrl+F in «Найти или создать» goes on in «Найти в сети» with the query, Ctrl+O there comes back; on the star map too (☑ Q-09-11)', async ({
-    page,
-  }) => {
-    test.setTimeout(90_000);
-    await page.goto('/?plain');
-    await createWorkspace(page, 'Мост');
-    await createNode(page, 500, 360, 'Мельница');
-    await createNode(page, 760, 460, 'Мельничный пруд');
-    await createNode(page, 620, 600, 'Дневник');
-    const find = page.locator('.find-menu');
-    const bar = page.locator('.gecko-launcher');
-    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
-    await page.keyboard.press('Control+o');
-    await expect(find.locator('input')).toBeFocused();
-    await page.keyboard.type('мельн');
-    await page.keyboard.press('Control+f');
-    await expect(find).toHaveCount(0);
-    await expect(bar.locator('input')).toBeFocused();
-    await expect(bar.locator('input')).toHaveValue('мельн');
-    await expect(bar.locator('.gecko-row .tab-menu-label', { hasText: 'Мельница' })).toBeVisible();
-    // Typed on from its end; `Ctrl+O` — back, the query with it.
-    await page.keyboard.type('и');
-    await expect(bar.locator('input')).toHaveValue('мельни');
-    await page.keyboard.press('Control+o');
-    await expect(bar).toHaveCount(0);
-    await expect(find.locator('input')).toBeFocused();
-    await expect(find.locator('input')).toHaveValue('мельни');
-    await expect(find.locator('.tab-menu-header').first()).toHaveText('Ноды');
-    // From `Tab` the same.
-    await page.keyboard.press('Escape');
-    await expect(find).toHaveCount(0);
-    await page.mouse.move(400, 640);
-    await page.keyboard.press('Tab');
-    await expect(find.locator('input')).toBeFocused();
-    await page.keyboard.type('пруд');
-    await page.keyboard.press('Control+f');
-    await expect(find).toHaveCount(0);
-    await expect(bar.locator('input')).toHaveValue('пруд');
-    await expect(
-      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Мельничный пруд' }),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(bar).toHaveCount(0);
-    expect((await graphNow(page)).names).toEqual(['Дневник', 'Мельница', 'Мельничный пруд']);
-    // On the star map: its search and unified Ctrl+F launcher.
-    const ws = page.locator('.workspace');
-    await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
-    await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
-    await page.keyboard.press('Control+o');
-    const search = page.locator('.map-search');
-    await expect(search.locator('input')).toBeFocused();
-    await page.keyboard.type('дневн');
-    await page.keyboard.press('Control+f');
-    await expect(search).toHaveCount(0);
-    await expect(bar.locator('input')).toBeFocused();
-    await expect(bar.locator('input')).toHaveValue('дневн');
-    await page.keyboard.press('Control+o');
-    await expect(bar).toHaveCount(0);
-    await expect(search.locator('input')).toBeFocused();
-    await expect(search.locator('input')).toHaveValue('дневн');
+    await expect(row.locator('.tab-menu-label')).toHaveText('Дневник');
+    await row.click();
+    await expect(win).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => window.__strataWs?.map()?.selectedId()))
+      .toBe(diary);
+    await expect(ws).toHaveAttribute('data-view', '3d');
   });
 
   test('a rename rewrites the [[links]] that named the node, in an open note too (13 §6.5)', async ({
@@ -5902,8 +6117,8 @@ test.describe('a workspace on the core', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('.note-window')).toHaveAttribute('data-mode', 'pinned');
     await page.keyboard.press('Control+o');
-    await page.locator('.find-menu input').fill('Цель');
-    await page.locator('.find-menu input').press('Enter');
+    await page.locator('.search-window input').fill('Цель');
+    await page.locator('.search-window input').press('Enter');
     const goal = await idOf(page, 'Цель');
     await expect
       .poll(() => page.evaluate(() => window.__strataWs?.editor()?.selected))
@@ -5961,7 +6176,7 @@ test.describe('a workspace on the core', () => {
     await expect(gecko).toHaveAttribute('data-animation', 'task-created');
   });
 
-  test('clicking the gecko opens anchored smart search, links nodes via Alt+Enter, and right-click pets', async ({
+  test('a click on the gecko opens the search window, Alt+Enter there wires the node; the right button pets (07 §10.4, 09 §3.2)', async ({
     page,
   }) => {
     await page.goto('/?plain');
@@ -5971,22 +6186,22 @@ test.describe('a workspace on the core', () => {
     await select(page, 'Альфа');
     const gecko = page.locator('[data-gecko-actor]');
     await expect(gecko).toBeVisible();
-    // Right-click pets the gecko without opening the launcher.
+    // The right button pets the gecko and opens nothing.
     await gecko.click({ button: 'right' });
     await expect(gecko).toHaveAttribute('data-animation', 'pet');
-    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
-    // Left-click opens the anchored smart launcher above Gecko.
+    const win = page.locator('.search-window');
+    await expect(win).toHaveCount(0);
     await gecko.click();
-    const launcher = page.locator('.gecko-launcher.is-anchored');
-    await expect(launcher).toBeVisible();
-    const field = launcher.locator('input');
+    const field = win.locator('input');
+    await expect(field).toBeFocused();
     await field.fill('Бета');
-    await expect(launcher.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Бета');
-    // Three quick actions on the node row; Alt+Enter links Бета to selected Альфа.
-    await expect(launcher.locator('.gecko-row.is-current .gecko-quick-act')).toHaveCount(3);
+    const row = win.locator('.tab-menu-row.is-current');
+    await expect(row.locator('.tab-menu-label')).toHaveText('Бета');
+    // What else the row does, in words on it; Alt+Enter wires «Бета» from the selected «Альфа».
+    await expect(row.locator('.search-act')).toHaveText(['Открыть', 'Связать']);
     await field.press('Alt+Enter');
-    await expect(launcher).toHaveCount(0);
-    await expect.poll(async () => (await graphNow(page)).edges.length).toBe(1);
+    await expect(win).toHaveCount(0);
+    await expect.poll(async () => (await graphNow(page)).edges).toEqual(['Альфа→Бета']);
     await expect(gecko).toHaveAttribute('data-animation', 'search-found');
   });
 
@@ -6026,7 +6241,7 @@ test.describe('a workspace on the core', () => {
     await expect(map).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('Ctrl+F on the star map lights the matches in the cluster in focus (08 §6.1)', async ({
+  test('Ctrl+F on the star map lights the matches, Enter flies to the star (08 §6.1)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -6050,28 +6265,24 @@ test.describe('a workspace on the core', () => {
           river: m?.idNamed('Эскиз реки') ?? null,
         };
       });
-    const { river } = await map();
+    const { forest, river } = await map();
     await page.keyboard.press('Control+f');
-    const bar = page.locator('.gecko-launcher');
-    const input = bar.locator('input');
+    const win = page.locator('.search-window');
+    const input = win.locator('input');
     await expect(input).toBeFocused();
     await input.fill('эскиз');
-    await expect(
-      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Эскиз леса' }),
-    ).toBeVisible();
-    await expect(
-      bar.locator('.gecko-row .tab-menu-label', { hasText: 'Эскиз реки' }),
-    ).toBeVisible();
-    // Esc closes without changing selection.
+    await expect(win.locator('.tab-menu-label')).toHaveText(['Эскиз леса', 'Эскиз реки']);
+    await expect.poll(async () => (await map()).lens).toEqual([forest, river].sort());
+    // Esc: nothing chosen, nothing dimmed.
     await input.press('Escape');
-    await expect(bar).toHaveCount(0);
-    await expect.poll(map).toMatchObject({ selected: null });
-    // Enter flies to the star found, keeping the map in 3D.
+    await expect(win).toHaveCount(0);
+    await expect.poll(map).toMatchObject({ lens: null, selected: null });
+    // Enter flies to the star found, the map stays.
     await page.keyboard.press('Control+f');
     await input.fill('реки');
-    await expect(bar.locator('.gecko-row.is-current .tab-menu-label')).toHaveText('Эскиз реки');
+    await expect(win.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText('Эскиз реки');
     await input.press('Enter');
-    await expect(bar).toHaveCount(0);
+    await expect(win).toHaveCount(0);
     await expect.poll(async () => (await map()).selected).toBe(river);
     await expect(ws).toHaveAttribute('data-view', '3d');
   });
@@ -7640,8 +7851,8 @@ test.describe('a workspace on the core', () => {
       .toEqual([[sketch, archive]]);
     // Flown near «Архив»: the shortcut's mark by the ring, as in 2D (06 §12.2).
     await page.keyboard.press('Control+o');
-    await page.locator('.map-search input').fill('Архив');
-    await page.locator('.map-search input').press('Enter');
+    await page.locator('.search-window input').fill('Архив');
+    await page.locator('.search-window input').press('Enter');
     await expect(page.locator('.proto-map-pin.is-shortcut:not([hidden])')).toHaveCount(1, {
       timeout: 10_000,
     });
@@ -7698,11 +7909,11 @@ test.describe('a workspace on the core', () => {
     expect(await named(page, 'Эскиз')).toBe(2);
     await page.keyboard.press('Control+z');
     await expect(ws).toHaveAttribute('data-nodes', '2');
-    // The palette pastes an appearance too, in «Архив».
+    // Its command pastes an appearance too, in «Архив».
     await enter(page, 'Архив');
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('появление');
-    await expect(page.locator('.command-palette .tab-menu-row.is-current')).toContainText(
+    await page.locator('.search-window input').fill('появление');
+    await expect(page.locator('.search-window .tab-menu-row.is-current')).toContainText(
       'Вставить как появление',
     );
     await page.keyboard.press('Enter');
@@ -7756,15 +7967,15 @@ test.describe('a workspace on the core', () => {
     expect(spots.chosen).toEqual([spots.copy]);
     await page.keyboard.press('Control+z');
     await expect(ws).toHaveAttribute('data-nodes', '1');
-    // The menu by the right button has it, with its key, and so does the palette.
+    // The menu by the right button has it, with its key, and so does the search window.
     const at0 = await at(page, 'Эскиз');
     await page.mouse.click(at0.x, at0.y, { button: 'right' });
     await page.getByRole('menuitem', { name: /Дублировать/ }).click();
     await expect(ws).toHaveAttribute('data-nodes', '2');
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('дублировать');
-    await expect(page.locator('.command-palette .tab-menu-row.is-current')).toContainText(
+    await page.locator('.search-window input').fill('дублировать');
+    await expect(page.locator('.search-window .tab-menu-row.is-current')).toContainText(
       'Дублировать',
     );
     await page.keyboard.press('Enter');
@@ -8290,15 +8501,15 @@ test.describe('a workspace on the core', () => {
     await expect(title).toHaveText('Эскиз моря');
     await expect(win).toHaveCount(0);
     await expect(page.locator('.name-input')).toHaveCount(0);
-    // Ctrl+F (unified Gecko launcher): Enter chooses and focuses the matched node.
+    // Ctrl+F: Enter chooses the node found, the keys go back to the canvas.
+    const search = page.locator('.search-window');
+    const field = search.locator('input');
+    const found = search.locator('.tab-menu-row.is-current .tab-menu-label');
     await page.keyboard.press('Control+f');
-    const field = page.locator('.gecko-launcher input');
     await field.fill('Эскиз неба');
-    await expect(page.locator('.gecko-launcher .gecko-row.is-current .tab-menu-label')).toHaveText(
-      'Эскиз неба',
-    );
+    await expect(found).toHaveText('Эскиз неба');
     await field.press('Enter');
-    await expect(page.locator('.gecko-launcher')).toHaveCount(0);
+    await expect(search).toHaveCount(0);
     await page.keyboard.press('Enter');
     await opened('Эскиз неба');
     // A row of «Ноды» (06 §17): a click chooses its node, Enter opens it —
@@ -8330,11 +8541,11 @@ test.describe('a workspace on the core', () => {
     await page.mouse.move(600, 560);
     await page.keyboard.press('Control+v');
     await expect(page.locator('.workspace')).toHaveAttribute('data-nodes', '3');
-    // The filter of «Ноды»: Enter chooses the first match, the keys go to the canvas.
-    const filter = page.locator('.layers-filter input');
-    await filter.fill('неба');
-    await expect(page.locator('.ws-layers .layer-label')).toHaveText(['Эскиз неба']);
-    await filter.press('Enter');
+    // «Поиск» of «Ноды»: the same, its button leaves the keys to the canvas.
+    await page.locator('.layers-search').click();
+    await field.fill('неба');
+    await expect(found).toHaveText('Эскиз неба');
+    await field.press('Enter');
     await expect(title).toHaveText('Эскиз неба');
     await expect(canvas).toBeFocused();
     await page.keyboard.press('Enter');
@@ -8623,7 +8834,7 @@ test.describe('a workspace on the core', () => {
     await page.keyboard.press('Shift+Slash');
     await page.mouse.click(10, 790);
     await expect(help).toHaveCount(0);
-    // «Клавиши» in the command palette.
+    // «Клавиши» by `Ctrl+P`.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
     await page.keyboard.type('клавиши');
@@ -9458,7 +9669,7 @@ test.describe('a workspace on the core', () => {
     // The palette's command opens it too, at the folder's own.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('фон');
+    await page.locator('.search-window input').fill('фон');
     await page.keyboard.press('Enter');
     await expect(palette).toBeVisible();
     await expect(scope('Эта папка')).toBeChecked();

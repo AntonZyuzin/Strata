@@ -24,6 +24,7 @@ export {
   type MenuTarget,
   type OpenAs,
   type Placeable as DropPlaceable,
+  type SearchLead,
   type WheelMode,
   WIRE_SHAPES,
 } from './editor';

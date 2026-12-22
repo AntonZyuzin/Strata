@@ -69,8 +69,8 @@ export type GeckoCompanionProps = {
   hidden?: boolean;
   onStateChange?: (snapshot: GeckoSnapshot) => void;
   onRopeFrame?: (snapshot: GeckoSnapshot) => void;
-  /** A short click hands the anchor to the host instead of petting (e.g. smart search). */
-  onLaunch?: (anchor: { x: number; y: number }) => void;
+  /** A short click is the host's instead of a stroke (e.g. its search window). */
+  onLaunch?: () => void;
   style?: CSSProperties;
   /** The gecko's accessible name: what a click, a double click and the keys do. */
   label?: string;
@@ -472,16 +472,11 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
     clearClick();
   };
 
-  // A short click (or Enter/Space) hands the gecko's anchor to the host when
-  // it can launch something, and pets the gecko otherwise.
+  // A short click (or Enter/Space) is the host's when it can launch
+  // something, and pets the gecko otherwise.
   const activate = () => {
-    const onLaunchProp = launch.current;
-    if (onLaunchProp) {
-      const state = engine.snapshot;
-      onLaunchProp({
-        x: (state.renderX ?? state.x) + (SPRITE_WIDTH * pixelScale) / 2,
-        y: state.renderY ?? state.y,
-      });
+    if (launch.current) {
+      launch.current();
     } else if (!hiddenRef.current && !pausedRef.current && !document.hidden) {
       engine.pet();
     }

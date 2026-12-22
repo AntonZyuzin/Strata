@@ -96,7 +96,7 @@ def parse_commands(commands_path: Path, ru_map: dict[str, str], en_map: dict[str
     """Extract every Command id + title + existing aliases from commands.ts."""
     src = commands_path.read_text(encoding="utf-8")
     start = src.find("export const COMMANDS")
-    end = src.find("/** The words a command is found by")
+    end = src.find("\n];", start)
     if start < 0 or end < 0:
         raise RuntimeError("Could not isolate COMMANDS array in commands.ts")
     body = src[start:end]
@@ -203,6 +203,40 @@ def clean_phrases(items: object, limit: int = 12) -> list[str]:
     return out
 
 
+def view_of(command_id: str) -> str:
+    """Where a command runs: on the canvas, on the star map, or in both."""
+    return command_id.split(".")[0] if command_id.startswith(("canvas.", "map.")) else ""
+
+
+def drop_taken(phrases: dict[str, dict[str, list[str]]], commands: list[dict]) -> int:
+    """Drop each phrase that is another command's title: that command's word, not a guess for this one.
+
+    «назад» of «Отменить» undid the last step where there was nowhere to go
+    back to (09 §3.5). A command of the canvas and one of the star map may
+    share a phrase: only one of the two can run at a time.
+    """
+    titles: dict[str, set[str]] = {}
+    for c in commands:
+        for title in clean_phrases([c["ru"], c["en"]]):
+            titles.setdefault(title, set()).add(c["id"])
+    dropped = 0
+    for cid, entry in phrases.items():
+        for lang, items in entry.items():
+            kept = []
+            for phrase in items:
+                owners = titles.get(phrase, set())
+                rivals = [
+                    o for o in owners if o != cid and (view_of(o) == view_of(cid) or "" in (view_of(o), view_of(cid)))
+                ]
+                if rivals and cid not in owners:
+                    dropped += 1
+                    print(f"  [gen] {cid}: «{phrase}» is the title of {', '.join(rivals)}, dropped", file=sys.stderr, flush=True)
+                else:
+                    kept.append(phrase)
+            entry[lang] = kept
+    return dropped
+
+
 SYSTEM_PROMPT = """You generate compact, high-recall colloquial search synonym dictionaries for Strata (Gexogon), a visual node-based knowledge & project canvas app (notes, tasks, projects, folders/networks, boards, checklists, files, wires, 3D star map).
 
 Users often type naive, conversational, "dumb", or everyday phrases when they do NOT remember the official command or entity name.
@@ -300,6 +334,7 @@ def main() -> int:
             print(f"[gen-smart-aliases] Generating command batch {idx}/{total} ({len(chunk)} cmds)...", file=sys.stderr, flush=True)
             part = generate_batch(base_url, f"commands-{idx}/{total}", chunk)
             commands_dict.update(part)
+        drop_taken(commands_dict, commands)
 
         output = {
             "version": 1,

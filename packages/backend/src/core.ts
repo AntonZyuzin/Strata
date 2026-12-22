@@ -538,7 +538,7 @@ export interface TreeItem {
   icon?: string;
   /** Its colour (05 §4.1): the rim of its bubble, the frame of its icon in «Ноды». */
   color?: number;
-  /** Its flags: templates are offered in the Tab menu (06 §5.2). */
+  /** Its flags: templates are offered in the search window (06 §5.2). */
   flags?: Flag[];
   /**
    * The networks it also appears in, its primary aside (05 §5): the path
@@ -834,7 +834,7 @@ export class Core {
 
   /**
    * A copy of a node at (x, y) in `net`, everything inside it too: a template
-   * chosen in the Tab menu (05 §7); `inputs` wire into it. One step of undo;
+   * chosen in the search window (05 §7); `inputs` wire into it. One step of undo;
    * the copy's id back.
    */
   async copyNode(

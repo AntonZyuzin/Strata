@@ -130,12 +130,12 @@ async function toMap(page: Page) {
 /** `Ctrl+O` on the map: a flight to the star named `name`; it is selected. */
 async function flyTo(page: Page, name: string): Promise<string> {
   await page.keyboard.press('Control+o');
-  const search = page.locator('.map-search input');
+  const search = page.locator('.search-window input');
   await expect(search).toBeFocused();
   await search.fill(name);
-  await expect(page.locator('.map-search .tab-menu-row').first()).toContainText(name);
+  await expect(page.locator('.search-window .tab-menu-row').first()).toContainText(name);
   await search.press('Enter');
-  await expect(page.locator('.map-search')).toHaveCount(0);
+  await expect(page.locator('.search-window')).toHaveCount(0);
   const id = await ask(page, 'idNamed', name);
   if (!id) throw new Error(`no star ${name}`);
   await expect.poll(() => ask(page, 'selectedId')).toBe(id);
@@ -208,7 +208,7 @@ test.describe('the star map without 2D (04 S6, 08 §1.2)', () => {
     expect((await ask(page, 'cards')).full).toBe(playtest);
     // Step 6: Tab — the note goes into «Проекты», wired from «Плейтест».
     await page.keyboard.press('Tab');
-    await expect(page.locator('.tab-menu-target')).toHaveText('→ Проекты · от «Плейтест»');
+    await expect(page.locator('.tab-menu-target')).toHaveText('→ Проекты · нить от «Плейтест»');
     await page.keyboard.type('Итоги плейтеста 1');
     await page.keyboard.press('Enter');
     await expect(page.locator('.tab-menu')).toHaveCount(0);
@@ -524,10 +524,10 @@ test.describe('the star map without 2D (04 S6, 08 §1.2)', () => {
     await page.keyboard.press('KeyM');
     await expect(page.locator('.toast', { hasText: 'Звёздная карта выключена' })).toHaveCount(1);
     await expect(page.locator('.workspace')).toHaveAttribute('data-view', '2d');
-    // The palette turns it on by hand: «высокое» — with bloom.
+    // Its command turns it on by hand: «высокое» — with bloom.
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('качество карты высокое');
-    await expect(page.locator('.command-palette .tab-menu-row').first()).toContainText(
+    await page.locator('.search-window input').fill('качество карты высокое');
+    await expect(page.locator('.search-window .tab-menu-row').first()).toContainText(
       'Качество карты: высокое',
     );
     await page.keyboard.press('Enter');

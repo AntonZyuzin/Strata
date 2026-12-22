@@ -129,8 +129,8 @@ export interface MapNav {
    * page point `x`, `y`, radius `r`: false when it has none to show there.
    */
   open: (id: string, at: { x: number; y: number; r: number }) => boolean;
-  /** `Tab` (08 §6.4): the Tab menu at a page point, for network `net`, wired from `from`. */
-  create: (at: { x: number; y: number; net: string; from: string | null }) => void;
+  /** `Tab` (08 §6.4): the search window, a node made there goes to network `net`, wired from `from`. */
+  create: (at: { net: string; from: string | null }) => void;
   flag: (ids: string[], flag: 'key' | 'template') => void;
   /** `Delete` / `Shift+Delete` (08 §6.7) from the contextual network `net`. */
   remove: (id: string, net: string, everywhere: boolean) => void;
@@ -288,11 +288,10 @@ export class Map3D {
   private focus = 0;
   /** The focus is drawn: the rest dimmed (after `I`, `U`, `H`, a quick mark). */
   private focusShown = false;
-  /** The star under the pointer, and where the pointer is on the canvas. */
+  /** The star under the pointer. */
   private hovered: number | null = null;
-  private pointer: { x: number; y: number } | null = null;
   private hoverTimer = 0;
-  /** `Ctrl+F`'s matches (08 §6.1): lit over the cluster's dimming while the bar is open. */
+  /** The search's matches (08 §6.1): lit over the cluster's dimming while it is open. */
   private lit: Uint8Array | null = null;
   /** Screen points of every body: x, y, depth (`StarMap.projectAll`), as of the last frame. */
   private scr = new Float32Array(0);
@@ -682,7 +681,7 @@ export class Map3D {
   // ── Search, lens, selection (08 §6.1) ─────────────────────────────────
 
   /**
-   * `Ctrl+F` on the map (08 §6.1): the matches stay bright and the rest dims
+   * The search on the map (08 §6.1): the matches stay bright and the rest dims
    * as outside the cluster in focus; `null` gives the cluster's dimming back.
    */
   lens(ids: readonly string[] | null): void {
@@ -704,7 +703,7 @@ export class Map3D {
     this.draw();
   }
 
-  /** The nodes `Ctrl+F` lights now, or null with no lens; for tests. */
+  /** The nodes the search lights now, or null with no lens; for tests. */
   lensIds(): string[] | null {
     const { lit, space } = this;
     if (!lit || !space) return null;
@@ -1375,15 +1374,7 @@ export class Map3D {
     const nav = this.nav;
     if (!space || !nav) return;
     const net = from !== null ? this.contextNet(from) : (space.ids[this.focus] ?? space.ids[0]);
-    const r = this.canvas.getBoundingClientRect();
-    const s = from !== null ? this.screenOfBody(from) : null;
-    const p = s ?? this.pointerPage() ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    nav.create({
-      x: p.x,
-      y: p.y,
-      net: net ?? '',
-      from: from !== null ? (space.ids[from] ?? null) : null,
-    });
+    nav.create({ net: net ?? '', from: from !== null ? (space.ids[from] ?? null) : null });
   }
 
   /** `B` (08 §3.6): pinned where it is, or free again; on this device. */
@@ -1677,19 +1668,11 @@ export class Map3D {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
-  private pointerPage(): { x: number; y: number } | null {
-    const p = this.pointer;
-    if (!p) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + p.x, y: r.top + p.y };
-  }
-
   private pointerDown(e: PointerEvent): void {
     if (this.state !== '3d') return;
     this.stop();
     this.canvas.setPointerCapture(e.pointerId);
     const p = this.local(e);
-    this.pointer = p;
     if (e.button === 2) {
       this.gesture = { t: 'look', x: e.clientX, y: e.clientY, moved: 0, since: performance.now() };
       return;
@@ -1741,7 +1724,6 @@ export class Map3D {
   private pointerMove(e: PointerEvent): void {
     if (this.state !== '3d') return;
     const p = this.local(e);
-    this.pointer = p;
     const g = this.gesture;
     if (!g) {
       // A reflection nearer than any star: its node, its label by the ring (08 §2.3).

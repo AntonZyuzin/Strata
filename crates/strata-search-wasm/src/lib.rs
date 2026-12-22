@@ -1,8 +1,7 @@
 //! WASM bindings of `strata-search` (09 §2.7): the UI's search worker holds
-//! the names of the open workspace and answers the Tab menu, `Ctrl+O`,
-//! `Ctrl+F`, the «Ноды» filter and the star map's search. Items and contexts
-//! cross as JSON (the core's tree items as they are); answers are node
-//! numbers in the items' order.
+//! the names of the open workspace and answers the search window. Items and
+//! contexts cross as JSON (the core's tree items as they are); answers are
+//! node numbers in the items' order.
 
 use serde::Serialize;
 use strata_search::{Context, Find, Index, Item, Scope};
@@ -18,7 +17,7 @@ pub struct Names {
 #[derive(Serialize)]
 struct Found {
     nodes: Vec<u32>,
-    /// Filters the query has that `Ctrl+F` does not know: left out.
+    /// Filters the query has that the syntax does not know: left out.
     unknown: Vec<String>,
     /// The query's text without filters, for the fuzzy line (§3.3).
     text: String,
@@ -56,7 +55,7 @@ impl Names {
         Ok(self.index.query(query, &ctx))
     }
 
-    /// `Ctrl+F` (§3.3): JSON of `nodes`, `unknown`, `text`; `scope` — JSON.
+    /// A query's filters (§3.3): JSON of `nodes`, `unknown`, `text`; `scope` — JSON.
     pub fn find(&self, query: &str, case: bool, scope: &str) -> Result<String, JsError> {
         let scope: Scope = serde_json::from_str(scope).map_err(bad)?;
         let find = Find::parse(query);
@@ -69,7 +68,7 @@ impl Names {
     }
 }
 
-/// A short list by name only — the Tab menu's kinds and templates: pairs of
+/// A short list by name only — commands, kinds, templates: pairs of
 /// an index into `names` and its score, best first; 1000 — the name exactly.
 #[wasm_bindgen(js_name = rankNames)]
 pub fn rank_names(query: &str, names: Vec<String>, limit: usize) -> Vec<i32> {

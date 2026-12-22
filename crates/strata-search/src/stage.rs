@@ -1,7 +1,7 @@
 //! The stages of matching (09 §2.3): a normalized query against a
 //! normalized name, then both keyboard layouts (§2.4).
 
-use crate::norm::{initials, norm, switch_layout};
+use crate::norm::{initials, norm, other_layout};
 
 /// The optimal string alignment distance — Damerau–Levenshtein with
 /// adjacent transpositions (§2.3, «Опечатки») — from `a` to the nearest
@@ -150,7 +150,7 @@ pub(crate) fn stage_of(a: &Asked, name: &str, initials: &str) -> Option<i32> {
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let n = norm(name);
     let direct = stage(&norm(query), &n);
-    let swapped = stage(&norm(&switch_layout(query)), &n).map(|s| s - 20);
+    let swapped = stage(&other_layout(query), &n).map(|s| s - 20);
     direct.max(swapped)
 }
 
@@ -205,5 +205,8 @@ mod tests {
         assert_eq!(score(",jtdrf", "Боёвка"), Some(980));
         assert_eq!(score("Доска", "Доска"), Some(1000));
         assert_eq!(score("Цель", "Боёвка"), None);
+        // `,fu` is not the initials of «follow up», `c.;` does not begin «Copy».
+        assert_eq!(score("баг", "follow up"), None);
+        assert_eq!(score("сюж", "Copy"), None);
     }
 }

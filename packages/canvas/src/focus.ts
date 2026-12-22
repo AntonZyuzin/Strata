@@ -3,7 +3,7 @@
  * its keys on the window, so a key pressed on the Chrome would act twice —
  * on the control and on the canvas: `Enter` on a path's button also opened
  * the chosen node, a list's arrows also walked the canvas, `Tab` on the
- * panel's button opened the Tab menu instead of going on. Each control keeps
+ * panel's button opened the search window instead of going on. Each control keeps
  * the keys WAI-ARIA gives it (APG, «Keyboard interaction»); the canvas gets
  * the rest, its shortcuts among them, from wherever the focus is.
  */

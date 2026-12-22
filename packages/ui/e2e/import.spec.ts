@@ -69,14 +69,14 @@ test.describe('«Импорт из Obsidian…» outside the home (owner 2026-11
     await expect(page.locator('.import-report')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('.tab', { hasText: 'V-synth' })).toBeVisible();
     await page.locator('.import-report .window-close').click();
-    // In a workspace, the palette: the home first, then the picker.
+    // In a workspace, its command (`Ctrl+P`): the home first, then the picker.
     await page.evaluate(() =>
       (
         window as unknown as { __strataWs?: { view: { canvas: HTMLElement } } }
       ).__strataWs?.view.canvas.focus(),
     );
     await page.keyboard.press('Control+p');
-    await page.locator('.command-palette .palette-query').fill('obsidian');
+    await page.locator('.search-window input').fill('obsidian');
     const again = page.waitForEvent('filechooser');
     await page.keyboard.press('Enter');
     await again;
@@ -106,13 +106,13 @@ test('a vault comes in from the home screen and goes back with one undo', async 
   for (const name of ['Входящие', 'Проекты', 'Заметки', 'План', 'Рисунок', 'Идей']) {
     expect(root, name).toContain(name);
   }
-  // The palette opens the report again; a line goes to its node.
+  // Its command opens the report again; a line goes to its node.
   await page
     .locator('.workspace canvas')
     .first()
     .click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('Control+p');
-  await page.locator('.command-palette .palette-query').fill('отчёт импорта');
+  await page.locator('.search-window input').fill('отчёт импорта');
   await page.keyboard.press('Enter');
   await expect(report).toBeVisible();
   await report

@@ -1,4 +1,4 @@
-//! Houdini Find's syntax for `Ctrl+F` (09 §3.3): a word is a substring of
+//! Houdini Find's syntax in the search window (09 §3.3): a word is a substring of
 //! the name, `*` and `?` mask the whole name, quotes ask for the name as it
 //! is, `@вид` and `+флаг` filter, `-` excludes. Every term must hold. The
 //! words of the syntax are Russian and English whatever the interface's
@@ -25,7 +25,7 @@ enum Term {
     Flag { flag: Flag, not: bool },
 }
 
-/// A parsed `Ctrl+F` query.
+/// A parsed query with filters.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Find {
     terms: Vec<Term>,

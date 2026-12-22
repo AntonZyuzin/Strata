@@ -13,7 +13,7 @@ Compact execution rules automatically injected into Qwen exec runs.
 - Every modal dialog traps `Tab` inside (`keepTab`), sets initial focus predictably (`Cancel` for destructive dialogs), closes on `Esc`, and restores focus to its trigger (never drops focus to `body`).
 - When a focused row/button disappears after an action, move focus to the next actionable control or the window's close button `×`.
 - While a modal window/report is open, canvas keyboard shortcuts (`Tab`, arrows, `Del`) must NOT fire.
-- Searchable listboxes (`CommandPalette`, `TabMenu`, `IconPalette`) MUST bind `role="combobox"`, `aria-expanded="true"`, `aria-controls`, and `aria-activedescendant` pointing to the current `role="option"` id (matching `ColorPalette.tsx`).
+- Searchable listboxes (`SearchWindow`, `IconPalette`) MUST bind `role="combobox"`, `aria-expanded="true"`, `aria-controls`, and `aria-activedescendant` pointing to the current `role="option"` id (matching `ColorPalette.tsx`).
 - Use `ControlOrMeta` for cross-platform shortcuts.
 
 ## i18n & Testing

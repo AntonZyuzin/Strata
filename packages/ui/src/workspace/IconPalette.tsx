@@ -1,6 +1,7 @@
 import type { NodeSize } from '@strata/backend';
 import type { IconAuthor, IconPreset } from '@strata/canvas';
 import { iconName, iconTerms, type Locale, t } from '@strata/i18n';
+import type { SearchClient } from '@strata/search';
 import {
   type CSSProperties,
   type DragEvent,
@@ -15,7 +16,6 @@ import { activeOptionId, listboxId, optionId } from '../combobox';
 import type { IconName } from '../icons/Icon';
 import { pointerMoved } from '../pointer';
 import { loadSizes, saveSizes } from '../prefs';
-import type { MenuSearch } from '../proto/menu';
 import { IconButton } from '../TabBar';
 import { emojiIn, withoutEmoji } from './emoji';
 import { type Cells, cellsDragged, type Grab, WindowGrips } from './grips';
@@ -59,7 +59,7 @@ type GroupId = 'emoji' | 'own' | 'presets';
  * (07 §6.4): a picture from the disk, or the style of the one the node has;
  * a picture dropped on the palette does the same. With the query empty, the
  * workspace's own icons come first, the group «Свои» (07 §6.5). Opens at the
- * cursor, kept inside the canvas; the Tab menu's window, its width in `ch`.
+ * cursor, kept inside the canvas; the menus' window, its width in `ch`.
  */
 export function IconPalette(props: {
   locale: Locale;
@@ -80,7 +80,7 @@ export function IconPalette(props: {
   x: number;
   y: number;
   bounds?: DOMRect | undefined;
-  search: Pick<MenuSearch, 'rank'>;
+  search: Pick<SearchClient, 'rank'>;
   /**
    * An icon — a preset's or one's own reference — or null, back to the
    * kind's; `forKind` (`Ctrl`): the kind's icon of the workspace (05 §4.1).

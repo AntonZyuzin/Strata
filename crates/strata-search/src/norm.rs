@@ -177,6 +177,19 @@ pub fn switch_layout(s: &str) -> String {
         .collect()
 }
 
+/// A query as it reads in the other layout (§2.4), normalized; empty when
+/// there is nothing to look by. Seven Russian letters are punctuation there:
+/// «баг» is `,fu`, and two letters left of it would find what they never meant.
+pub fn other_layout(query: &str) -> String {
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
+    let other = norm(&switch_layout(query));
+    let left = letters(&other);
+    if left < 3 && left < letters(&norm(query)) {
+        return String::new();
+    }
+    other
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +236,16 @@ mod tests {
         assert_eq!(switch_layout(",jtdrf"), "боевка");
         assert_eq!(switch_layout("Привет"), "ghbdtn");
         assert_eq!(switch_layout("[]"), "хъ");
+    }
+
+    #[test]
+    fn a_word_that_is_punctuation_in_the_other_layout_is_not_looked_for_there() {
+        assert_eq!(other_layout("ljcrf"), "доска");
+        assert_eq!(other_layout(",jtdrf"), "боевка");
+        assert_eq!(other_layout("руддщб цщкдв"), "hello world");
+        assert_eq!(other_layout("с"), "c");
+        assert_eq!(other_layout("баг"), "");
+        assert_eq!(other_layout("сюж"), "");
+        assert_eq!(other_layout("б"), "");
     }
 }

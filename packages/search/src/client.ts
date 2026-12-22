@@ -38,7 +38,7 @@ export class SearchClient {
     return 'ids' in a ? a.ids : [];
   }
 
-  /** `Ctrl+F` over collection `name` (09 §3.3). */
+  /** A filter over collection `name` (09 §3.3). */
   async find(name: string, q: string, caseSensitive: boolean, scope: Scope): Promise<Found> {
     const a = await this.ask({ t: 'find', id: 0, name, q, caseSensitive, scope });
     return 'found' in a ? a.found : { ids: [], unknown: [], text: '' };

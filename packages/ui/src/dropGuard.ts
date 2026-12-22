@@ -20,8 +20,8 @@ export function guardDrops(win: Window): void {
   win.addEventListener('drop', refuse);
 }
 
-/** A field that takes dropped text: an input, a text area, an editor. */
-function typesInto(target: EventTarget | null): boolean {
+/** A field that takes text, dropped or typed: an input, a text area, an editor. */
+export function typesInto(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target instanceof HTMLElement && target.isContentEditable) return true;
   return target.closest('input, textarea') !== null;

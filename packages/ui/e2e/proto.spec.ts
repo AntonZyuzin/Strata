@@ -275,20 +275,22 @@ for (const { viewport, deviceScaleFactor } of LAYOUTS) {
     const parts = ['.proto-top', '.proto-status', '.proto-status button:first-of-type'];
     for (const side of [ru, en]) {
       expect(await overflowing(side.page, '.proto-top, .proto-status')).toEqual([]);
-      // The Tab menu at the centre of the canvas, empty query: the kinds.
+      // The search window in the middle of the screen, empty query: the kinds.
       await side.page.mouse.move(viewport.width / 2, viewport.height / 2);
       await side.page.keyboard.press('Tab');
-      await expect(side.page.locator('.tab-menu')).toBeVisible();
-      expect(await overflowing(side.page, '.tab-menu')).toEqual([]);
-      const menu = await box(side.page, '.tab-menu');
-      // 52 ch of the UI font: 364 px at DPR 1 and 2, wider with the pixel font at 1.25 and 1.5.
-      expect(Math.abs(menu.width - (await chWidth(side.page, 52)))).toBeLessThanOrEqual(0.5);
-      // Clamped into the canvas: the status bar stays visible.
-      expect(menu.y + menu.height).toBeLessThanOrEqual((await box(side.page, '.proto-status')).y);
+      await expect(side.page.locator('.search-window')).toBeVisible();
+      expect(await overflowing(side.page, '.search-window')).toEqual([]);
+      const win = await box(side.page, '.search-window');
+      // 80 ch of the UI font: 560 px at DPR 1 and 2, wider with the pixel font at 1.25 and 1.5.
+      const wide = await chWidth(side.page, 80);
+      expect(Math.abs(win.width - wide)).toBeLessThanOrEqual(1);
+      expect(Math.abs(win.x + win.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1);
+      // The status bar stays visible.
+      expect(win.y + win.height).toBeLessThanOrEqual((await box(side.page, '.proto-status')).y);
     }
     await ru.page.screenshot({ path: info.outputPath('ru.png') });
     await en.page.screenshot({ path: info.outputPath('en.png') });
-    for (const sel of [...parts, '.tab-menu']) {
+    for (const sel of [...parts, '.search-window']) {
       const a = await box(ru.page, sel);
       const b = await box(en.page, sel);
       for (const k of ['x', 'y', 'width', 'height'] as const) {

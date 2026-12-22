@@ -7,7 +7,9 @@
 //! the database.
 
 use crate::access::Access;
+use crate::comments::{Said, Say, Talk, TalkError, named_in};
 use crate::db::{Account, Db, DbError};
+use crate::notices::Told;
 use crate::roles::{self, Action, Refusal, action_of, writes};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -166,6 +168,8 @@ impl Seer {
 #[derive(Default)]
 struct Core {
     ws: Option<Workspace<SqliteStore>>,
+    /// The comments beside it (ADR-0019): read as they are first asked for.
+    talk: Option<Talk>,
     windows: HashMap<Who, Kept>,
     /// Grows with every write: a view computed at `rev` serves till the next.
     rev: u64,
@@ -182,6 +186,7 @@ impl Core {
     /// Everything read from the workspace is to be read again.
     fn forget(&mut self) {
         self.ws = None;
+        self.talk = None;
         self.windows.clear();
         self.views.clear();
         self.seers.clear();
@@ -247,8 +252,20 @@ pub enum SpaceError {
     /// An archive would carry boards closed to who asks (11 §5).
     #[error("the workspace holds others' closed boards")]
     OthersBoards,
+    #[error(transparent)]
+    Talk(TalkError),
     #[error("the call failed on the server")]
     Failed,
+}
+
+impl From<TalkError> for SpaceError {
+    fn from(e: TalkError) -> Self {
+        match e {
+            TalkError::Closed => SpaceError::Closed,
+            TalkError::Forbidden => SpaceError::Forbidden,
+            e => SpaceError::Talk(e),
+        }
+    }
 }
 
 impl SpaceError {
@@ -257,6 +274,7 @@ impl SpaceError {
     pub fn note(&self, what: &str) {
         let ours = match self {
             SpaceError::Db(_) | SpaceError::Io(_) | SpaceError::Failed => true,
+            SpaceError::Talk(e) => matches!(e, TalkError::Db(_)),
             SpaceError::Core(e) => {
                 !matches!(e, CoreError::Invalid(_) | CoreError::Forbidden) && e.code().is_none()
             }
@@ -273,7 +291,10 @@ impl SpaceError {
             SpaceError::Forbidden => "forbidden",
             SpaceError::OthersBoards => "others-boards",
             SpaceError::Core(e) => e.code().unwrap_or("core"),
-            SpaceError::Db(_) | SpaceError::Io(_) | SpaceError::Failed => "failed",
+            SpaceError::Talk(TalkError::Invalid(_)) => "bad-request",
+            SpaceError::Db(_) | SpaceError::Io(_) | SpaceError::Talk(_) | SpaceError::Failed => {
+                "failed"
+            }
         }
     }
 }
@@ -297,7 +318,10 @@ fn refusal(code: &str, message: &str, invalid: bool) -> Arc<str> {
 }
 
 fn refused(e: &SpaceError) -> Arc<str> {
-    let refused = matches!(e, SpaceError::Closed | SpaceError::Forbidden);
+    let refused = matches!(
+        e,
+        SpaceError::Closed | SpaceError::Forbidden | SpaceError::Talk(TalkError::Invalid(_))
+    );
     refusal(e.code(), &e.to_string(), refused)
 }
 
@@ -540,6 +564,187 @@ impl Hub {
             core.views.insert(key, (rev, Arc::clone(&answer)));
         }
         Ok(answer)
+    }
+
+    // --- the talk on a canvas (05 §15, ADR-0019)
+
+    /// A call about comments: rights are one's role on the canvas; its
+    /// answer is kept as a core call's is, so one asked again is not said twice.
+    pub fn talk(&self, who: &Who, space: &str, n: u64, say: &Say) -> Arc<str> {
+        self.said(who, space, n, say).unwrap_or_else(|e| {
+            e.note(space);
+            refused(&e)
+        })
+    }
+
+    fn said(&self, who: &Who, space: &str, n: u64, say: &Say) -> Result<Arc<str>> {
+        let room = self.room(space)?;
+        let mut core = lock(&room.core);
+        let core = &mut *core;
+        self.ready(space, &room, core)?;
+        let seer = self.seer(core, space, &who.person)?;
+        if core.talk.is_none() {
+            let talk = Talk::open(&room.dir)?;
+            let gone: Vec<String> = core
+                .owned
+                .iter()
+                .filter(|(_, now)| now.is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            talk.forget(&gone)?;
+            core.talk = Some(talk);
+        }
+        let talk = core.talk.as_mut().ok_or(SpaceError::Closed)?;
+        let canvas = talk.canvas_of(&say.about())?.ok_or(SpaceError::Closed)?;
+        // A canvas closed to them, in the trash or gone: there is no talk on it.
+        let node = NodeId::parse(&canvas).map_err(|_| SpaceError::Closed)?;
+        let role = seer.sight.owned.get(&node).copied().flatten();
+        let alive = self.db.access(space, &canvas)?.is_some_and(|a| a.alive());
+        let role = role.filter(|_| alive).ok_or(SpaceError::Closed)?;
+        if role < say.needs() {
+            return Err(SpaceError::Forbidden);
+        }
+        let me = who.person.account();
+        if let Say::Threads { .. } = say {
+            let threads = talk.threads(&canvas, me, None)?;
+            let people = self.people_of(space, &canvas, me, &threads)?;
+            let v = json!({
+                "type": "threads", "canvas": canvas, "threads": threads, "people": people,
+            });
+            return Ok(v.to_string().into());
+        }
+        // A guest has no name to sign with, nor a place to keep what was read.
+        let me = me.ok_or(SpaceError::Forbidden)?;
+        let kept = core.windows.entry(who.clone()).or_insert_with(|| Kept {
+            undo: Session::default(),
+            answers: VecDeque::new(),
+            last: Instant::now(),
+        });
+        kept.last = Instant::now();
+        if let Some((_, answer)) = kept.answers.iter().find(|(k, _)| *k == n) {
+            return Ok(Arc::clone(answer));
+        }
+        let done = talk.say(&canvas, me, role, say)?;
+        let one = |talk: &Talk, id: &str| -> Result<Value> {
+            let thread = talk.threads(&canvas, Some(me), Some(id))?.pop();
+            Ok(json!({ "type": "thread", "thread": thread }))
+        };
+        let answer = match &done {
+            Said::Thread(id, _) | Said::CommentGone { thread: id, .. } => one(talk, id)?,
+            Said::ThreadGone(id) => json!({ "type": "threadGone", "thread": id }),
+            Said::Read => json!({ "type": "done" }),
+        };
+        let answer: Arc<str> = answer.to_string().into();
+        kept.answers.push_back((n, Arc::clone(&answer)));
+        if kept.answers.len() > ANSWERS {
+            kept.answers.pop_front();
+        }
+        self.tell_talk(core, who, space, &node, &done, say)?;
+        Ok(answer)
+    }
+
+    /// Whom the talk names: its authors, and — for one with an account —
+    /// everyone who sees the canvas, to be named in it (06 §20.3). A guest is
+    /// told no logins.
+    fn people_of(
+        &self,
+        space: &str,
+        canvas: &str,
+        me: Option<&str>,
+        threads: &[Value],
+    ) -> Result<Vec<Value>> {
+        let mut said: HashSet<String> = HashSet::new();
+        for t in threads {
+            said.extend(t["resolved"]["by"].as_str().map(str::to_owned));
+            for c in t["comments"].as_array().into_iter().flatten() {
+                said.extend(c["author"].as_str().map(str::to_owned));
+                said.extend(named_in(c["text"].as_str().unwrap_or_default()));
+                for r in c["reactions"].as_array().into_iter().flatten() {
+                    let people = r["people"].as_array().into_iter().flatten();
+                    said.extend(people.filter_map(Value::as_str).map(str::to_owned));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for a in self.db.accounts()? {
+            let sees =
+                me.is_some() && !a.disabled && self.db.role_on(&a.id, space, canvas)?.is_some();
+            if sees || said.contains(&a.id) {
+                let login = if me.is_some() { a.login.as_str() } else { "" };
+                out.push(json!({ "id": a.id, "name": a.name, "login": login, "sees": sees }));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every window that sees the canvas reads the talk again; whoever is
+    /// named, or takes part in the thread, finds it among their notices.
+    fn tell_talk(
+        &self,
+        core: &mut Core,
+        by: &Who,
+        space: &str,
+        canvas: &NodeId,
+        done: &Said,
+        say: &Say,
+    ) -> Result<()> {
+        let node = canvas.to_text();
+        let me = by.person.account().unwrap_or_default();
+        let news = json!({ "t": "notices" });
+        let mut told: HashSet<String> = HashSet::new();
+        match done {
+            Said::Thread(_, Some(heard)) => {
+                self.db.renotice(&heard.comment, &heard.text)?;
+                let t = Told {
+                    space,
+                    node: &node,
+                    thread: &heard.thread,
+                    comment: &heard.comment,
+                    author: me,
+                    text: &heard.text,
+                };
+                for (people, named) in [(&heard.named, true), (&heard.taking_part, false)] {
+                    for a in people {
+                        // One who does not see the board is told nothing of it.
+                        if self.db.role_on(a, space, &node)?.is_some() {
+                            self.db.notice(a, named, &t)?;
+                            told.insert(a.clone());
+                        }
+                    }
+                }
+            }
+            Said::ThreadGone(thread) => told.extend(self.db.unnotice(thread, None)?),
+            Said::CommentGone { thread, comment } => {
+                told.extend(self.db.unnotice(thread, Some(comment))?);
+            }
+            Said::Thread(_, None) | Said::Read => {}
+        }
+        let read = match say {
+            Say::ReadThreads { thread, on, .. } => on.then_some(thread.as_deref()),
+            Say::Reply { thread, .. } => Some(Some(thread.as_str())),
+            _ => None,
+        };
+        if let Some(thread) = read
+            && self.db.noticed(me, Some(&node), thread)?
+        {
+            told.insert(me.to_owned());
+        }
+        for a in told {
+            self.tell_person(&Person::Account(a), &news);
+        }
+        // What one has read is news for one's own windows only.
+        let own = matches!(done, Said::Read);
+        let e = json!({ "t": "talk", "ws": space, "canvas": node });
+        for (_, who, out) in self.windows_on(space) {
+            if who == *by || (own && who.person != by.person) {
+                continue;
+            }
+            let seer = self.seer(core, space, &who.person)?;
+            if matches!(seer.sight.owned.get(canvas), Some(Some(_))) {
+                out.tell(&e);
+            }
+        }
+        Ok(())
     }
 
     /// What `by` changed, told to every window on the workspace that sees

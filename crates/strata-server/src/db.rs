@@ -205,6 +205,7 @@ impl Db {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::access::SCHEMA)?;
+        db.execute_batch(crate::notices::SCHEMA)?;
         Ok(Self { db: Mutex::new(db) })
     }
 

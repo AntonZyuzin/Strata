@@ -257,6 +257,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/me", get(me).patch(change_me))
         .route("/me/password", post(change_password))
         .route("/me/sign-out-all", post(sign_out_all))
+        .route("/me/notices", get(notices))
+        .route("/me/notices/seen", post(notices_seen))
         .route("/people", get(people))
         .route("/spaces", get(spaces).post(create_space))
         .route("/spaces/import", post(import_space))
@@ -696,6 +698,19 @@ async fn sign_out_all(State(app): Shared, from: From_, me: Me) -> Answer<Respons
 }
 
 /// The accounts of the server (☑ Q-11-13): to invite and to mention.
+/// What one is told of: named in a comment, answered (06 §20.5).
+async fn notices(State(app): Shared, me: Me) -> Answer<Json<Value>> {
+    blocking(&app, move |app| {
+        Ok(Json(json!({ "notices": app.db.notices(&me.account.id)? })))
+    })
+    .await
+}
+
+async fn notices_seen(State(app): Shared, me: Me) -> Answer<Json<Value>> {
+    app.db.noticed(&me.account.id, None, None)?;
+    Ok(Json(json!({})))
+}
+
 async fn people(State(app): Shared, _me: Me) -> Answer<Json<Value>> {
     let people: Vec<Person> = app
         .db

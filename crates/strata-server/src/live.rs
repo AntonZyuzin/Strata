@@ -15,6 +15,7 @@
 //! asked again with its number `n` is answered once within one run only.
 
 use crate::App;
+use crate::comments;
 use crate::db::Account;
 use crate::space::{Line, Person, Who};
 use axum::extract::ws::{Message, WebSocket};
@@ -24,7 +25,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use strata_core::api::Request;
 use tokio::sync::{Notify, mpsc};
 
 /// The largest call: a long text pasted at once; files go over HTTP.
@@ -180,14 +180,18 @@ pub async fn serve(app: Arc<App>, account: Option<Account>, socket: WebSocket) {
             (In::Call { n, ws, req }, Some((_, who))) => {
                 let who = who.clone();
                 on_the_side(&app, move |app| {
-                    let res = match serde_json::from_value::<Request>(req) {
-                        Ok(request) => app.hub.call(&who, &ws, n, request),
-                        Err(e) => json!({
+                    let done = if comments::is_talk(&req) {
+                        serde_json::from_value(req).map(|say| app.hub.talk(&who, &ws, n, &say))
+                    } else {
+                        serde_json::from_value(req).map(|r| app.hub.call(&who, &ws, n, r))
+                    };
+                    let res = done.unwrap_or_else(|e| {
+                        json!({
                             "type": "error", "invalid": true, "message": format!("bad request: {e}"),
                         })
                         .to_string()
-                        .into(),
-                    };
+                        .into()
+                    });
                     // `res` is JSON already: not read and written once more.
                     format!(r#"{{"t":"answer","n":{n},"res":{res}}}"#)
                 })

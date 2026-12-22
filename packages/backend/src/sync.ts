@@ -1,9 +1,11 @@
-import type { ViewGhost } from './core';
+import type { ViewGhost, ViewNode } from './core';
 import {
+  type AttrKey,
   type CopyAt,
   type Core,
   type CoreFold,
   type CoreOp,
+  type Flag,
   type History,
   isFinal,
   type NetworkView,
@@ -53,6 +55,37 @@ function foldOf(f: CoreFold, day: string): Fold {
   };
 }
 
+/** The attributes among a node's fields as the core gives them. */
+function attrsOf(n: ViewNode): NodeAttrs {
+  const { id, kind, name, x, y, fold, external, appearance, places, size, ...attrs } = n;
+  return attrs;
+}
+
+/** A node of the canvas as the core gives it: its attributes, its look and derived marks. */
+function nodeOf(
+  n: ViewNode,
+  icon: (kind: NodeKind) => number,
+  personColor: (id: string) => number,
+  day: string,
+): GraphNode {
+  const node = newNode({
+    id: n.id,
+    name: n.name,
+    kind: n.kind,
+    icon: icon(n.kind),
+    x: n.x,
+    y: n.y,
+    attrs: attrsOf(n),
+  });
+  Object.assign(node, lookOf(node, day, personColor));
+  if (n.fold) node.fold = foldOf(n.fold, day);
+  node.external = n.external ?? 0;
+  node.appearance = n.appearance ?? false;
+  node.places = n.places ?? 1;
+  node.size = n.size ?? null;
+  return node;
+}
+
 /**
  * A graph of one network as the core sees it: `icon` picks each node's icon,
  * `personColor` the dots of its assignees (05 §10).
@@ -68,25 +101,7 @@ export function graphOf(
   g.day = day;
   g.kindColors = true;
   g.derive({ key: 'core.change.load' }, (tx) => {
-    for (const n of view.nodes) {
-      const { id, kind, name, x, y, fold, external, appearance, places, size, ...attrs } = n;
-      const node = newNode({
-        id,
-        name,
-        kind,
-        icon: icon(kind),
-        x,
-        y,
-        attrs: attrs as NodeAttrs,
-      });
-      Object.assign(node, lookOf(node, day(), personColor));
-      if (fold) node.fold = foldOf(fold, day());
-      node.external = external ?? 0;
-      node.appearance = appearance ?? false;
-      node.places = places ?? 1;
-      node.size = size ?? null;
-      tx.add(node);
-    }
+    for (const n of view.nodes) tx.add(nodeOf(n, icon, personColor, day()));
     for (const e of view.edges) tx.connect(e.from, e.to);
     // The dots and the routes through them (05 §9.2).
     for (const d of view.dots ?? []) tx.putDot({ ...d });
@@ -378,6 +393,82 @@ export function followWires(graph: Graph, view: NetworkView): void {
       if (!graph.hasEdge(e.from, e.to)) tx.connect(e.from, e.to);
     }
   });
+}
+
+/** Attributes that are sets, with operations of their own. */
+const SETS = new Set(['assignees', 'flags']);
+
+/** What `was` has of a list and `now` has not, and the other way. */
+function listChanges(was: readonly string[], now: readonly string[]): [string, boolean][] {
+  return [
+    ...was.filter((v) => !now.includes(v)).map((v): [string, boolean] => [v, false]),
+    ...now.filter((v) => !was.includes(v)).map((v): [string, boolean] => [v, true]),
+  ];
+}
+
+/**
+ * Brings the whole network to what the core says, outside undo: what others
+ * changed on a server (ADR-0018), what an undo there left alone. Nodes keep
+ * their place in the selection and in a gesture; only what differs changes.
+ */
+export function followNetwork(
+  graph: Graph,
+  view: NetworkView,
+  icon: (kind: NodeKind) => number,
+): void {
+  const day = graph.day();
+  graph.derive({ key: 'core.change.member' }, (tx) => {
+    const there = new Map(view.nodes.map((n) => [n.id, n]));
+    for (const n of [...graph.nodes.values()]) {
+      if (n.ghostOf !== null) continue;
+      // Another kind is another node to the canvas (05 §4: a task made a project).
+      const now = there.get(n.id);
+      if (!now || now.kind !== n.kind) tx.remove(n.id);
+    }
+    for (const n of view.nodes) {
+      const g = graph.nodes.get(n.id);
+      if (!g) {
+        tx.add(nodeOf(n, icon, graph.personColor, day));
+        continue;
+      }
+      tx.rename(n.id, n.name);
+      tx.move(n.id, n.x, n.y);
+      tx.size(n.id, n.size ?? null);
+      const now = attrsOf(n);
+      const keys = new Set([...Object.keys(g.attrs), ...Object.keys(now)]);
+      for (const k of keys) {
+        if (SETS.has(k)) continue;
+        const key = k as AttrKey;
+        tx.attr(n.id, key, (now[key] as string | number | undefined) ?? null);
+      }
+      for (const [person, on] of listChanges(g.attrs.assignees ?? [], now.assignees ?? []))
+        tx.assign(n.id, person, on);
+      for (const [flag, on] of listChanges(g.attrs.flags ?? [], now.flags ?? []))
+        tx.flag(n.id, flag as Flag, on);
+    }
+    // Wires, then the dots and the routes through them (05 §9.2).
+    const wires = new Set(view.edges.map((e) => `${e.from}\u0000${e.to}`));
+    for (const [from, to] of graph.edges()) {
+      if (!isGhostId(to) && !wires.has(`${from}\u0000${to}`)) tx.disconnect(from, to);
+    }
+    for (const e of view.edges) tx.connect(e.from, e.to);
+    const dots = new Map((view.dots ?? []).map((d) => [d.id, d]));
+    for (const d of dots.values()) tx.putDot({ ...d });
+    // Straight first: a dot two wires change hands of has one source at a time.
+    for (const e of view.edges) {
+      const now = e.dots ?? [];
+      const was = graph.route(e.from, e.to);
+      if (was.length !== now.length || was.some((d, i) => d !== now[i])) {
+        tx.route(e.from, e.to, []);
+      }
+    }
+    for (const e of view.edges) if (e.dots?.length) tx.route(e.from, e.to, e.dots);
+    for (const id of [...graph.dots.keys()]) if (!dots.has(id)) tx.removeDot(id);
+    tx.wireShape(view.wire_style ?? null);
+  });
+  followGhosts(graph, view, icon('note'));
+  followFolds(graph, view, day);
+  followExternal(graph, view);
 }
 
 /**

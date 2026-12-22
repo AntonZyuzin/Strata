@@ -5,6 +5,7 @@
  * for the home screen (✅ Q-16-12).
  */
 
+import type { LinkState, ServerEvent, SpaceAccess } from './connection';
 import type { ChangeLabel, NodeKind, NodeSize } from './graph';
 
 /** A node to copy and where its copy goes (06 §12.1). */
@@ -714,6 +715,8 @@ export interface JournalEntry {
   id: string;
   ts: number;
   origin: ChangesetOrigin;
+  /** Whose it is, on a server: the person of the workspace. */
+  author?: string;
   label: ChangeLabel;
   kind: JournalKind;
   reverts?: JournalRef;
@@ -1187,6 +1190,22 @@ export interface HomeBackend {
   importSynth(notes: number, options: ImportOptions): Promise<Opened & { job: ImportJob }>;
   /** Calls for the open workspace. */
   readonly core: Core;
+  /** What the open workspace hears from its server (ADR-0018); none — all are this device's. */
+  readonly live?: Live;
+}
+
+/** What a workspace on a server tells the screen that shows it. */
+export type LiveEvent = ServerEvent;
+
+/** The open workspace's server, for `Core`'s one more side: others change it too. */
+export interface Live {
+  readonly state: LinkState;
+  /** One's roles there; null — a workspace of this device, all of it one's own. */
+  readonly access: SpaceAccess | null;
+  /** Steps not yet known to be kept. */
+  readonly unsaved: number;
+  /** The events of the open workspace. */
+  subscribe(fn: (e: LiveEvent) => void): () => void;
 }
 
 type HomeResponse =

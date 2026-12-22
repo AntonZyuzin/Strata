@@ -4,9 +4,12 @@
  * source of truth for the set of keys, so a missing English key fails typecheck.
  */
 
+import { serverEn, serverRu } from './server';
+
 export type Locale = 'ru' | 'en';
 
 const ru = {
+  ...serverRu,
   'app.title': 'Gexogon',
   'app.stage': 'Этап 1 · веха 1A «Скелет»',
   'app.tagline': 'Нодовая база знаний и проектов',
@@ -1224,6 +1227,7 @@ type Catalog = {
 };
 
 const en: Catalog = {
+  ...serverEn,
   'app.title': 'Gexogon',
   'app.stage': 'Stage 1 · milestone 1A “Skeleton”',
   'app.tagline': 'Node-based knowledge and projects',

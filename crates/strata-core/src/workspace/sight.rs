@@ -29,6 +29,23 @@ pub enum Role {
     Owner,
 }
 
+impl Role {
+    pub const ALL: [Role; 4] = [Role::Viewer, Role::Commenter, Role::Editor, Role::Owner];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Role::Viewer => "viewer",
+            Role::Commenter => "commenter",
+            Role::Editor => "editor",
+            Role::Owner => "owner",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        Role::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+}
+
 /// The kinds whose nodes have an owner and are closed till they share them
 /// (05 §16): the rest are open to every member (❓ Q-11-15).
 pub const OWNED: [NodeKind; 1] = [NodeKind::Board];
@@ -278,6 +295,31 @@ impl<S: Store> Workspace<S> {
         }
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out
+    }
+
+    /// The nodes with an owner that are gone for good and the journal still
+    /// names: in a workspace that comes to the server whole they are to be
+    /// somebody's too, or its history would tell everyone of them.
+    pub fn owned_gone(&self) -> Result<Vec<String>> {
+        let owned = |v: &Option<Val>| {
+            v.as_ref()
+                .and_then(Val::as_str)
+                .is_some_and(|k| OWNED.iter().any(|o| o.as_str() == k))
+        };
+        let mut out = BTreeSet::new();
+        for h in self.store.heads()? {
+            let Some(cs) = self.store.changeset(&h.id)? else {
+                continue;
+            };
+            out.extend(
+                cs.writes
+                    .into_iter()
+                    .filter(|w| w.map == "kind" && (owned(&w.before) || owned(&w.after)))
+                    .map(|w| w.key)
+                    .filter(|k| NodeId::parse(k).is_ok_and(|n| self.kind(n).is_none())),
+            );
+        }
+        Ok(out.into_iter().collect())
     }
 
     /// Who made each of `nodes`, by the authors in the journal: the server

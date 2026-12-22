@@ -262,6 +262,95 @@ fn a_board_is_its_makers_till_they_share_it() {
 }
 
 #[test]
+fn a_step_on_a_board_closed_since_is_one_on_no_node() {
+    // 05 §16 rule 2: an id one remembers opens nothing, and the refusal is
+    // that of an id nobody ever had.
+    let mut s = Space::new();
+    let root = s.w.root();
+    let folder = s.make("bob", &root, NodeKind::Network, "Папка");
+    let note = s.make("bob", &root, NodeKind::Note, "Заметка");
+    let steps = |id: &str| -> Vec<Op> {
+        let (id, net) = (id.to_owned(), root.clone());
+        let (x, y) = (1.0, 1.0);
+        vec![
+            Op::Rename {
+                id: id.clone(),
+                name: "Нет".to_owned(),
+            },
+            Op::Move {
+                net: net.clone(),
+                id: id.clone(),
+                x,
+                y,
+            },
+            Op::Place {
+                net: folder.clone(),
+                id: id.clone(),
+                x,
+                y,
+            },
+            Op::Relocate {
+                id: id.clone(),
+                from: net.clone(),
+                to: folder.clone(),
+                x,
+                y,
+            },
+            Op::Unplace {
+                net: net.clone(),
+                id: id.clone(),
+            },
+            Op::SetSize {
+                net,
+                id: id.clone(),
+                size: Some("L".to_owned()),
+            },
+            Op::Connect {
+                from: note.clone(),
+                to: id.clone(),
+            },
+            Op::Disconnect {
+                from: id.clone(),
+                to: note.clone(),
+            },
+            Op::Trash {
+                ids: vec![id.clone()],
+            },
+            Op::Restore { ids: vec![id] },
+        ]
+    };
+    let nobody = NodeId::new().to_text();
+    let board = s.make("ann", &root, NodeKind::Board, "Тайна");
+    let before =
+        s.w.journal(None, usize::MAX)
+            .expect("journal")
+            .entries
+            .len();
+    for (hidden, none) in steps(&board).into_iter().zip(steps(&nobody)) {
+        let what = format!("{hidden:?}");
+        let refused = s.apply("bob", hidden).expect_err(&what);
+        assert!(refused.contains("does not exist"), "{what}: {refused}");
+        assert!(s.apply("bob", none).is_err(), "{what}");
+    }
+    let after =
+        s.w.journal(None, usize::MAX)
+            .expect("journal")
+            .entries
+            .len();
+    assert_eq!(before, after, "nothing is written");
+}
+
+#[test]
+fn roles_read_back_as_written() {
+    for r in Role::ALL {
+        assert_eq!(Role::parse(r.as_str()), Some(r));
+        assert_eq!(json!(r), json!(r.as_str()));
+    }
+    assert_eq!(Role::parse("admin"), None);
+    assert!(Role::ALL.is_sorted());
+}
+
+#[test]
 fn a_board_nobody_registered_is_nobodys_to_see() {
     // 05 §16 rule 2: the check fails closed.
     let mut s = Space::new();
@@ -305,7 +394,54 @@ fn a_folder_is_copied_without_what_the_copier_does_not_see() {
                 "label": {"key": "t"}}),
     );
     let copy = copy["id"].as_str().expect("copied").to_owned();
-    assert_eq!(s.view("ann", &copy).0, ["Заметка"]);
+    assert_eq!(s.view("bob", &copy).0, ["Заметка"]);
+    let secrets = s.w.tree().into_iter().filter(|i| i.name == "Тайна");
+    assert_eq!(secrets.count(), 1, "nor is there a copy he is not told of");
+}
+
+#[test]
+fn nothing_counts_a_closed_board() {
+    // 05 §16 rule 2: «↗N», folded wires, inputs, what a deletion hides.
+    let mut s = Space::new();
+    let root = s.w.root();
+    let folder = s.make("bob", &root, NodeKind::Network, "Папка");
+    let outside = s.make("bob", &root, NodeKind::Note, "Снаружи");
+    let inside = s.make("bob", &folder, NodeKind::Note, "Внутри");
+    let board = s.make("ann", &folder, NodeKind::Board, "Тайна");
+    for (from, to) in [(&outside, &board), (&board, &inside), (&board, &outside)] {
+        let (from, to) = (from.clone(), to.clone());
+        s.apply("ann", Op::Connect { from, to }).expect("a wire");
+    }
+    let counts = |s: &mut Space, who: &'static str| {
+        let v = s.ask(who, &json!({"call": "view", "net": root}));
+        let node = |s: &mut Space, id: &str| {
+            let d = s.ask(who, &json!({"call": "node", "id": id}))["node"].clone();
+            let len = |k: &str| d[k].as_array().map_or(0, Vec::len);
+            (len("inputs"), len("outputs"))
+        };
+        let external: u64 = v["view"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["external"].as_u64())
+            .sum();
+        let rollups = v["view"]["rollups"].as_array().map_or(0, Vec::len);
+        let wires = s.ask(who, &json!({"call": "wires"}));
+        let hidden = s.ask(who, &json!({"call": "trashPreview", "ids": [outside]}));
+        (
+            (external, rollups),
+            node(s, &outside),
+            node(s, &inside),
+            wires["wires"].as_array().map_or(0, Vec::len),
+            hidden["preview"]["wires"].clone(),
+        )
+    };
+    let hers = counts(&mut s, "ann");
+    assert!(hers.0.0 > 0 && hers.0.1 > 0, "{hers:?}");
+    assert_eq!((hers.1, hers.2), ((1, 1), (1, 0)));
+    assert_eq!((hers.3, hers.4), (3, json!(2)));
+    let his = counts(&mut s, "bob");
+    assert_eq!(his, ((0, 0), (0, 0), (0, 0), 0, json!(0)));
 }
 
 #[test]
@@ -472,6 +608,22 @@ fn a_folder_in_the_trash_leaves_anothers_board_where_it_lay() {
     assert_eq!(s.view("ann", &inner).0, ["Анина", "Заметка"]);
     assert_eq!(s.view("bob", &inner).0, ["Бобова", "Заметка"]);
     assert!(!s.view("ann", &root).0.contains(&"Анина".to_owned()));
+    // What an undo leaves as it is, because Ann moved it since, is not told
+    // of: it is her board.
+    let again = Op::Trash {
+        ids: vec![outer.clone()],
+    };
+    s.apply("bob", again).expect("in the trash");
+    let away = Op::Move {
+        net: root.clone(),
+        id: hers.clone(),
+        x: 7.0,
+        y: 7.0,
+    };
+    s.apply("ann", away).expect("moved");
+    let undone = s.ask("bob", &json!({"call": "undo"}));
+    assert_eq!(undone["report"]["skipped"], json!([]), "{undone}");
+    assert!(!undone.to_string().contains(&hers), "{undone}");
     // The owner's own go with the folder; another's restore of it leaves
     // them in the owner's trash.
     s.apply(
@@ -638,12 +790,23 @@ fn one_let_in_to_a_board_only_sees_the_board() {
     let folder = s.make("ann", &root, NodeKind::Network, "Папка");
     s.make("ann", &folder, NodeKind::Note, "Заметка");
     let board = s.make("ann", &folder, NodeKind::Board, "План");
+    let place = Op::Place {
+        net: root.clone(),
+        id: board.clone(),
+        x: 0.0,
+        y: 0.0,
+    };
+    s.apply("ann", place).expect("in two networks");
     s.w.follow_member(&NodeId::new().to_text(), "Анна")
         .expect("a member");
     s.share(&board, "gus", Some(Role::Viewer));
     for (call, answer) in s.answers("gus") {
-        for hidden in ["Папка", "Заметка", "Корень", "Анна", folder.as_str()]
-        {
+        // The workspace's own id and root are not asked for a board's
+        // window (`strata-server`, roles).
+        if call.contains("\"workspace\"") {
+            continue;
+        }
+        for hidden in ["Папка", "Заметка", "Корень", "Анна", &folder, &root] {
             assert!(!answer.contains(hidden), "{call} → {answer}");
         }
     }
@@ -675,6 +838,9 @@ fn an_icon_is_read_by_who_sees_its_node() {
     };
     assert!(has(&mut s, "ann", &icon));
     assert!(!has(&mut s, "bob", &icon));
+    let row = |s: &mut Space, who| s.ask(who, &json!({"call": "ownIcons"})).to_string();
+    assert!(row(&mut s, "ann").contains(&icon));
+    assert!(!row(&mut s, "bob").contains(&icon));
     assert!(
         has(&mut s, "bob", &free),
         "nothing names it: no secret of one"
@@ -709,6 +875,10 @@ fn makers_come_from_the_journal() {
     let makers = s.w.makers(&all).expect("makers");
     assert_eq!(makers[&board], "bob");
     assert_eq!(makers[&gone], "ann");
+    // Gone for good, it is still in the journal: somebody's there too.
+    assert_eq!(s.w.owned_gone().expect("read"), Vec::<String>::new());
+    s.w.purge_trash(false).expect("purged");
+    assert_eq!(s.w.owned_gone().expect("read"), [gone]);
 }
 
 /// What a person sees of the graph and of every text open to them.

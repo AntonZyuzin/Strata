@@ -89,11 +89,27 @@ impl<S: Store> Workspace<S> {
         session: &mut Session,
         f: impl FnOnce(&mut Self) -> T,
     ) -> (T, Changes) {
+        self.turn(author, Some(Arc::clone(sight)), session, f)
+    }
+
+    /// Runs `f` as the server itself after something `author` did: a person
+    /// named, links rewritten. Nothing is closed to it; it leaves no undo.
+    pub fn as_server<T>(&mut self, author: &str, f: impl FnOnce(&mut Self) -> T) -> (T, Changes) {
+        self.turn(author, None, &mut Session::default(), f)
+    }
+
+    fn turn<T>(
+        &mut self,
+        author: &str,
+        sight: Option<Arc<Sight>>,
+        session: &mut Session,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Changes) {
         session.mixed = (session.mixed || session.seen != self.live.written)
             && !(session.undo.is_empty() && session.redo.is_empty());
         self.swap(session);
         self.live.author = Some(author.to_owned());
-        self.live.sight = Some(Arc::clone(sight));
+        self.live.sight = sight;
         self.live.mixed = session.mixed;
         self.live.changes = Changes::default();
         let out = f(self);

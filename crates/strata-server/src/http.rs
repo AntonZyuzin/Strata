@@ -1028,7 +1028,7 @@ async fn set_member(
     }
     blocking(&app, move |app| {
         let by = me.account.id.clone();
-        app.hub.change_access(&by, &id, |db| {
+        app.hub.change_access(&by, &id, None, |db| {
             owns(db, &by, &id)?;
             Ok(db.set_member(&id, &who.id, Some(role))?)
         })?;
@@ -1055,7 +1055,7 @@ async fn remove_member(
     let action = if own { Action::Read } else { Action::Manage };
     role_in(&app, &me, &id, action)?;
     blocking(&app, move |app| {
-        app.hub.change_access(&me.account.id, &id, |db| {
+        app.hub.change_access(&me.account.id, &id, None, |db| {
             if !own {
                 owns(db, &me.account.id, &id)?;
             }
@@ -1086,7 +1086,7 @@ async fn set_everyone(
 ) -> Answer<Json<Value>> {
     let role = r.role.map(giveable).transpose()?;
     blocking(&app, move |app| {
-        app.hub.change_access(&me.account.id, &id, |db| {
+        app.hub.change_access(&me.account.id, &id, None, |db| {
             owns(db, &me.account.id, &id)?;
             Ok(db.set_everyone(&id, role)?)
         })?;
@@ -1111,7 +1111,7 @@ pub struct NewOwner {
 /// when the owner is gone — an administrator's (11 §5).
 pub fn pass_space(app: &App, by: &str, id: &str, to: &str, admin: bool) -> Answer<()> {
     let who = invited(app, to)?;
-    app.hub.change_access(by, id, |db| {
+    app.hub.change_access(by, id, None, |db| {
         if !admin {
             owns(db, by, id)?;
         }

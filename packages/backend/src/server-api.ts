@@ -6,6 +6,8 @@
  * shell's, where the page may not reach a server itself.
  */
 
+import type { Notice } from './comments';
+
 /** What one may do, the weakest first; in a workspace there is no commenter. */
 export const ROLES = ['viewer', 'commenter', 'editor', 'owner'] as const;
 export type Role = (typeof ROLES)[number];
@@ -322,6 +324,15 @@ export class ServerApi {
   /** The accounts of the server, to invite from. */
   async people(): Promise<Fellow[]> {
     return (await this.ask<{ people: Fellow[] }>('GET', '/people')).people;
+  }
+
+  /** What one is told of: named in a comment, answered (06 §20.5); the latest first. */
+  async notices(): Promise<Notice[]> {
+    return (await this.ask<{ notices: Notice[] }>('GET', '/me/notices')).notices;
+  }
+
+  async noticesSeen(): Promise<void> {
+    await this.ask('POST', '/me/notices/seen');
   }
 
   // --- workspaces

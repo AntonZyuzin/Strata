@@ -124,7 +124,7 @@ async fn by_owner<T: Send + 'static>(
 ) -> Answer<T> {
     blocking(app, move |app| {
         let by = &me.account.id;
-        let out = app.hub.change_access(by, &id, |db| {
+        let out = app.hub.change_access(by, &id, Some(&node), |db| {
             let a = Hub::owned_by(db, by, &id, &node)?;
             f(db, &a)
         })?;
@@ -182,14 +182,15 @@ async fn let_out(
         return Ok(Json(json!({})));
     }
     blocking(&app, move |app| {
-        app.hub.change_access(&me.account.id, &id, |db| {
-            match db.role_on(&me.account.id, &id, &node)? {
-                None => Err(SpaceError::Closed),
-                // The owner passes it on or deletes it.
-                Some((Role::Owner, _)) => Err(SpaceError::Forbidden),
-                Some(_) => Ok(db.set_let_in(&id, &node, &me.account.id, None)?),
-            }
-        })?;
+        app.hub
+            .change_access(&me.account.id, &id, Some(&node), |db| {
+                match db.role_on(&me.account.id, &id, &node)? {
+                    None => Err(SpaceError::Closed),
+                    // The owner passes it on or deletes it.
+                    Some((Role::Owner, _)) => Err(SpaceError::Forbidden),
+                    Some(_) => Ok(db.set_let_in(&id, &node, &me.account.id, None)?),
+                }
+            })?;
         Ok(Json(json!({})))
     })
     .await
@@ -305,14 +306,16 @@ async fn come_by_link(
 ) -> Answer<Json<Value>> {
     let a = app.db.access_by_link(&token)?.ok_or_else(dead)?;
     blocking(&app, move |app| {
-        let role = app.hub.change_access(&me.account.id, &a.space, |db| {
-            // Asked again with the workspace in hand: it may be off by now.
-            if db.access_by_link(&token)?.is_none() {
-                return Err(SpaceError::Closed);
-            }
-            db.visit(&a.space, &a.node, &me.account.id, &token)?;
-            Ok(db.role_on(&me.account.id, &a.space, &a.node)?)
-        })?;
+        let role = app
+            .hub
+            .change_access(&me.account.id, &a.space, Some(&a.node), |db| {
+                // Asked again with the workspace in hand: it may be off by now.
+                if db.access_by_link(&token)?.is_none() {
+                    return Err(SpaceError::Closed);
+                }
+                db.visit(&a.space, &a.node, &me.account.id, &token)?;
+                Ok(db.role_on(&me.account.id, &a.space, &a.node)?)
+            })?;
         let (role, via) = role.ok_or(SpaceError::Closed)?;
         Ok(Json(
             json!({ "space": a.space, "id": a.node, "role": role, "via": via }),

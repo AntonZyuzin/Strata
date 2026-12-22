@@ -1,0 +1,633 @@
+/* Comments on a board and the bell on the bar (06 §20). Pins are over the
+   board in the pixels of the screen: the zoom moves them and does not size
+   them. Widths in ch, as everywhere on the server's windows. */
+
+/* --- the way in: the strip's button, how much is new */
+
+.cmt-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: calc(4 * var(--u));
+}
+
+.cmt-button.is-active {
+  color: var(--st-color-selection-fg);
+  background: var(--st-color-selection-bg);
+  box-shadow: var(--st-bevel-sunken);
+}
+
+.cmt-count {
+  min-width: calc(16 * var(--u));
+  padding: 0 calc(3 * var(--u));
+  color: var(--st-color-accent-on);
+  background: var(--st-color-accent);
+  text-align: center;
+}
+
+/* On a window's plate there is room for the sign alone. */
+.window-title .cmt-button {
+  margin-right: calc(4 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+  box-shadow: none;
+}
+
+.window-title .cmt-button:hover,
+.window-title .cmt-button.is-active {
+  color: var(--st-color-title-bg);
+  background: var(--st-color-title-fg);
+}
+
+.window-title .cmt-button-word {
+  display: none;
+}
+
+/* --- over the board */
+
+.cmt-layer {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cmt-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.board-stage.is-commenting .excalidraw,
+.board-stage.is-commenting .excalidraw * {
+  /* A pin with a plus: its point is where the comment will stand. */
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='28' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h24v24H8v1H6v1H4v1H2v1H0z' fill='%23141416'/%3E%3Cpath d='M2 2h20v20H7v1H5v1H3v1H2z' fill='%23fff'/%3E%3Cpath d='M11 7h2v4h4v2h-4v4h-2v-4H7v-2h4z' fill='%23141416'/%3E%3C/svg%3E")
+    0 28,
+    /* biome-ignore lint/complexity/noImportantStyles: Excalidraw writes its cursor on the canvas itself */
+    crosshair !important;
+}
+
+.cmt-pin {
+  position: absolute;
+  width: calc(28 * var(--u));
+  min-height: 0;
+  height: calc(32 * var(--u));
+  padding: 0;
+  color: var(--st-color-selection-fg);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: auto;
+  /* The point of the mark, its lower left corner, is the thread's place. */
+  transform: translateY(-100%);
+}
+
+.cmt-pin:hover:not(:disabled),
+.cmt-pin:active:not(:disabled) {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.cmt-pin:hover,
+.cmt-pin:focus-visible,
+.cmt-pin.is-open,
+.cmt-pin.is-dragged {
+  z-index: 1;
+}
+
+.cmt-pin.is-dragged {
+  cursor: grabbing;
+}
+
+.cmt-mark,
+.cmt-mark svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cmt-mark-frame {
+  fill: var(--st-color-frame);
+}
+
+.cmt-pin:hover .cmt-mark-frame,
+.cmt-pin.is-open .cmt-mark-frame {
+  fill: var(--st-color-accent);
+}
+
+.cmt-mark-face {
+  fill: var(--person, var(--st-color-surface-raised));
+}
+
+.cmt-mark.is-group {
+  color: var(--st-color-text);
+}
+
+.cmt-pin.is-resolved .cmt-mark {
+  opacity: 0.55;
+}
+
+.cmt-mark-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: calc(28 * var(--u));
+  line-height: 1;
+}
+
+/* Something new: not by the colour alone, a square of its own by the pin. */
+.cmt-dot {
+  flex: none;
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
+  background: var(--st-color-accent);
+  border: var(--u) solid var(--st-color-frame);
+}
+
+.cmt-pin .cmt-dot {
+  position: absolute;
+  top: calc(-3 * var(--u));
+  right: calc(-3 * var(--u));
+}
+
+.cmt-region {
+  position: absolute;
+  border: var(--u) dashed var(--st-color-accent);
+}
+
+.cmt-beside {
+  position: absolute;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  pointer-events: auto;
+}
+
+.cmt-beside.is-peek {
+  pointer-events: none;
+}
+
+.cmt-peek {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: calc(2 * var(--u)) calc(4 * var(--u));
+  box-sizing: border-box;
+  width: 32ch;
+  max-width: 100%;
+  padding: calc(4 * var(--u));
+  background: var(--st-color-surface-raised);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-menu);
+}
+
+/* What was done, or what to do next: at the foot of the board. */
+.cmt-word {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(8 * var(--u));
+  left: 50%;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: calc(3 * var(--u)) calc(6 * var(--u));
+  overflow: hidden;
+  background: var(--st-color-surface-raised);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-menu);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* --- a thread */
+
+.window.cmt-card {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 44ch;
+  max-width: 100%;
+  max-height: min(64vh, calc(440 * var(--u)));
+}
+
+.cmt-card .window-title h2 {
+  flex: 1 1 auto;
+}
+
+.cmt-card .window-tools button {
+  display: grid;
+  place-items: center;
+  width: var(--st-size-control);
+  min-width: 0;
+  height: var(--st-size-control);
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.cmt-card .window-tools button:hover,
+.cmt-card .window-tools button[aria-pressed="true"] {
+  color: var(--st-color-title-bg);
+  background: var(--st-color-title-fg);
+}
+
+.cmt-resolved {
+  flex: none;
+  margin: 0;
+  padding: calc(3 * var(--u)) calc(6 * var(--u));
+  overflow: hidden;
+  color: var(--st-color-text-muted);
+  border-bottom: var(--u) solid var(--st-color-frame);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmt-said {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: calc(2 * var(--u)) 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.cmt-one {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(2 * var(--u)) calc(5 * var(--u));
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
+}
+
+.cmt-head {
+  display: flex;
+  gap: calc(5 * var(--u));
+  min-width: 0;
+}
+
+.cmt-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmt-when {
+  flex: none;
+  color: var(--st-color-text-muted);
+  white-space: nowrap;
+}
+
+/* The row's height is kept for them: nothing moves as they come. */
+.cmt-tools {
+  display: flex;
+  gap: calc(2 * var(--u));
+  height: var(--st-size-control);
+  opacity: 0;
+}
+
+.cmt-one:hover .cmt-tools,
+.cmt-one:focus-within .cmt-tools {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .cmt-tools {
+    opacity: 1;
+  }
+}
+
+.cmt-text {
+  grid-column: 2 / -1;
+  margin: 0;
+  font-family: var(--st-font-text);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.cmt-text a {
+  color: var(--st-color-accent);
+}
+
+.cmt-named.is-me {
+  padding: 0 calc(2 * var(--u));
+  color: var(--st-color-selection-fg);
+  background: var(--st-color-selection-bg);
+}
+
+.cmt-given {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2 / -1;
+  gap: calc(3 * var(--u));
+}
+
+.cmt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+  padding: 0 calc(4 * var(--u));
+}
+
+.cmt-chip.is-mine {
+  border-color: var(--st-color-accent);
+  box-shadow: inset 0 0 0 var(--u) var(--st-color-accent);
+}
+
+.cmt-chip:disabled {
+  color: inherit;
+  opacity: 1;
+  cursor: default;
+}
+
+.cmt-chip-sign,
+.cmt-sign {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+
+/* --- the field */
+
+.cmt-composer {
+  display: grid;
+  flex: none;
+  gap: calc(7 * var(--u));
+  padding: calc(6 * var(--u));
+}
+
+.cmt-card > .cmt-composer:not(:first-child) {
+  border-top: var(--u) solid var(--st-color-frame);
+}
+
+.cmt-one .cmt-composer {
+  grid-column: 2 / -1;
+  padding: 0;
+}
+
+.cmt-field {
+  position: relative;
+}
+
+.field.cmt-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(28 * var(--u));
+  max-height: calc(8 * 20px);
+  padding: calc(3 * var(--u)) calc(4 * var(--u));
+  font-family: var(--st-font-text);
+  font-size: 14px;
+  line-height: 20px;
+  resize: none;
+}
+
+/* Over the field: under it is the edge of the board. */
+.srv-people.cmt-people {
+  top: auto;
+  bottom: calc(100% + var(--u));
+  max-height: calc(6 * var(--st-size-row) + 2 * var(--u));
+}
+
+.cmt-card.is-new .srv-people.cmt-people {
+  top: calc(100% + var(--u));
+  bottom: auto;
+}
+
+.cmt-nobody {
+  margin: 0;
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+/* Nothing to send yet: the field alone has the ring. */
+.cmt-composer button.is-default:disabled {
+  outline: none;
+}
+
+.cmt-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+}
+
+.cmt-actions .icon-button + .icon-button {
+  margin-left: calc(-3 * var(--u));
+}
+
+.cmt-why {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.cmt-signs {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: repeat(8, auto);
+  padding: calc(2 * var(--u));
+  background: var(--st-color-surface-raised);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-menu);
+}
+
+.cmt-sign {
+  display: grid;
+  place-items: center;
+  width: calc(28 * var(--u));
+  height: calc(28 * var(--u));
+  padding: 0;
+  font-size: 16px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.cmt-sign:hover,
+.cmt-sign:focus-visible {
+  background: var(--st-color-selection-bg);
+}
+
+/* --- the list at the side, and the bell's */
+
+.cmt-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(36ch, 45%);
+  min-height: 0;
+  border-left: var(--u) solid var(--st-color-frame);
+}
+
+.cmt-side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  padding: calc(4 * var(--u)) calc(4 * var(--u)) calc(4 * var(--u)) calc(6 * var(--u));
+}
+
+.cmt-side-head .window-close:hover {
+  color: var(--st-color-selection-fg);
+  background: var(--st-color-selection-bg);
+}
+
+.field.cmt-search {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  width: 0;
+  min-width: 0;
+  height: var(--st-size-control);
+  margin: 0;
+  text-overflow: ellipsis;
+}
+
+.cmt-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.cmt-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: calc(2 * var(--u)) calc(5 * var(--u));
+  width: 100%;
+  padding: calc(5 * var(--u)) calc(6 * var(--u));
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-top: var(--u) solid var(--st-color-frame);
+  box-shadow: none;
+}
+
+.cmt-row:hover:not(:disabled),
+.cmt-row:active:not(:disabled) {
+  padding: calc(5 * var(--u)) calc(6 * var(--u));
+  background: var(--st-color-surface-raised);
+  box-shadow: none;
+}
+
+.cmt-row.is-current {
+  background: var(--st-color-surface-raised);
+  box-shadow: inset calc(2 * var(--u)) 0 0 var(--st-color-accent);
+}
+
+/* The time stands at the edge whether the row is new or not. */
+.cmt-row > .cmt-dot {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.cmt-row > .cmt-when {
+  grid-column: 4;
+}
+
+.cmt-row-text {
+  display: -webkit-box;
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-family: var(--st-font-text);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.cmt-row-more {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--st-color-text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmt-empty {
+  padding: calc(8 * var(--u)) calc(6 * var(--u));
+}
+
+.cmt-empty p {
+  margin: 0;
+}
+
+.cmt-empty p + p {
+  margin-top: calc(4 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+/* On the bar beside the account and the gear: flat, as they are. */
+.ntc {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-self: flex-end;
+  margin: 0 0 calc(2 * var(--u)) auto;
+}
+
+.ntc + .srv-account {
+  margin-left: 0;
+}
+
+.ntc-button.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(3 * var(--u));
+  width: auto;
+  min-width: var(--st-size-control);
+  padding: 0 calc(3 * var(--u));
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ntc-button.icon-button:hover:not(:disabled),
+.ntc-button.icon-button[aria-expanded="true"] {
+  background: var(--st-color-surface-raised);
+  border-color: var(--st-color-frame);
+}
+
+.ntc-list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 2 * var(--u));
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(48ch, calc(100vw - 16px));
+  max-height: min(70vh, calc(480 * var(--u)));
+  background: var(--st-color-surface);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-menu);
+}
+
+.ntc-title {
+  flex: none;
+  margin: 0;
+  padding: calc(5 * var(--u)) calc(6 * var(--u));
+  font: inherit;
+}

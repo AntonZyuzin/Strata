@@ -7,7 +7,6 @@ import {
   Excalidraw,
   FONT_FAMILY,
   newElementWith,
-  sceneCoordsToViewportCoords,
   viewportCoordsToSceneCoords,
 } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -131,14 +130,19 @@ export interface BoardHandle {
    * the next text's colour, selected; one step of the scene's undo.
    */
   insertText(text: string, at?: PagePoint): void;
-  /** Where scene point (x, y) is on the page now: a comment's pin (06 §20). */
-  toPage(x: number, y: number): PagePoint;
+  /**
+   * How the scene is seen: point (x, y) of it is at ((x + scrollX) × zoom,
+   * (y + scrollY) × zoom) of the board's own box — a comment's pin (06 §20).
+   */
+  camera(): { scrollX: number; scrollY: number; zoom: number };
   /** The scene point under page point `at`. */
   toScene(at: PagePoint): { x: number; y: number };
   /** The topmost element under page point `at`; null — the bare board. */
   itemAt(at: PagePoint): string | null;
-  /** Where an element stands, erased ones too: a pin on it stays where it was last. */
-  itemPlace(id: string): { x: number; y: number } | null;
+  /** Where these elements stand, erased ones too: a pin on one stays where it was last. */
+  itemPlaces(ids: ReadonlySet<string>): Map<string, { x: number; y: number }>;
+  /** Nothing is chosen on the scene any more. */
+  letGo(): void;
   /** The camera moved, or something on the scene did. */
   follow(turn: () => void): () => void;
 }
@@ -382,9 +386,9 @@ export function BoardCanvas(props: {
             );
           },
           files: () => Object.keys(a.getFiles()),
-          toPage: (x, y) => {
-            const p = sceneCoordsToViewportCoords({ sceneX: x, sceneY: y }, a.getAppState());
-            return { x: p.x, y: p.y };
+          camera: () => {
+            const { scrollX, scrollY, zoom } = a.getAppState();
+            return { scrollX, scrollY, zoom: zoom.value };
           },
           toScene: (at) =>
             viewportCoordsToSceneCoords({ clientX: at.x, clientY: at.y }, a.getAppState()),
@@ -405,10 +409,15 @@ export function BoardCanvas(props: {
             });
             return hit?.id ?? null;
           },
-          itemPlace: (id) => {
-            const e = a.getSceneElementsIncludingDeleted().find((x) => x.id === id);
-            return e ? { x: e.x, y: e.y } : null;
+          itemPlaces: (ids) => {
+            const all = ids.size > 0 ? a.getSceneElementsIncludingDeleted() : [];
+            return new Map(all.filter((e) => ids.has(e.id)).map((e) => [e.id, { x: e.x, y: e.y }]));
           },
+          letGo: () =>
+            a.updateScene({
+              appState: { selectedElementIds: {}, activeEmbeddable: null },
+              captureUpdate: CaptureUpdateAction.NEVER,
+            }),
           follow: (turn) => {
             const off = [a.onScrollChange(turn), a.onChange(turn)];
             return () => {

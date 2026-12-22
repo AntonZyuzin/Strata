@@ -37,7 +37,11 @@ export type ServerEvent =
   /** The members with a window on the workspace. */
   | { type: 'here'; ws: string; people: string[] }
   /** The lists of workspaces and boards changed. */
-  | { type: 'lists' };
+  | { type: 'lists' }
+  /** The comments on a board changed (05 §15); null — on any of the workspace. */
+  | { type: 'talk'; ws: string; canvas: string | null }
+  /** One is told of something new, or has read it elsewhere (06 §20.5). */
+  | { type: 'notices' };
 
 /** Calls that only read: asked again freely. */
 const READS = new Set([
@@ -63,9 +67,18 @@ const READS = new Set([
   'interrupted',
   'resolve',
   'linkTargets',
+  'threads',
 ]);
 /** Writes that come to the same done twice: an update of a document, a file by its content. */
-const TWICE = new Set(['pushDoc', 'putAsset']);
+const TWICE = new Set([
+  'pushDoc',
+  'putAsset',
+  'editComment',
+  'moveThread',
+  'resolveThread',
+  'react',
+  'readThreads',
+]);
 
 interface Call {
   n: number;
@@ -339,6 +352,12 @@ export class Connection {
       case 'lists':
         this.emit({ type: 'lists' });
         return;
+      case 'talk':
+        this.emit({ type: 'talk', ws, canvas: m.canvas as string });
+        return;
+      case 'notices':
+        this.emit({ type: 'notices' });
+        return;
       default:
       // `pong`; a word of a newer server.
     }
@@ -364,8 +383,10 @@ export class Connection {
     if (!again) return;
     // What others did meanwhile was not told.
     this.emit({ type: 'lists' });
+    this.emit({ type: 'notices' });
     for (const ws of this.spaces.keys()) {
       this.emit({ type: 'changed', ws, by: null, graph: true, docs: null });
+      this.emit({ type: 'talk', ws, canvas: null });
     }
   }
 

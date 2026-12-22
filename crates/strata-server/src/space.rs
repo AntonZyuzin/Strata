@@ -734,9 +734,22 @@ impl Hub {
         }
         // What one has read is news for one's own windows only.
         let own = matches!(done, Said::Read);
-        let e = json!({ "t": "talk", "ws": space, "canvas": node });
+        self.tell_board(core, space, canvas, |who| {
+            who != by && (!own || who.person == by.person)
+        })
+    }
+
+    /// The windows that see the board, those of `to`, read its talk again.
+    fn tell_board(
+        &self,
+        core: &mut Core,
+        space: &str,
+        canvas: &NodeId,
+        to: impl Fn(&Who) -> bool,
+    ) -> Result<()> {
+        let e = json!({ "t": "talk", "ws": space, "canvas": canvas.to_text() });
         for (_, who, out) in self.windows_on(space) {
-            if who == *by || (own && who.person != by.person) {
+            if !to(&who) {
                 continue;
             }
             let seer = self.seer(core, space, &who.person)?;
@@ -1036,10 +1049,13 @@ impl Hub {
     /// Changes who may see what of `space`: `f` checks the right to and
     /// writes it, with no call of the workspace in between. Whoever gained
     /// or lost something is told at once; a window left with nothing is out.
+    /// `board` — the one board it is about, if it is: others may be named
+    /// in its comments now (06 §20.3).
     pub fn change_access<T>(
         &self,
         by: &str,
         space: &str,
+        board: Option<&str>,
         f: impl FnOnce(&Db) -> Result<T>,
     ) -> Result<T> {
         let room = self.room(space)?;
@@ -1054,6 +1070,9 @@ impl Hub {
             self.retell(core, space, &before)?;
             if changes.graph || !changes.docs.is_empty() {
                 self.spread(core, space, by, &changes, None)?;
+            }
+            if let Some(canvas) = board.and_then(|b| NodeId::parse(b).ok()) {
+                self.tell_board(core, space, &canvas, |_| true)?;
             }
             out
         };

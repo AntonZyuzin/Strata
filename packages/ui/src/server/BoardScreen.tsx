@@ -25,7 +25,7 @@ export function BoardScreen(props: {
   locale: Locale;
   space: string;
   board: string;
-  thread?: string | undefined;
+  thread?: { id: string } | undefined;
   /** How one came: a link's guest is told of the link, not of the owner. */
   gone?: 'link' | undefined;
   onName?: ((name: string) => void) | undefined;

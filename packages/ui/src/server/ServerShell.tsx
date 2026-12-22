@@ -24,10 +24,11 @@ import {
 import { AccessWindow, type Shared } from './AccessWindow';
 import { AdminWindow } from './AdminWindow';
 import { BoardScreen } from './BoardScreen';
+import { NoticesButton } from './comments/NoticesButton';
 import { ServerContext, type ServerScope } from './context';
 import { LinkStrip } from './LinkStrip';
 import { ProfileWindow } from './ProfileWindow';
-import { type Place, showPlace } from './page';
+import { type Place, placeOf, showPlace } from './page';
 import { Avatar } from './parts';
 import { ServerHomeScreen } from './ServerHomeScreen';
 
@@ -66,7 +67,7 @@ function loadTabs(me: string): ServerTab[] {
 type Screen =
   | { t: 'home' }
   | { t: 'space'; opened: Opened }
-  | { t: 'board'; space: string; board: string; thread?: string | undefined };
+  | { t: 'board'; space: string; board: string; thread?: { id: string } | undefined };
 
 type Over = 'settings' | 'welcome' | 'keys' | 'profile' | 'admin';
 
@@ -194,10 +195,12 @@ export function ServerShell(props: {
   };
 
   const openBoard = async (space: string, board: string, name: string, thread?: string) => {
-    await away();
-    await home.close();
-    addTab(boardTab(space, board, name));
-    setScreen({ t: 'board', space, board, thread });
+    if (screen.t !== 'board' || screen.space !== space || screen.board !== board) {
+      await away();
+      await home.close();
+      addTab(boardTab(space, board, name));
+    }
+    setScreen({ t: 'board', space, board, thread: thread ? { id: thread } : undefined });
     showPlace({ t: 'board', space, board, ...(thread ? { thread } : {}) });
   };
 
@@ -224,6 +227,18 @@ export function ServerShell(props: {
         } else throw e;
       }
     });
+  }, []);
+
+  // A comment's link followed on this very page: only the part after `#` changes.
+  useEffect(() => {
+    const turn = () => {
+      const at = placeOf(location.pathname, location.hash);
+      if (at.t !== 'board' || !at.thread) return;
+      const thread = { id: at.thread };
+      setScreen((s) => (s.t === 'board' && s.board === at.board ? { ...s, thread } : s));
+    };
+    window.addEventListener('hashchange', turn);
+    return () => window.removeEventListener('hashchange', turn);
   }, []);
 
   const active =
@@ -337,22 +352,32 @@ export function ServerShell(props: {
           onClose={close}
           onNew={create}
           end={
-            <button
-              ref={account}
-              type="button"
-              className="srv-account"
-              aria-label={whoAmI}
-              aria-haspopup="menu"
-              aria-expanded={menu !== null}
-              title={whoAmI}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setMenu({ x: r.right, y: r.bottom });
-              }}
-            >
-              <Avatar id={me.id} name={me.name} />
-              <span className="srv-account-name">{me.name}</span>
-            </button>
+            <>
+              <NoticesButton
+                locale={locale}
+                home={home}
+                onOpen={(n) => {
+                  setOver(null);
+                  void act(() => openBoard(n.space, n.board, n.name, n.thread));
+                }}
+              />
+              <button
+                ref={account}
+                type="button"
+                className="srv-account"
+                aria-label={whoAmI}
+                aria-haspopup="menu"
+                aria-expanded={menu !== null}
+                title={whoAmI}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setMenu({ x: r.right, y: r.bottom });
+                }}
+              >
+                <Avatar id={me.id} name={me.name} />
+                <span className="srv-account-name">{me.name}</span>
+              </button>
+            </>
           }
         />
         <input

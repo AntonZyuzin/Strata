@@ -25,7 +25,8 @@ export function withoutCdn(source: string): string {
 }
 
 if (typeof window !== 'undefined') {
-  window.EXCALIDRAW_ASSET_PATH = new URL('excalidraw/', document.baseURI).href;
+  // From the root, as the page's own files: a server's board has an address of its own (11 §7.2).
+  window.EXCALIDRAW_ASSET_PATH = new URL('/excalidraw/', document.baseURI).href;
   const Native = window.FontFace;
   window.FontFace = class extends Native {
     constructor(family: string, source: string | BufferSource, descriptors?: FontFaceDescriptors) {

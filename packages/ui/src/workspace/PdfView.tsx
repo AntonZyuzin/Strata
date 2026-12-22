@@ -24,7 +24,7 @@ function loadPdfJs(): Promise<PdfJs> {
 }
 
 /** The files pdf.js fetches beside its code, shipped with the app (vite.config.ts). */
-const at = (dir: string) => new URL(`pdfjs/${dir}/`, document.baseURI).href;
+const at = (dir: string) => new URL(`/pdfjs/${dir}/`, document.baseURI).href;
 
 /**
  * A PDF drawn by pdf.js (06 §13.4, ☑ Q-06-24) where the WebView has no

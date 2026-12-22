@@ -18,6 +18,7 @@ import { codeText, type Place, placeOf, serverErrorText, showPlace } from './pag
 import { ServerShell } from './ServerShell';
 import { SignWindow } from './SignWindow';
 import './server.css';
+import './comments/comments.css';
 
 type Stage =
   | { t: 'asking' }

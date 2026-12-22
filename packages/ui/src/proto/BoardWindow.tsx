@@ -18,7 +18,12 @@ import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { type CSSProperties, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
+import { CommentLayer } from '../server/comments/CommentLayer';
+import { CommentList } from '../server/comments/CommentList';
+import { useComments } from '../server/comments/useComments';
 import { useBoardRole, useServer } from '../server/context';
+import { pathOf } from '../server/page';
+import { Glyph } from '../TabBar';
 import {
   DockEdge,
   dockRoom,
@@ -125,8 +130,8 @@ export function BoardWindow(props: {
    * who is in it.
    */
   alone?: { onSpace?: (() => void) | undefined; refusal: string | null } | undefined;
-  /** The comment to open at once: named in the address (06 §20). */
-  thread?: string | undefined;
+  /** The thread to open: named in the address, in a notice (06 §20); a new object asks anew. */
+  thread?: { id: string } | undefined;
 }) {
   const { locale, alone } = props;
   const [tool, setTool] = useState<BoardTool>('selection');
@@ -149,6 +154,25 @@ export function BoardWindow(props: {
   // Opened, the board has the keys, as a note's editor has (06 §1.1): the
   // window at once, its scene once loaded (`onReady`).
   useEffect(() => box.current?.focus(), []);
+  // On a server a board has its comments (05 §15), once its scene is in.
+  const [scene, setScene] = useState<BoardHandle | null>(null);
+  const comments = useComments({
+    locale,
+    ids: props.ids,
+    role: server ? role : null,
+    handle: scene,
+    stage,
+    thread: props.thread,
+  });
+  /** `C` and the button: the mode on, the keys away from the scene's own. */
+  const comment = (on: boolean) => {
+    comments?.setOn(on);
+    if (on) box.current?.focus();
+  };
+  const pick = (k: BoardTool) => {
+    comments?.setOn(false);
+    setTool(k);
+  };
   // The widgets' own undo, as long as the window is open (10 §9.2).
   const doc = props.doc;
   const undo = useMemo(() => (doc ? widgetUndo(doc) : null), [doc]);
@@ -213,6 +237,29 @@ export function BoardWindow(props: {
         {t(locale, 'share.open')}
       </button>
     ) : null;
+  const talking = comments ? (
+    <button
+      type="button"
+      className={comments.on ? 'cmt-button is-active' : 'cmt-button'}
+      aria-pressed={comments.on}
+      aria-label={t(locale, 'cmt.title')}
+      title={t(locale, 'cmt.button')}
+      onClick={() => comment(!comments.on)}
+    >
+      <Glyph name="comment" />
+      <span className="cmt-button-word">{t(locale, 'cmt.title')}</span>
+      {comments.unread > 0 ? (
+        <span
+          className="cmt-count"
+          role="img"
+          aria-label={t(locale, 'cmt.unread', { n: comments.unread })}
+          title={t(locale, 'cmt.unread', { n: comments.unread })}
+        >
+          {comments.unread}
+        </span>
+      ) : null}
+    </button>
+  ) : null;
   return (
     <section
       ref={box}
@@ -233,7 +280,37 @@ export function BoardWindow(props: {
       }}
       onKeyDownCapture={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        // The comments, a menu and a question over the board take their own keys.
+        const theirs = e.target instanceof Element && e.target.closest('[data-own-keys]');
+        if (theirs && e.code !== 'KeyC') return;
         const esc = e.key === 'Escape';
+        if (comments && !editable(e.target) && e.code === 'KeyC') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) comments.setHidden(!comments.hidden);
+          else comment(!comments.on);
+          return;
+        }
+        if (theirs) return;
+        if (comments?.on || comments?.moving) {
+          if (esc) {
+            e.preventDefault();
+            e.stopPropagation();
+            comments.setOn(false);
+            return;
+          }
+          // From the keys a thread begins in the middle of what is seen.
+          if (e.key === 'Enter' && comments.may && e.target === box.current) {
+            const r = stage.current?.getBoundingClientRect();
+            if (!r) return;
+            e.preventDefault();
+            e.stopPropagation();
+            comments.setDraft(
+              comments.spotAt({ x: r.left + r.width / 2, y: r.top + r.height / 2 }),
+            );
+            return;
+          }
+        }
         // Alone on the screen there is nowhere to leave to: `Esc` is the scene's.
         const leave = !alone && (esc || (e.code === 'KeyU' && !e.shiftKey));
         // A text keeps its keys, a box or a radio all but `Esc` and `U`:
@@ -265,7 +342,7 @@ export function BoardWindow(props: {
         // Excalidraw would refuse the switch itself: the tool is the host's.
         e.preventDefault();
         e.stopPropagation();
-        setTool(k);
+        pick(k);
       }}
     >
       {alone ? (
@@ -279,6 +356,7 @@ export function BoardWindow(props: {
           <span className="srv-refusal" role="alert" title={alone.refusal ?? undefined}>
             {alone.refusal}
           </span>
+          {talking}
           {share}
         </header>
       ) : (
@@ -292,9 +370,10 @@ export function BoardWindow(props: {
           onClose={props.onClose}
           onGrab={onTitleGrab}
           extra={
-            roleText || share ? (
+            roleText || share || talking ? (
               <>
                 {roleText ? <span className="srv-role-note">{roleText}</span> : null}
+                {talking}
                 {share}
               </>
             ) : null
@@ -321,7 +400,9 @@ export function BoardWindow(props: {
                   return (
                     <label
                       key={k}
-                      className={tool === k ? 'board-tool is-active' : 'board-tool'}
+                      className={
+                        tool === k && !comments?.on ? 'board-tool is-active' : 'board-tool'
+                      }
                       title={t(locale, 'board.toolKey', { name, key: BOARD_TOOL_KEYS[k] })}
                     >
                       <input
@@ -329,8 +410,8 @@ export function BoardWindow(props: {
                         name="board-tool"
                         value={k}
                         aria-label={name}
-                        checked={tool === k}
-                        onChange={() => setTool(k)}
+                        checked={tool === k && !comments?.on}
+                        onChange={() => pick(k)}
                       />
                       <span
                         className="kind-icon"
@@ -424,6 +505,7 @@ export function BoardWindow(props: {
                   props.onReady?.(h);
                 }}
                 onLoaded={(h) => {
+                  setScene(h);
                   // Pasted while the window waited for the document: into the scene now.
                   for (const p of props.takePaste?.() ?? []) {
                     if (p.files.length === 0) h.insertText(p.text, pointer.current ?? undefined);
@@ -457,7 +539,18 @@ export function BoardWindow(props: {
               if (f) void board.current?.insertPicture(f, pictureAt.current ?? undefined);
             }}
           />
+          {comments && scene ? (
+            <CommentLayer
+              locale={locale}
+              c={comments}
+              stage={stage}
+              linkOf={(thread) =>
+                `${location.origin}${pathOf({ t: 'board', space: ids?.workspace ?? '', board: ids?.board ?? '', thread })}`
+              }
+            />
+          ) : null}
         </div>
+        {comments?.on ? <CommentList locale={locale} c={comments} /> : null}
       </div>
       {inserting ? (
         <ContextMenu

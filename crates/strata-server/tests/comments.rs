@@ -278,6 +278,7 @@ async fn whoever_is_named_or_answered_is_told_if_the_board_is_open_to_them() {
         .expect("connected");
     b.told().await;
     e.told().await;
+    c.a.told().await;
 
     let text = format!("<@{}>, <@{}>, смотрите", c.bob.id, eve.id);
     let (thread, comment) = ids(&c.a.call(c.start(&text)).await);
@@ -330,6 +331,21 @@ async fn whoever_is_named_or_answered_is_told_if_the_board_is_open_to_them() {
         (his.len(), his[0]["text"].as_str()),
         (1, Some(format!("<@{}>!", c.bob.id).as_str()))
     );
+
+    // Whom to name is known at once in the windows open: one is let in, one is out.
+    let may_name = |v: &Value, who: &Person| {
+        let people = v["people"].as_array().cloned().unwrap_or_default();
+        people
+            .iter()
+            .any(|p| p["id"] == who.id && p["sees"] == true)
+    };
+    c.a.told().await;
+    c.let_in(&eve, Some("commenter")).await;
+    c.a.event("talk").await;
+    assert!(may_name(&c.a.call(c.threads()).await, &eve));
+    c.let_in(&eve, None).await;
+    c.a.event("talk").await;
+    assert!(!may_name(&c.a.call(c.threads()).await, &eve));
 
     // Closed to him, the board is silent: neither the list nor the line.
     c.let_in(&c.bob, None).await;

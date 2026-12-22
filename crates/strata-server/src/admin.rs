@@ -327,7 +327,7 @@ async fn hand_over(
         }
         let mut boards = 0;
         for space in app.db.spaces_with_nodes_of(&from.id)? {
-            boards += app.hub.change_access(&me.id, &space, |db| {
+            boards += app.hub.change_access(&me.id, &space, None, |db| {
                 let mut n = 0;
                 for a in db.accesses(&space)? {
                     if a.owner == from.id {

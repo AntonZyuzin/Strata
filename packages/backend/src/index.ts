@@ -1,4 +1,14 @@
 export {
+  type Comment,
+  type Notice,
+  type Reaction,
+  type Spot,
+  Talk,
+  type Talker,
+  type TalkState,
+  type Thread,
+} from './comments';
+export {
   type Clockwork,
   Connection,
   type LinkState,

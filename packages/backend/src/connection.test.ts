@@ -163,7 +163,9 @@ describe('the live connection (ADR-0018)', () => {
     expect(heard).toEqual([
       { type: 'state', state: 'online' },
       { type: 'lists' },
+      { type: 'notices' },
       { type: 'changed', ws: 'ws1', by: null, graph: true, docs: null },
+      { type: 'talk', ws: 'ws1', canvas: null },
     ]);
     // Taken out of it meanwhile: said as any change of access is.
     say({ t: 'opened', ws: 'ws1', error: 'closed' });

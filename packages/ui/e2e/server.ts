@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { APIRequestContext, Browser, BrowserContextOptions, Page } from '@playwright/test';
-import { test as base } from './fixtures';
+import { newId } from '@strata/backend';
+import { test as base, expect } from './fixtures';
+import { box } from './helpers';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -154,6 +156,108 @@ export async function join(
     ask: (method, at, data) => api(request, server, method, at, data),
   };
 }
+
+/** The open board's scene (`BoardScreen.tsx`). */
+export interface Hooked {
+  __strataBoard?: {
+    elements(): { type: string; text?: string }[];
+    camera(): { scrollX: number; scrollY: number; zoom: number };
+    view(x: number, y: number, zoom?: number): void;
+  };
+}
+
+/** The texts on the open board. */
+export const texts = (page: Page) =>
+  page.evaluate(() =>
+    ((window as unknown as Hooked).__strataBoard?.elements() ?? [])
+      .map((e) => e.text ?? '')
+      .filter(Boolean)
+      .sort(),
+  );
+
+export async function boardShown(page: Page) {
+  await page.locator('.board-stage .excalidraw canvas').first().waitFor({ timeout: 20_000 });
+  await page.waitForFunction(() => (window as unknown as Hooked).__strataBoard !== undefined);
+}
+
+/** A text on the open board, typed by hand; the tool stays «Текст». */
+export async function write(page: Page, x: number, y: number, text: string) {
+  const b = await box(page, '.board-stage');
+  await page.locator('.board-window').focus();
+  await page.keyboard.press('KeyT');
+  await page.mouse.click(b.x + x, b.y + y);
+  await page.locator('.excalidraw-wysiwyg').waitFor();
+  await page.keyboard.type(text);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => texts(page)).toContain(text);
+  await page.keyboard.press('Escape');
+}
+
+/** A new board by the home's button, in a new workspace of its own. */
+export async function newBoard(who: Person, server: TestServer, name: string) {
+  await who.page.goto(server.url);
+  await who.page.getByRole('button', { name: /^(Новая доска|New board)$/ }).click();
+  const dialog = who.page.getByRole('dialog');
+  await dialog.locator('input.field').first().fill(name);
+  await dialog.locator('button[type="submit"]').click();
+  await boardShown(who.page);
+  return placeIn(who.page);
+}
+
+export function placeIn(page: Page) {
+  const at = /\/w\/([^/]+)\/n\/([^/#]+)/.exec(page.url());
+  if (!at) throw new Error(page.url());
+  return { space: at[1] as string, board: at[2] as string };
+}
+
+/** What the server says to a call of this page's person, past the interface. */
+export const call = (page: Page, ws: string, req: unknown) =>
+  page.evaluate(
+    ({ ws, req }) =>
+      new Promise<unknown>((done, fail) => {
+        const s = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/sync`);
+        s.onerror = () => fail(new Error('no line'));
+        s.onopen = () => s.send(JSON.stringify({ t: 'hello', client: 'e2e-by-hand' }));
+        s.onmessage = (e) => {
+          const m = JSON.parse(String(e.data)) as { t: string; res?: unknown };
+          if (m.t === 'welcome') s.send(JSON.stringify({ t: 'open', ws }));
+          else if (m.t === 'opened') s.send(JSON.stringify({ t: 'call', n: 1, ws, req }));
+          else if (m.t === 'answer') {
+            s.close();
+            done(m.res);
+          }
+        };
+      }),
+    { ws, req },
+  );
+
+/** A board made past the interface, without its scene on the screen; its id is the test's own. */
+export async function plainBoard(who: Person, server: TestServer, name: string) {
+  const { id: space } = await who.ask<{ id: string }>('POST', '/spaces', { name: 'Дело' });
+  await who.page.goto(`${server.url}/healthz`);
+  const { root } = (await call(who.page, space, { call: 'workspace' })) as { root: string };
+  const id = newId();
+  const node = { op: 'createNode', id, kind: 'board', name, net: root, x: 0, y: 0 };
+  await call(who.page, space, { call: 'apply', ops: [node], label: { key: 'create' } });
+  return { space, board: id };
+}
+
+/** What sticks out of its window's frame: a control wider than its column. */
+export const outside = (page: Page, scope: string) =>
+  page.evaluate((scope) => {
+    const out: string[] = [];
+    for (const w of document.querySelectorAll(scope)) {
+      const r = w.getBoundingClientRect();
+      for (const el of w.querySelectorAll('button, input, select, h1, h2, p, dd, dt')) {
+        const e = el.getBoundingClientRect();
+        if (e.width === 0 || el.closest('.sr-only')) continue;
+        if (e.right > r.right + 1 || e.left < r.left - 1) {
+          out.push(`${el.tagName}.${el.className}: ${el.textContent}`);
+        }
+      }
+    }
+    return out;
+  }, scope);
 
 /** Each test has a server of its own: nobody signed up, nothing on it. */
 export const test = base.extend<{ server: TestServer }>({

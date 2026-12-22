@@ -17,6 +17,7 @@ export function GuestShell(props: {
 }) {
   const { home, link, prefs } = props;
   const locale = prefs.locale;
+  const thread = useMemo(() => (props.thread ? { id: props.thread } : undefined), [props.thread]);
   const scope = useMemo<ServerScope>(() => ({ home, share: () => undefined }), [home]);
   return (
     <ServerContext.Provider value={scope}>
@@ -40,7 +41,7 @@ export function GuestShell(props: {
             locale={locale}
             space={link.space}
             board={link.id}
-            thread={props.thread}
+            thread={thread}
             gone="link"
           />
         </div>

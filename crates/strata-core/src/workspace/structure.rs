@@ -181,7 +181,13 @@ impl<S: Store> Workspace<S> {
         if new.is_empty() {
             return Ok(());
         }
-        Err(CoreError::Depends(new.join("; ")))
+        // Among them may be a node closed to who asks (05 §16): a person is
+        // told that something stands on the step, not what.
+        let what = match self.live.sight() {
+            Some(_) => String::from("in this workspace"),
+            None => new.join("; "),
+        };
+        Err(CoreError::Depends(what))
     }
 }
 

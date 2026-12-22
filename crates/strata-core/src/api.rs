@@ -497,7 +497,9 @@ pub fn handle<S: Store>(ws: &mut Workspace<S>, request: Request) -> Response {
     result.unwrap_or_else(|e| Response::Error {
         invalid: matches!(
             e,
-            crate::CoreError::Invalid(_) | crate::CoreError::Depends(_)
+            crate::CoreError::Invalid(_)
+                | crate::CoreError::Depends(_)
+                | crate::CoreError::Forbidden
         ),
         code: e.code().map(str::to_owned),
         message: e.to_string(),

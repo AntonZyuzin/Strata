@@ -466,7 +466,7 @@ impl<S: Store> Workspace<S> {
                 ..header.clone()
             };
             self.store.commit_part(&part, &updates)?;
-            self.live.wrote(&part);
+            self.told(&part);
             Ok(part.writes)
         });
         if done.is_err() {

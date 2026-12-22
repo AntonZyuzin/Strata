@@ -36,6 +36,7 @@ mod purge;
 mod reconcile;
 mod refs;
 mod session;
+mod sight;
 mod structure;
 
 pub use dots::ViewDot;
@@ -49,6 +50,7 @@ pub use paths::{PathHit, PathMissing, PathText, Resolved, escape_segment, parse_
 pub use purge::TRASH_DAYS;
 pub use reconcile::Reconciled;
 pub use session::{Changes, Session};
+pub use sight::{Noticed, OWNED, OwnedNode, Role, Sight};
 
 /// Version of the documents' layout (10 §13).
 pub const SCHEMA: i64 = 1;
@@ -239,6 +241,9 @@ pub enum CoreError {
     /// change stands on what it takes away (10 §9.3); nothing was written.
     #[error("later changes stand on this one: {0}")]
     Depends(String),
+    /// The step is not this person's to make (05 §16, 11 §5); nothing was written.
+    #[error("not yours to change (11 §5)")]
+    Forbidden,
     /// A folder refused as the second place for copies (10 §3.5): its code
     /// — `place-folder`, `place-workspace`, `place-inside`, `place-write`
     /// — and why; nothing was chosen.
@@ -251,14 +256,16 @@ impl CoreError {
     /// open in another process (10 §3.6); `damaged` — a copy that cannot be
     /// restored (§3.5); `corrupt` — the workspace's own store is damaged
     /// (NFR-76); `depends` — later changes stand on the changeset a revert
-    /// would take back (§9.3); `place-…` — a folder refused as the second
-    /// place for copies (§3.5).
+    /// would take back (§9.3); `forbidden` — the person's role does not let
+    /// them (11 §5); `place-…` — a folder refused as the second place for
+    /// copies (§3.5).
     pub fn code(&self) -> Option<&'static str> {
         match self {
             CoreError::Store(StoreError::Locked(_)) => Some("locked"),
             CoreError::Store(StoreError::Damaged(_)) => Some("damaged"),
             CoreError::Store(StoreError::Corrupt(_)) => Some("corrupt"),
             CoreError::Depends(_) => Some("depends"),
+            CoreError::Forbidden => Some("forbidden"),
             CoreError::Place(code, _) => Some(code),
             _ => None,
         }
@@ -676,6 +683,9 @@ pub struct Workspace<S: Store> {
     interrupted: Option<Changeset>,
     /// The call under way, where several people write (ADR-0018).
     live: session::Live,
+    /// Nodes closed to someone in the workspace, each with its owner (05 §16):
+    /// their names stay out of texts others read. Empty on a device.
+    closed: HashMap<NodeId, String>,
 }
 
 /// Edits of content documents kept for editors to catch up with.
@@ -824,6 +834,7 @@ impl<S: Store> Workspace<S> {
             job: None,
             interrupted: None,
             live: session::Live::default(),
+            closed: HashMap::new(),
         };
         for doc in ["manifest", "sys"] {
             ws.docs.insert(doc.to_owned(), LoroDoc::new());
@@ -881,6 +892,7 @@ impl<S: Store> Workspace<S> {
             job: None,
             interrupted: None,
             live: session::Live::default(),
+            closed: HashMap::new(),
         };
         ws.load_index()?;
         ws.interrupted = ws.store.unfinished()?.into_iter().next();
@@ -915,6 +927,7 @@ impl<S: Store> Workspace<S> {
             job: None,
             interrupted: None,
             live: session::Live::default(),
+            closed: HashMap::new(),
         })
     }
 
@@ -1043,7 +1056,7 @@ impl<S: Store> Workspace<S> {
     /// A live folder or project: a node with a canvas (05 §4.2).
     fn network(&self, id: &str) -> Result<NodeId> {
         let n = self.parse(id)?;
-        if !self.kind(n).is_some_and(NodeKind::has_canvas) || !self.alive(n) {
+        if !self.kind(n).is_some_and(NodeKind::has_canvas) || !self.seen(n) {
             return Err(invalid(format!("{id} is not a live folder or project")));
         }
         Ok(n)
@@ -1051,7 +1064,7 @@ impl<S: Store> Workspace<S> {
 
     fn live(&self, id: &str) -> Result<NodeId> {
         let n = self.parse(id)?;
-        if !self.alive(n) {
+        if !self.seen(n) {
             return Err(invalid(format!(
                 "node {id} does not exist or is in the trash"
             )));
@@ -1193,7 +1206,7 @@ impl<S: Store> Workspace<S> {
         for doc in edited {
             self.note_edit(doc);
         }
-        self.live.wrote(&changeset);
+        self.told(&changeset);
         Ok(changeset)
     }
 
@@ -1263,9 +1276,13 @@ impl<S: Store> Workspace<S> {
         ops: &[Op],
         label: Label,
     ) -> Result<Changeset> {
+        self.knows(ops)?;
         // Documents of the networks the operations touch, before the transaction.
         for op in ops {
             match op {
+                // Another's board a network leaves behind moves up (05 §16 rule 5).
+                Op::Trash { ids } => self.ensure_homes(ids)?,
+                Op::Unplace { id, .. } => self.ensure_homes(std::slice::from_ref(id))?,
                 Op::CreateNode { net, .. }
                 | Op::Move { net, .. }
                 | Op::Place { net, .. }
@@ -1290,12 +1307,33 @@ impl<S: Store> Workspace<S> {
         }
         let mut plan = self.plan(ops)?;
         self.follow_dots(&mut plan)?;
+        self.permitted(
+            plan.iter()
+                .map(|(doc, map, key, _)| (doc.as_str(), map.as_str(), key.as_str())),
+        )?;
         self.write(origin, label, |tx| {
             for (doc, map, key, value) in plan {
                 tx.set(&doc, &map, &key, value)?;
             }
             Ok(())
         })
+    }
+
+    /// The documents of the networks another's boards would move to when
+    /// `ids` go to the trash.
+    fn ensure_homes(&mut self, ids: &[String]) -> Result<()> {
+        if self.live.sight().is_none() {
+            return Ok(());
+        }
+        let roots: Vec<NodeId> = ids.iter().filter_map(|id| self.live(id).ok()).collect();
+        // What it cannot take is said by the plan.
+        let Ok(c) = self.cascade(&roots) else {
+            return Ok(());
+        };
+        for (_, home, _) in c.moved {
+            self.ensure_doc(&format!("net/{}", home.to_text()))?;
+        }
+        Ok(())
     }
 
     /// The key writes of `ops`, checked against the model's rules first.
@@ -1652,9 +1690,10 @@ impl<S: Store> Workspace<S> {
                         if self.field(n, "trashedAt").is_none() {
                             return Err(invalid(format!("node {id} is not in the trash")));
                         }
-                        // What went in the same step comes back with it (05 §5).
+                        // What went in the same step comes back with it (05 §5);
+                        // another's board waits for its owner (05 §16 rule 4).
                         for m in self.trashed_with(n) {
-                            if !back.contains(&m) {
+                            if !back.contains(&m) && (m == n || !self.anothers(m)) {
                                 back.push(m);
                             }
                         }
@@ -2131,6 +2170,10 @@ impl<S: Store> Workspace<S> {
         plan: Vec<KeyWrite>,
         skipped: Vec<KeyWrite>,
     ) -> Result<(Changeset, RevertReport)> {
+        self.permitted(
+            plan.iter()
+                .map(|w| (w.doc.as_str(), w.map.as_str(), w.key.as_str())),
+        )?;
         let out = self.write_as(origin, label, Some(cs.id.clone()), |tx| {
             for w in plan {
                 tx.set(&w.doc, &w.map, &w.key, w.before)?;
@@ -2145,7 +2188,7 @@ impl<S: Store> Workspace<S> {
         Ok((
             out,
             RevertReport {
-                skipped,
+                skipped: self.known(skipped),
                 nothing: false,
             },
         ))
@@ -2205,6 +2248,7 @@ impl<S: Store> Workspace<S> {
     pub fn doc_push(&mut self, doc: &str, update: &[u8]) -> Result<bool> {
         self.writable()?;
         let node = self.content_node(doc)?;
+        self.writes_in(node)?;
         self.unlocked(node)?;
         self.ensure_doc(doc)?;
         let d = &self.docs[doc];
@@ -2252,6 +2296,7 @@ impl<S: Store> Workspace<S> {
                 .iter()
                 .filter(|(n, _)| *n > since)
                 .map(|(_, d)| d)
+                .filter(|d| self.content_node(d).is_ok())
                 .collect();
             set.into_iter().cloned().collect()
         });
@@ -2263,6 +2308,7 @@ impl<S: Store> Workspace<S> {
 
     /// Notes that the core changed a content document: editors read it again.
     fn note_edit(&mut self, doc: &str) {
+        self.live.edited(doc);
         self.edit_seq += 1;
         self.edits.push((self.edit_seq, doc.to_owned()));
         if self.edits.len() > EDITS_KEPT {
@@ -2671,17 +2717,16 @@ impl<S: Store> Workspace<S> {
                 let (Some(from), Some(to)) = ends else {
                     continue;
                 };
-                if to == n && self.alive(from) {
+                if to == n && self.seen(from) {
                     inputs.push(self.linked(from));
                 }
-                if from == n && self.alive(to) {
+                if from == n && self.seen(to) {
                     outputs.push(self.linked(to));
                 }
             }
         }
         let kind = self.kind(n).unwrap_or(NodeKind::Note);
-        let all = self.children();
-        let wires = self.wires_out();
+        let (all, wires) = self.shown();
         let mut children: Vec<Linked> = all
             .get(&n)
             .map(Vec::as_slice)
@@ -2703,7 +2748,10 @@ impl<S: Store> Workspace<S> {
             kind,
             name: self.name(n),
             attrs: self.attrs(n),
-            parent: self.primary_of(n).map(|p| p.to_text()),
+            parent: self
+                .primary_of(n)
+                .filter(|&p| self.sees(p))
+                .map(|p| p.to_text()),
             inputs,
             outputs,
             children,
@@ -2767,7 +2815,7 @@ impl<S: Store> Workspace<S> {
         let c = self.cascade(&roots)?;
         let mut staying: Vec<Staying> = Vec::new();
         for &(n, _) in &c.unplaced {
-            if staying.iter().any(|s| s.node.id == n.to_text()) {
+            if !self.sees(n) || staying.iter().any(|s| s.node.id == n.to_text()) {
                 continue;
             }
             let gone: HashSet<NodeId> = c.trashed.iter().copied().collect();
@@ -2776,18 +2824,12 @@ impl<S: Store> Workspace<S> {
                 .iter()
                 .find(|(m, _)| *m == n)
                 .map(|&(_, p)| p)
+                .or_else(|| c.moved.iter().find(|m| m.0 == n).map(|m| m.1))
                 .or_else(|| self.primary_of(n).filter(|p| !gone.contains(p)));
             let Some(home) = home else { continue };
-            let mut path: Vec<(String, String)> = self
-                .ancestors(home)
-                .into_iter()
-                .rev()
-                .map(|a| (a.to_text(), self.name(a)))
-                .collect();
-            path.push((home.to_text(), self.name(home)));
             staying.push(Staying {
                 node: self.linked(n),
-                path,
+                path: self.way(home),
             });
         }
         let gone: HashSet<NodeId> = c.trashed.iter().copied().collect();
@@ -2804,8 +2846,8 @@ impl<S: Store> Workspace<S> {
                 };
                 if let (Some(a), Some(b)) = (end("from"), end("to"))
                     && (gone.contains(&a) || gone.contains(&b))
-                    && self.alive(a)
-                    && self.alive(b)
+                    && self.seen(a)
+                    && self.seen(b)
                 {
                     wires += 1;
                 }
@@ -2825,19 +2867,11 @@ impl<S: Store> Workspace<S> {
         let mut out: Vec<Place> = self
             .placements_of(n)
             .into_iter()
-            .map(|(net, _)| {
-                let mut path: Vec<(String, String)> = self
-                    .ancestors(net)
-                    .into_iter()
-                    .rev()
-                    .map(|a| (a.to_text(), self.name(a)))
-                    .collect();
-                path.push((net.to_text(), self.name(net)));
-                Place {
-                    net: net.to_text(),
-                    path,
-                    primary: Some(net) == primary,
-                }
+            .filter(|&(net, _)| self.sees(net))
+            .map(|(net, _)| Place {
+                net: net.to_text(),
+                path: self.way(net),
+                primary: Some(net) == primary,
             })
             .collect();
         // Stable: the rest keep the oldest first.
@@ -2858,6 +2892,9 @@ impl<S: Store> Workspace<S> {
     }
 
     pub fn asset(&self, sha: &str) -> Result<Option<Vec<u8>>> {
+        if !self.asset_seen(sha) {
+            return Ok(None);
+        }
         Ok(self.store.asset(sha)?)
     }
 
@@ -2932,7 +2969,8 @@ impl<S: Store> Workspace<S> {
             let doc = format!("net/{}", s.to_text());
             self.ensure_doc(&doc)?;
             for &child in children.get(&s).map(Vec::as_slice).unwrap_or(&[]) {
-                if !self.alive(child) {
+                // What the copier does not see is not copied (05 §16 rule 2).
+                if !self.seen(child) {
                     continue;
                 }
                 let (px, py) = match read(&self.docs[&doc], "pos", &child.to_text()) {
@@ -3185,10 +3223,10 @@ impl<S: Store> Workspace<S> {
         let mut out: Vec<WireEnds> = self
             .wires_out()
             .into_iter()
-            .filter(|(from, _)| self.alive(*from))
+            .filter(|(from, _)| self.seen(*from))
             .flat_map(|(from, to)| {
                 to.into_iter()
-                    .filter(|t| self.alive(*t))
+                    .filter(|t| self.seen(*t))
                     .map(move |t| WireEnds {
                         from: from.to_text(),
                         to: t.to_text(),
@@ -3209,7 +3247,7 @@ impl<S: Store> Workspace<S> {
             };
             for id in kinds.keys() {
                 let Ok(n) = NodeId::parse(id) else { continue };
-                if !self.alive(n) {
+                if !self.seen(n) {
                     continue;
                 }
                 // A node with no placement left in a live network lies nowhere (05 §5).
@@ -3220,7 +3258,7 @@ impl<S: Store> Workspace<S> {
                 }
                 let appears = placed
                     .iter()
-                    .filter(|&&(net, _)| Some(net) != primary)
+                    .filter(|&&(net, _)| Some(net) != primary && self.sees(net))
                     .map(|(net, _)| net.to_text())
                     .collect();
                 let kind = self.kind(n).unwrap_or(NodeKind::Note);
@@ -3235,7 +3273,7 @@ impl<S: Store> Workspace<S> {
                     kind,
                     status: self.status_of(n),
                     deadline: self.text_field(n, "deadline"),
-                    parent: primary.map(|p| p.to_text()),
+                    parent: primary.filter(|&p| self.sees(p)).map(|p| p.to_text()),
                     asset: look.asset,
                     mime: look.mime,
                     url: look.url,
@@ -3250,8 +3288,11 @@ impl<S: Store> Workspace<S> {
         out
     }
 
-    /// The people of the workspace (05 §10), by name.
+    /// The people of the workspace (05 §10), by name: a member's to read.
     pub fn people(&self) -> Vec<Person> {
+        if self.live.sight().is_some_and(|s| s.space.is_none()) {
+            return Vec::new();
+        }
         let LoroValue::Map(m) = self.docs["manifest"].get_map("people").get_value() else {
             return Vec::new();
         };
@@ -3290,7 +3331,7 @@ impl<S: Store> Workspace<S> {
                 if uploaded_icon(&icon).is_none() {
                     continue;
                 }
-                if NodeId::parse(node).is_ok_and(|n| self.alive(n)) {
+                if NodeId::parse(node).is_ok_and(|n| self.seen(n)) {
                     *count.entry(icon).or_default() += 1;
                 }
             }
@@ -3345,15 +3386,14 @@ impl<S: Store> Workspace<S> {
                 self.ensure_doc(&format!("content/{id}"))?;
             }
         }
-        let children = self.children();
-        let wires = self.wires_out();
+        let (children, wires) = self.shown();
         let pos = &self.docs[&doc];
         let mut nodes = Vec::new();
         for id in &ids {
             let Ok(node) = NodeId::parse(id) else {
                 continue;
             };
-            if !self.alive(node) {
+            if !self.seen(node) {
                 continue;
             }
             let (x, y) = match read(pos, "pos", id) {
@@ -3385,7 +3425,9 @@ impl<S: Store> Workspace<S> {
             v.external = external.get(v.id.as_str()).copied().unwrap_or(0);
             // An appearance and «×N» (05 §5, 06 §12.2).
             if let Ok(node) = NodeId::parse(&v.id) {
-                let places = index.get(&node).map_or(0, Vec::len);
+                let places = index.get(&node).map_or(0, |placed| {
+                    placed.iter().filter(|&&(net, _)| self.sees(net)).count()
+                });
                 v.places = u32::try_from(places).unwrap_or(u32::MAX);
                 v.appearance = node != self.root && self.primary_of(node) != Some(n);
             }
@@ -3393,6 +3435,9 @@ impl<S: Store> Workspace<S> {
         let shown: BTreeSet<&str> = nodes.iter().map(|v| v.id.as_str()).collect();
         let mut edges = Vec::new();
         let mut ghosts = Vec::new();
+        // Notes and boards here whose text leads to a node closed to the
+        // person: a ghost for them (05 §16 rule 2).
+        let mut veiled: BTreeSet<NodeId> = BTreeSet::new();
         for shard in self.index_shards() {
             let LoroValue::Map(all) = shard.get_map("edge").get_value() else {
                 continue;
@@ -3419,10 +3464,19 @@ impl<S: Store> Workspace<S> {
                 let Some(to) = v.get("to").and_then(Val::as_str) else {
                     continue;
                 };
+                let has = |o: &str| origins.contains_key(&format!("{key}|{o}"));
+                if shown.contains(from)
+                    && has("text")
+                    && let (Ok(from), Ok(to)) = (NodeId::parse(from), NodeId::parse(to))
+                    && self.alive(to)
+                    && !self.sees(to)
+                {
+                    veiled.insert(from);
+                    continue;
+                }
                 if !shown.contains(from) || !shown.contains(to) {
                     continue;
                 }
-                let has = |o: &str| origins.contains_key(&format!("{key}|{o}"));
                 edges.push((
                     key.clone(),
                     ViewEdge {
@@ -3446,14 +3500,18 @@ impl<S: Store> Workspace<S> {
             })
             .collect();
         edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+        for from in veiled {
+            for (key, name) in self.veiled(from)? {
+                ghosts.push(ViewGhost {
+                    edge: EdgeKey::to_ghost(from, &key).to_text(),
+                    from: from.to_text(),
+                    name,
+                });
+            }
+        }
         ghosts.sort_by(|a, b| (&a.from, &a.name, &a.edge).cmp(&(&b.from, &b.name, &b.edge)));
-        let mut path: Vec<(String, String)> = self
-            .ancestors(n)
-            .into_iter()
-            .rev()
-            .map(|a| (a.to_text(), self.name(a)))
-            .collect();
-        path.push((net.to_owned(), self.name(n)));
+        let path = self.way(n);
+        let pos = &self.docs[&doc];
         let wire_style =
             read(pos, "settings", "wireStyle").and_then(|v| v.as_str().and_then(WireStyle::parse));
         let background = read(pos, "settings", "background").and_then(|v| background_of(&v));
@@ -3511,7 +3569,7 @@ impl<S: Store> Workspace<S> {
                     _ => continue,
                 };
                 let other_id = other.to_text();
-                if placed.contains(other_id.as_str()) || !self.alive(other) {
+                if placed.contains(other_id.as_str()) || !self.seen(other) {
                     continue;
                 }
                 let has = |o: &str| read(shard, "edgeOrigin", &format!("{key}|{o}")).is_some();
@@ -3522,11 +3580,9 @@ impl<S: Store> Workspace<S> {
                     text: has("text"),
                     manual: has("manual") || has("import"),
                     path: self
-                        .ancestors(other)
-                        .into_iter()
-                        .rev()
-                        .map(|a| (a.to_text(), self.name(a)))
-                        .collect(),
+                        .primary_of(other)
+                        .map(|p| self.way(p))
+                        .unwrap_or_default(),
                     id: other_id,
                 });
             }
@@ -3607,6 +3663,10 @@ impl<S: Store> Workspace<S> {
             };
             for (id, at) in m.iter() {
                 let Ok(n) = NodeId::parse(id) else { continue };
+                // Another's board is in its owner's trash (05 §16 rule 4).
+                if !self.sees(n) || self.anothers(n) {
+                    continue;
+                }
                 let batch = batch_of(n);
                 let home = self
                     .field(n, "primaryNet")

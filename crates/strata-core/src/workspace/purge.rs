@@ -49,7 +49,8 @@ impl<S: Store> Workspace<S> {
     /// «Очистить корзину» (06 §12.4): every node in the trash, whatever its
     /// term, gone for good now — their ids, what went inside a network
     /// among them. `dry` — the ids only, what the dialog counts: nothing is
-    /// written; an empty trash writes nothing either.
+    /// written; an empty trash writes nothing either. Another's board stays
+    /// in it for its owner (11 §5).
     pub fn purge_trash(&mut self, dry: bool) -> Result<Vec<String>> {
         let mut gone: Vec<NodeId> = Vec::new();
         for shard in self.index_shards() {
@@ -59,7 +60,7 @@ impl<S: Store> Workspace<S> {
             gone.extend(
                 m.keys()
                     .filter_map(|id| NodeId::parse(id).ok())
-                    .filter(|&n| n != self.root),
+                    .filter(|&n| n != self.root && !self.anothers(n)),
             );
         }
         gone.sort();

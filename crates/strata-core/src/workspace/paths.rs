@@ -204,7 +204,7 @@ impl<S: Store> Workspace<S> {
             .collect();
         let holds = ids.len() == base.len()
             && ids.first() == Some(&self.root)
-            && ids.iter().all(|&n| self.alive(n))
+            && ids.iter().all(|&n| self.seen(n))
             && ids
                 .windows(2)
                 .all(|w| children.get(&w[0]).is_some_and(|c| c.contains(&w[1])));
@@ -213,7 +213,7 @@ impl<S: Store> Workspace<S> {
         }
         match ids.last() {
             Some(&last)
-                if self.alive(last) && (last == self.root || self.primary_of(last).is_some()) =>
+                if self.seen(last) && (last == self.root || self.primary_of(last).is_some()) =>
             {
                 let mut way: Vec<NodeId> = self.ancestors(last).into_iter().rev().collect();
                 way.push(last);
@@ -233,7 +233,7 @@ impl<S: Store> Workspace<S> {
         let at = way.last().copied().unwrap_or(self.root);
         let mut kids: Vec<NodeId> = children
             .get(&at)
-            .map(|c| c.iter().copied().filter(|&n| self.alive(n)).collect())
+            .map(|c| c.iter().copied().filter(|&n| self.seen(n)).collect())
             .unwrap_or_default();
         kids.sort();
         kids.into_iter()

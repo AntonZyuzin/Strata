@@ -23,6 +23,10 @@ pub(super) struct Cascade {
     pub unplaced: Vec<(NodeId, NodeId)>,
     /// `(node, net)`: the primary of a node whose primary went.
     pub primaries: Vec<(NodeId, NodeId)>,
+    /// `(node, net, gone)`: another's board that lived only in what goes
+    /// moves to `net`, to where network `gone`, a child of it, lay (05 §16
+    /// rule 5).
+    pub moved: Vec<(NodeId, NodeId, NodeId)>,
 }
 
 impl<S: Store> Workspace<S> {
@@ -259,7 +263,8 @@ impl<S: Store> Workspace<S> {
     /// What the trash takes with `ids` (05 §5, ☑ Q-05-6): a node inside the
     /// networks that go, whose every placement is in them, goes too; a node
     /// placed elsewhere as well only loses its placements in them, and its
-    /// primary falls to the oldest placement left. A locked node does not go.
+    /// primary falls to the oldest placement left. A locked node does not
+    /// go; another's board does not go with a network either.
     pub(super) fn cascade(&self, ids: &[NodeId]) -> Result<Cascade> {
         let children = self.children();
         let index = self.placements_index();
@@ -273,7 +278,7 @@ impl<S: Store> Workspace<S> {
                         continue;
                     }
                     let everywhere = index.get(&child).map(Vec::as_slice).unwrap_or(&[]);
-                    if everywhere.iter().all(|(p, _)| gone.contains(p)) {
+                    if everywhere.iter().all(|(p, _)| gone.contains(p)) && !self.anothers(child) {
                         gone.insert(child);
                         order.push(child);
                         grew = true;
@@ -310,6 +315,22 @@ impl<S: Store> Workspace<S> {
                     .and_then(|all| all.iter().find(|(p, _)| !gone.contains(p)));
                 if let Some(&(p, _)) = left {
                     out.primaries.push((n, p));
+                } else {
+                    // The nearest network up that stays, and what of the gone
+                    // lay in it.
+                    let mut top = self.primary_of(n).unwrap_or(self.root);
+                    let home = self
+                        .ancestors(top)
+                        .into_iter()
+                        .find(|a| {
+                            let stays = !gone.contains(a);
+                            if !stays {
+                                top = *a;
+                            }
+                            stays
+                        })
+                        .unwrap_or(self.root);
+                    out.moved.push((n, home, top));
                 }
             }
         }
@@ -403,6 +424,41 @@ impl<S: Store> Workspace<S> {
                 "primaryNet",
                 &n.to_text(),
                 Some(Val::str(net.to_text())),
+            );
+        }
+        for (i, &(n, net, gone)) in c.moved.iter().enumerate() {
+            let index = self.index_doc(n);
+            let layout = format!("net/{}", net.to_text());
+            put(
+                &index,
+                "placement",
+                &PlacementKey::new(net, n).to_text(),
+                Some(Val::map([("at", Val::Int(ts))])),
+            );
+            put(
+                &index,
+                "primaryNet",
+                &n.to_text(),
+                Some(Val::str(net.to_text())),
+            );
+            // The first where the network lay, the rest beside it, four in a row.
+            let at = self
+                .docs
+                .get(&layout)
+                .and_then(|d| read(d, "pos", &gone.to_text()));
+            let axis = |k: usize| match &at {
+                Some(Val::List(xy)) => xy.get(k).and_then(Val::as_f64).unwrap_or(0.0),
+                _ => 0.0,
+            };
+            let step = |k: usize| f64::from(u32::try_from(k).unwrap_or(0)) * 160.0;
+            put(
+                &layout,
+                "pos",
+                &n.to_text(),
+                Some(Val::List(vec![
+                    Val::Float(axis(0) + step(i % 4)),
+                    Val::Float(axis(1) + step(i / 4)),
+                ])),
             );
         }
     }

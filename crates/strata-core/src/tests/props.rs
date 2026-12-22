@@ -24,7 +24,7 @@ const DEFAULT_SCENARIOS: u64 = 60;
 const STEPS: usize = 30;
 
 /// SplitMix64: a small, fixed generator, so a seed replays its scenario.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -35,12 +35,12 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         // n is small: the modulo's bias does not matter here.
         (self.next() % n.max(1) as u64) as usize
     }
 
-    fn pick<T: Clone>(&mut self, v: &[T]) -> Option<T> {
+    pub(super) fn pick<T: Clone>(&mut self, v: &[T]) -> Option<T> {
         (!v.is_empty()).then(|| v[self.below(v.len())].clone())
     }
 
@@ -110,14 +110,14 @@ fn kind_change_allowed(from: NodeKind, to: NodeKind) -> bool {
 /// The scenario's memory across steps: what rule 2 compares with, which
 /// ids have been seen (rule 1).
 #[derive(Default)]
-struct Model {
+pub(super) struct Model {
     kinds: HashMap<String, NodeKind>,
     ids: BTreeSet<String>,
     names: u64,
 }
 
 impl Model {
-    fn fresh_name(&mut self) -> String {
+    pub(super) fn fresh_name(&mut self) -> String {
         self.names += 1;
         format!("N{}", self.names)
     }
@@ -126,7 +126,11 @@ impl Model {
 /// 05 §14 on what the workspace holds now; rule 7 when `texts` — a break
 /// made at the key level can leave a text whose link has no wire, which
 /// only saving the text mends.
-fn check_rules(w: &mut Workspace<MemoryStore>, m: &mut Model, texts: bool) -> Result<(), String> {
+pub(super) fn check_rules(
+    w: &mut Workspace<MemoryStore>,
+    m: &mut Model,
+    texts: bool,
+) -> Result<(), String> {
     // What the core finds broken itself (`strata doctor`, 11 §4.1): rules
     // 3, 5 and 6 on the keys, a hidden wire too.
     let broken = w.broken_rules();
@@ -304,7 +308,7 @@ fn check_rules(w: &mut Workspace<MemoryStore>, m: &mut Model, texts: bool) -> Re
 }
 
 /// One random step: the ops it tried, as a line of the failure's report.
-fn step(w: &mut Workspace<MemoryStore>, m: &mut Model, rng: &mut Rng) -> String {
+pub(super) fn step(w: &mut Workspace<MemoryStore>, m: &mut Model, rng: &mut Rng) -> String {
     let tree = w.tree();
     let root = w.root();
     let live: Vec<String> = tree

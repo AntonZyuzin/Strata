@@ -396,8 +396,13 @@ impl<S: Store> Workspace<S> {
                 self.path_keys(n, was).ends_with(segs)
             }
         };
-        // Sticking (13 §3.5): a new node with the name takes no link over.
-        if let Some(&n) = held.iter().find(|&&n| self.kind(n).is_some() && answers(n)) {
+        // Sticking (13 §3.5): a new node with the name takes no link over,
+        // but an open node does from a closed board (05 §16 rule 6).
+        let kept = held
+            .iter()
+            .copied()
+            .find(|&n| self.kind(n).is_some() && answers(n));
+        if let Some(n) = kept.filter(|&n| self.told_in(src, n)) {
             return Found::Held(n);
         }
         // `names` is keyed by the names' link keys: its nodes answer a bare name.
@@ -410,6 +415,11 @@ impl<S: Store> Workspace<S> {
                     .collect()
             })
             .unwrap_or_default();
+        if found.iter().any(|&n| self.told_in(src, n)) {
+            found.retain(|&n| self.told_in(src, n));
+        } else if let Some(n) = kept {
+            return Found::Held(n);
+        }
         if found.is_empty() {
             for (ext, canvas) in [(".canvas", true), (".excalidraw", false)] {
                 let Some(stem) = last.strip_suffix(ext).filter(|s| !s.is_empty()) else {
@@ -494,7 +504,10 @@ impl<S: Store> Workspace<S> {
             Found::Some(f) => f,
             Found::Held(n) => vec![n],
         };
-        let found: Vec<NodeId> = found.into_iter().filter(|&n| n != src).collect();
+        let found: Vec<NodeId> = found
+            .into_iter()
+            .filter(|&n| n != src && self.sees(n))
+            .collect();
         let held: BTreeSet<NodeId> = self
             .outgoing_many(&BTreeSet::from([src]))
             .remove(&src)
@@ -514,6 +527,57 @@ impl<S: Store> Workspace<S> {
                 .collect(),
             chosen: chosen.map(|n| n.to_text()),
         })
+    }
+
+    /// The nodes whose texts are wired into `nodes`.
+    pub(super) fn texts_into(&self, nodes: &HashSet<NodeId>) -> BTreeSet<NodeId> {
+        let mut out = BTreeSet::new();
+        for shard in self.index_shards() {
+            let LoroValue::Map(edges) = shard.get_map("edge").get_value() else {
+                continue;
+            };
+            for (key, v) in edges.iter() {
+                let Some(v) = Val::from_loro(v) else { continue };
+                let end = |k: &str| {
+                    v.get(k)
+                        .and_then(Val::as_str)
+                        .and_then(|s| NodeId::parse(s).ok())
+                };
+                if let (Some(from), Some(to)) = (end("from"), end("to"))
+                    && nodes.contains(&to)
+                    && read(shard, "edgeOrigin", &format!("{key}|text")).is_some()
+                {
+                    out.insert(from);
+                }
+            }
+        }
+        out
+    }
+
+    /// The links of `note` that lead to nodes the person of the call does not
+    /// see (05 §16 rule 2), once each: the link's key and its name as written.
+    /// For them these are ghosts.
+    pub(super) fn veiled(&mut self, note: NodeId) -> Result<Vec<(String, String)>> {
+        let Some(text) = self.linking_text(note)? else {
+            return Ok(Vec::new());
+        };
+        let names = self.link_names();
+        let held: BTreeSet<NodeId> = self
+            .outgoing_many(&BTreeSet::from([note]))
+            .remove(&note)
+            .unwrap_or_default()
+            .wires
+            .into_keys()
+            .collect();
+        let resolved = self.asked(note, &text, &held, &names).resolved;
+        let mut out: BTreeMap<String, String> = BTreeMap::new();
+        for link in strata_markdown::scan(&text).links {
+            let k = link_key(&link.target);
+            if resolved.get(&k).is_some_and(|&n| !self.sees(n)) {
+                out.entry(k).or_insert(link.target);
+            }
+        }
+        Ok(out.into_iter().collect())
     }
 
     /// The names of a node's canonical path from below the root, its own last.
@@ -562,6 +626,7 @@ impl<S: Store> Workspace<S> {
         alias: bool,
     ) -> Result<Changeset> {
         let src = self.live(note)?;
+        self.writes_in(src)?;
         let to = self.live(target)?;
         if src == to {
             return Err(invalid("a note does not link to itself"));
@@ -970,6 +1035,13 @@ impl<S: Store> Workspace<S> {
             if !self.alive(note) || !links_from(self.kind(note)) {
                 continue;
             }
+            // A closed board's new name stays out of texts others read
+            // (05 §16 rule 6): the link there becomes a ghost.
+            let now: HashMap<NodeId, String> = now
+                .iter()
+                .filter(|&(&n, _)| self.told_in(note, n))
+                .map(|(&n, name)| (n, name.clone()))
+                .collect();
             let held: BTreeSet<NodeId> = outgoing
                 .remove(&note)
                 .unwrap_or_default()
@@ -1251,7 +1323,11 @@ impl<S: Store> Workspace<S> {
                     .get("to")
                     .and_then(Val::as_str)
                     .and_then(|s| NodeId::parse(s).ok())
-                    && into.contains(&to)
+                    && (into.contains(&to)
+                        // A closed board gives its link up to a node of the
+                        // name the text's readers can see (05 §16 rule 6).
+                        || (!self.told_in(from, to)
+                            && keys.contains(&link_key(&self.name(to)))))
                     && read(shard, "edgeOrigin", &format!("{key}|text")).is_some()
                 {
                     notes.insert(from);

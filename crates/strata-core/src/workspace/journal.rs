@@ -5,6 +5,7 @@
 //! user and a step of undo, so `Ctrl+Z` takes it back. The undo stack keeps
 //! 200 steps (06 §1.2, 10 §9.2).
 
+use super::sight::Part;
 use super::{
     Changeset, ChangesetOrigin, KeyWrite, Label, NodeId, Result, RevertReport, Store, Val,
     Workspace, invalid, read,
@@ -58,7 +59,8 @@ pub struct JournalEntry {
     /// a node gone for good does not come back (10 §10.4); `derived` — the
     /// core's own following of texts and pages (text wires, a link's
     /// preview), which would only follow them again; `workspace` — the
-    /// workspace's own making, its root and its id. None — it can.
+    /// workspace's own making, its root and its id; `closed` — a part of it
+    /// is about a node closed to who asks (05 §16). None — it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed: Option<String>,
 }
@@ -109,6 +111,9 @@ fn reference(h: &ChangesetHead) -> JournalRef {
     }
 }
 
+/// The label of a row a part of which is about a node closed to who asks.
+const PARTLY: &str = "core.change.partly";
+
 /// The core's changesets that follow what others wrote: text wires after
 /// a text (05 §8.2 rule 4), a link's preview after its page (ADR-0012).
 const DERIVED: [&str; 2] = ["core.change.links", "core.change.preview"];
@@ -133,7 +138,7 @@ fn fixed(h: &ChangesetHead, reverts: &Reverts) -> Option<&'static str> {
 /// The node ids a key write is about (10 §2.3–2.4): a field's node, a
 /// placement's network and node, a wire's ends — `ends`, by wire id —, a
 /// network layout's network and node, a content document's node.
-fn ids_of<'a>(w: &'a KeyWrite, ends: &dyn Fn(&str, &str) -> Vec<String>) -> Vec<String> {
+pub(super) fn ids_of(w: &KeyWrite, ends: &dyn Fn(&str, &str) -> Vec<String>) -> Vec<String> {
     if w.doc.starts_with("index/") {
         return match w.map.as_str() {
             "edge" => [&w.before, &w.after]
@@ -219,33 +224,62 @@ impl<S: Store> Workspace<S> {
                 .copied()
                 .unwrap_or(JournalKind::Step)
         };
-        let entries: Vec<JournalEntry> = newest
-            .by_ref()
-            .take(limit)
-            .map(|h| JournalEntry {
+        let mut entries: Vec<JournalEntry> = Vec::new();
+        while entries.len() < limit {
+            let Some(h) = newest.next() else { break };
+            let part = self.part_of(h)?;
+            if part == Part::None {
+                continue;
+            }
+            // A step that is also about a closed node keeps its name to itself.
+            let named = |h: &ChangesetHead| -> Result<JournalRef> {
+                let mut r = reference(h);
+                if self.part_of(h)? != Part::All {
+                    r.label = Label::new(PARTLY);
+                }
+                Ok(r)
+            };
+            let whole = part == Part::All;
+            entries.push(JournalEntry {
                 id: h.id.clone(),
                 ts: h.ts,
                 origin: h.origin.clone(),
-                label: h.label.clone(),
+                label: if whole {
+                    h.label.clone()
+                } else {
+                    Label::new(PARTLY)
+                },
                 author: h.author.clone(),
                 kind: kind(h),
                 reverts: h
                     .reverts
                     .as_deref()
                     .and_then(|r| by_id.get(r))
-                    .map(|r| reference(r)),
-                reverted_by: reverts.standing(&h.id).map(reference),
-                fixed: fixed(h, &reverts).map(str::to_owned),
-            })
-            .collect();
+                    .map(|r| named(r))
+                    .transpose()?,
+                reverted_by: reverts.standing(&h.id).map(named).transpose()?,
+                fixed: fixed(h, &reverts)
+                    .or_else(|| (!whole).then_some("closed"))
+                    .map(str::to_owned),
+            });
+        }
         Ok(Journal {
             entries,
             more: newest.next().is_some(),
         })
     }
 
+    /// How much of a row the person of the call sees.
+    fn part_of(&self, h: &ChangesetHead) -> Result<Part> {
+        if self.live.sight().is_none() {
+            return Ok(Part::All);
+        }
+        let cs = self.store.changeset(&h.id)?;
+        Ok(cs.map_or(Part::None, |cs| self.sees_of(&cs)))
+    }
+
     /// The ends of wire `wire` of index document `doc`, as the index has it.
-    fn wire_ends(&self, doc: &str, wire: &str) -> Vec<String> {
+    pub(super) fn wire_ends(&self, doc: &str, wire: &str) -> Vec<String> {
         let Some(v) = self.docs.get(doc).and_then(|d| read(d, "edge", wire)) else {
             return Vec::new();
         };
@@ -255,20 +289,25 @@ impl<S: Store> Workspace<S> {
             .collect()
     }
 
-    /// The ids changeset `cs` is about, each once, in the order it touched
-    /// them; a wire's ends from its own writes first, the index after.
-    fn ids_of_changeset(&self, cs: &Changeset) -> Vec<String> {
-        let own: HashMap<&str, Vec<String>> = cs
+    /// The ends of the wires `cs` is about: from its own writes first, the
+    /// index after.
+    pub(super) fn ends_in(&self, cs: &Changeset) -> impl Fn(&str, &str) -> Vec<String> + '_ {
+        let own: HashMap<String, Vec<String>> = cs
             .writes
             .iter()
             .filter(|w| w.map == "edge")
-            .map(|w| (w.key.as_str(), ids_of(w, &|_, _| Vec::new())))
+            .map(|w| (w.key.clone(), ids_of(w, &|_, _| Vec::new())))
             .collect();
-        let ends = |doc: &str, wire: &str| {
+        move |doc, wire| {
             own.get(wire)
                 .cloned()
                 .unwrap_or_else(|| self.wire_ends(doc, wire))
-        };
+        }
+    }
+
+    /// The ids changeset `cs` is about, each once, in the order it touched them.
+    fn ids_of_changeset(&self, cs: &Changeset) -> Vec<String> {
+        let ends = self.ends_in(cs);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         let texts = cs
@@ -299,11 +338,14 @@ impl<S: Store> Workspace<S> {
         for w in &cs.writes {
             self.ensure_doc(&w.doc)?;
         }
+        if self.live.sight().is_some() && self.sees_of(&cs) == Part::None {
+            return Err(invalid(format!("no changeset {id} in the journal")));
+        }
         let root = self.root.to_text();
         let mut live: Vec<String> = self
             .ids_of_changeset(&cs)
             .into_iter()
-            .filter(|i| NodeId::parse(i).is_ok_and(|n| self.alive(n)))
+            .filter(|i| NodeId::parse(i).is_ok_and(|n| self.seen(n)))
             .collect();
         if live.len() > 1 {
             live.retain(|i| *i != root);
@@ -331,17 +373,7 @@ impl<S: Store> Workspace<S> {
         if purged.is_empty() {
             return;
         }
-        let own: HashMap<&str, Vec<String>> = cs
-            .writes
-            .iter()
-            .filter(|w| w.map == "edge")
-            .map(|w| (w.key.as_str(), ids_of(w, &|_, _| Vec::new())))
-            .collect();
-        let ends = |doc: &str, wire: &str| {
-            own.get(wire)
-                .cloned()
-                .unwrap_or_else(|| self.wire_ends(doc, wire))
-        };
+        let ends = self.ends_in(cs);
         let (gone, kept): (Vec<KeyWrite>, Vec<KeyWrite>) = std::mem::take(plan)
             .into_iter()
             .partition(|w| ids_of(w, &ends).iter().any(|i| purged.contains(i)));
@@ -367,6 +399,7 @@ impl<S: Store> Workspace<S> {
         let cs = self
             .store
             .changeset(id)?
+            .filter(|cs| self.live.sight().is_none() || self.sees_of(cs) == Part::All)
             .ok_or_else(|| invalid(format!("no changeset {id} in the journal")))?;
         let mut params = serde_json::Map::new();
         params.insert(
@@ -382,7 +415,7 @@ impl<S: Store> Workspace<S> {
         // is not marked as reverted.
         if plan.is_empty() && cs.texts.is_empty() {
             return Ok(RevertReport {
-                skipped,
+                skipped: self.known(skipped),
                 nothing: true,
             });
         }

@@ -1,11 +1,16 @@
 //! Several people in one workspace (ADR-0018): the server runs everyone's
 //! calls on one core, one at a time. What is a person's own — the author of
-//! a changeset, the steps of undo (05 §11) — comes with the call; what the
-//! call changed goes back to the server, which tells the others.
+//! a changeset, the steps of undo (05 §11), what they see and may change
+//! ([`Sight`]) — comes with the call; what the call changed goes back to the
+//! server, which tells the others.
 
-use super::{Changeset, ChangesetOrigin, CoreError, Label, Result, RevertReport, Store, Workspace};
+use super::sight::{OWNED, Sight};
+use super::{
+    Changeset, ChangesetOrigin, CoreError, Label, NodeId, Result, RevertReport, Store, Workspace,
+};
 use crate::ops::Op;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// One window of one person: its steps of undo and redo. The server keeps
 /// it between the calls; the workspace on a device has the only one inside.
@@ -27,12 +32,24 @@ pub struct Changes {
     pub graph: bool,
     /// Content documents with new edits, an editor's or the core's own.
     pub docs: BTreeSet<String>,
+    /// The nodes each write was about, once each set: who is told goes by them.
+    pub(super) touched: BTreeSet<Vec<String>>,
+    /// Nodes with an owner that were made (05 §16): the caller's.
+    pub made: Vec<String>,
+}
+
+impl Changes {
+    /// The nodes the call wrote about.
+    pub fn nodes(&self) -> BTreeSet<&str> {
+        self.touched.iter().flatten().map(String::as_str).collect()
+    }
 }
 
 /// The call under way: whose it is and what it has changed so far.
 #[derive(Debug, Default)]
 pub(super) struct Live {
     author: Option<String>,
+    sight: Option<Arc<Sight>>,
     mixed: bool,
     /// Changesets written since the workspace was opened.
     written: u64,
@@ -44,9 +61,14 @@ impl Live {
         self.author.clone()
     }
 
-    pub(super) fn wrote(&mut self, cs: &Changeset) {
+    pub(super) fn sight(&self) -> Option<&Sight> {
+        self.sight.as_deref()
+    }
+
+    pub(super) fn wrote(&mut self, cs: &Changeset, touched: BTreeSet<Vec<String>>) {
         self.written += 1;
         self.changes.graph = true;
+        self.changes.touched.extend(touched);
         self.changes
             .docs
             .extend(cs.texts.iter().map(|e| e.doc.clone()));
@@ -58,11 +80,12 @@ impl Live {
 }
 
 impl<S: Store> Workspace<S> {
-    /// Runs `f` as `author` with the undo of `session`; what `f` changed
-    /// comes back beside its answer.
+    /// Runs `f` as `author`, who sees and may change what `sight` says, with
+    /// the undo of `session`; what `f` changed comes back beside its answer.
     pub fn with_session<T>(
         &mut self,
         author: &str,
+        sight: &Arc<Sight>,
         session: &mut Session,
         f: impl FnOnce(&mut Self) -> T,
     ) -> (T, Changes) {
@@ -70,14 +93,36 @@ impl<S: Store> Workspace<S> {
             && !(session.undo.is_empty() && session.redo.is_empty());
         self.swap(session);
         self.live.author = Some(author.to_owned());
+        self.live.sight = Some(Arc::clone(sight));
         self.live.mixed = session.mixed;
         self.live.changes = Changes::default();
         let out = f(self);
         self.swap(session);
         session.seen = self.live.written;
         self.live.author = None;
+        self.live.sight = None;
         self.live.mixed = false;
         (out, std::mem::take(&mut self.live.changes))
+    }
+
+    /// What a changeset just written tells of itself: on a device — nobody asks.
+    pub(super) fn told(&mut self, cs: &Changeset) {
+        let mut touched = BTreeSet::new();
+        if self.live.author.is_some() {
+            touched = self.touches(cs);
+            let made: Vec<String> = cs
+                .writes
+                .iter()
+                .filter(|w| w.map == "kind" && w.before.is_none())
+                .filter(|w| {
+                    NodeId::parse(&w.key)
+                        .is_ok_and(|n| self.kind(n).is_some_and(|k| OWNED.contains(&k)))
+                })
+                .map(|w| w.key.clone())
+                .collect();
+            self.live.changes.made.extend(made);
+        }
+        self.live.wrote(cs, touched);
     }
 
     fn swap(&mut self, session: &mut Session) {
@@ -98,7 +143,7 @@ impl<S: Store> Workspace<S> {
                 return Ok((
                     None,
                     RevertReport {
-                        skipped,
+                        skipped: self.known(skipped),
                         nothing: true,
                     },
                 ));

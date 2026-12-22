@@ -57,6 +57,9 @@ pub struct Changeset {
     pub ts: i64,
     pub origin: ChangesetOrigin,
     pub label: Label,
+    /// The account that wrote it, put there by the server (ADR-0018); none on a device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     /// The changeset this one reverts (an undo), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverts: Option<String>,

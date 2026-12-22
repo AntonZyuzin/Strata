@@ -108,6 +108,12 @@ impl Drop for SqliteStore {
     }
 }
 
+/// The journal has its authors (ADR-0018): stores made before do not.
+fn has_author(db: &Connection) -> rusqlite::Result<bool> {
+    db.prepare("SELECT 1 FROM pragma_table_info('changesets') WHERE name = 'author'")?
+        .exists([])
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS docs (
   doc_id     TEXT PRIMARY KEY,
@@ -130,7 +136,8 @@ CREATE TABLE IF NOT EXISTS changesets (
   label   TEXT NOT NULL,
   reverts TEXT,
   status  TEXT NOT NULL,
-  body    BLOB NOT NULL
+  body    BLOB NOT NULL,
+  author  TEXT
 );
 CREATE TABLE IF NOT EXISTS changeset_parts (
   changeset TEXT NOT NULL,
@@ -199,6 +206,11 @@ impl SqliteStore {
         db.pragma_update(None, "synchronous", "FULL")
             .map_err(sqlite)?;
         db.execute_batch(SCHEMA).map_err(sqlite)?;
+        // A store made before the server had authors (ADR-0018).
+        if !has_author(&db).map_err(sqlite)? {
+            db.execute_batch("ALTER TABLE changesets ADD COLUMN author TEXT")
+                .map_err(sqlite)?;
+        }
         if let Some(why) = meta(&db, "damaged") {
             return Err(StoreError::Corrupt(why));
         }
@@ -391,15 +403,16 @@ impl Store for SqliteStore {
         let origin = serde_json::to_string(&changeset.origin).map_err(io)?;
         let label = serde_json::to_string(&changeset.label).map_err(io)?;
         tx.execute(
-            "INSERT INTO changesets (id, ts, origin, label, reverts, status, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'applied', ?6)",
+            "INSERT INTO changesets (id, ts, origin, label, reverts, status, body, author)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'applied', ?6, ?7)",
             params![
                 changeset.id,
                 changeset.ts,
                 origin,
                 label,
                 changeset.reverts,
-                body
+                body,
+                changeset.author
             ],
         )
         .map_err(io)?;
@@ -473,9 +486,9 @@ impl Store for SqliteStore {
             let origin = serde_json::to_string(&c.origin).map_err(io)?;
             let label = serde_json::to_string(&c.label).map_err(io)?;
             tx.execute(
-                "INSERT INTO changesets (id, ts, origin, label, reverts, status, body)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'applied', ?6)",
-                params![c.id, c.ts, origin, label, c.reverts, body],
+                "INSERT INTO changesets (id, ts, origin, label, reverts, status, body, author)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'applied', ?6, ?7)",
+                params![c.id, c.ts, origin, label, c.reverts, body, c.author],
             )
             .map_err(io)?;
         }
@@ -578,8 +591,8 @@ impl Store for SqliteStore {
         let origin = serde_json::to_string(&changeset.origin).map_err(io)?;
         let label = serde_json::to_string(&changeset.label).map_err(io)?;
         tx.execute(
-            "INSERT INTO changesets (id, ts, origin, label, reverts, status, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'in-progress', ?6)
+            "INSERT INTO changesets (id, ts, origin, label, reverts, status, body, author)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'in-progress', ?6, ?7)
              ON CONFLICT (id) DO NOTHING",
             params![
                 changeset.id,
@@ -587,7 +600,8 @@ impl Store for SqliteStore {
                 origin,
                 label,
                 changeset.reverts,
-                body
+                body,
+                changeset.author
             ],
         )
         .map_err(io)?;
@@ -620,11 +634,18 @@ impl Store for SqliteStore {
     }
 
     fn heads(&self) -> std::result::Result<Vec<ChangesetHead>, StoreError> {
+        // A copy opened to be read may be older than the column.
+        let author = if has_author(&self.db).map_err(io)? {
+            "author"
+        } else {
+            "NULL"
+        };
         let mut stmt = self
             .db
-            .prepare(
-                "SELECT id, ts, origin, label, reverts, status FROM changesets ORDER BY ts, rowid",
-            )
+            .prepare(&format!(
+                "SELECT id, ts, origin, label, reverts, status, {author}
+                 FROM changesets ORDER BY ts, rowid"
+            ))
             .map_err(io)?;
         let rows = stmt
             .query_map([], |r| {
@@ -635,13 +656,14 @@ impl Store for SqliteStore {
                     r.get::<_, String>(3)?,
                     r.get::<_, Option<String>>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
                 ))
             })
             .map_err(io)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(io)?;
         rows.into_iter()
-            .map(|(id, ts, origin, label, reverts, status)| {
+            .map(|(id, ts, origin, label, reverts, status, author)| {
                 Ok(ChangesetHead {
                     origin: serde_json::from_str(&origin).map_err(io)?,
                     label: serde_json::from_str(&label).map_err(io)?,
@@ -649,6 +671,7 @@ impl Store for SqliteStore {
                         .ok_or_else(|| io(format!("changeset {id}: status {status}")))?,
                     id,
                     ts,
+                    author,
                     reverts,
                 })
             })

@@ -9,6 +9,7 @@ mod journal;
 mod paths;
 mod props;
 mod reconcile;
+mod session;
 
 fn ws() -> Workspace<MemoryStore> {
     let mut w = Workspace::create(MemoryStore::default(), "Корень").expect("create");

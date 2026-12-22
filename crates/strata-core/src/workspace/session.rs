@@ -1,0 +1,146 @@
+//! Several people in one workspace (ADR-0018): the server runs everyone's
+//! calls on one core, one at a time. What is a person's own — the author of
+//! a changeset, the steps of undo (05 §11) — comes with the call; what the
+//! call changed goes back to the server, which tells the others.
+
+use super::{Changeset, ChangesetOrigin, CoreError, Label, Result, RevertReport, Store, Workspace};
+use crate::ops::Op;
+use std::collections::BTreeSet;
+
+/// One window of one person: its steps of undo and redo. The server keeps
+/// it between the calls; the workspace on a device has the only one inside.
+#[derive(Debug, Default)]
+pub struct Session {
+    undo: Vec<Changeset>,
+    redo: Vec<Changeset>,
+    /// Changesets the workspace had when this session last called.
+    seen: u64,
+    /// Someone else wrote since this session's oldest step: an undo may
+    /// find another's change standing on what it takes back.
+    mixed: bool,
+}
+
+/// What a call changed, for the windows of the others.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// A changeset was written: a network, a field, a wire, the people.
+    pub graph: bool,
+    /// Content documents with new edits, an editor's or the core's own.
+    pub docs: BTreeSet<String>,
+}
+
+/// The call under way: whose it is and what it has changed so far.
+#[derive(Debug, Default)]
+pub(super) struct Live {
+    author: Option<String>,
+    mixed: bool,
+    /// Changesets written since the workspace was opened.
+    written: u64,
+    changes: Changes,
+}
+
+impl Live {
+    pub(super) fn author(&self) -> Option<String> {
+        self.author.clone()
+    }
+
+    pub(super) fn wrote(&mut self, cs: &Changeset) {
+        self.written += 1;
+        self.changes.graph = true;
+        self.changes
+            .docs
+            .extend(cs.texts.iter().map(|e| e.doc.clone()));
+    }
+
+    pub(super) fn edited(&mut self, doc: &str) {
+        self.changes.docs.insert(doc.to_owned());
+    }
+}
+
+impl<S: Store> Workspace<S> {
+    /// Runs `f` as `author` with the undo of `session`; what `f` changed
+    /// comes back beside its answer.
+    pub fn with_session<T>(
+        &mut self,
+        author: &str,
+        session: &mut Session,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Changes) {
+        session.mixed = (session.mixed || session.seen != self.live.written)
+            && !(session.undo.is_empty() && session.redo.is_empty());
+        self.swap(session);
+        self.live.author = Some(author.to_owned());
+        self.live.mixed = session.mixed;
+        self.live.changes = Changes::default();
+        let out = f(self);
+        self.swap(session);
+        session.seen = self.live.written;
+        self.live.author = None;
+        self.live.mixed = false;
+        (out, std::mem::take(&mut self.live.changes))
+    }
+
+    fn swap(&mut self, session: &mut Session) {
+        std::mem::swap(&mut self.undo, &mut session.undo);
+        std::mem::swap(&mut self.redo, &mut session.redo);
+    }
+
+    /// Takes step `cs` back. Where others write too, the same check as
+    /// «Откатить» (10 §9.3): a step a later change stands on is refused,
+    /// `depends`, and one with nothing left to take back writes nothing.
+    pub(super) fn take_step_back(
+        &mut self,
+        cs: &Changeset,
+    ) -> Result<(Option<Changeset>, RevertReport)> {
+        if self.live.mixed {
+            let (plan, skipped) = self.revert_plan(cs)?;
+            if plan.is_empty() && cs.texts.is_empty() {
+                return Ok((
+                    None,
+                    RevertReport {
+                        skipped,
+                        nothing: true,
+                    },
+                ));
+            }
+            self.try_revert(&plan)?;
+        }
+        let (back, report) = self.revert(cs)?;
+        self.links_after(&back, true)?;
+        Ok((Some(back), report))
+    }
+
+    /// A member of the space among its people (05 §10): the person of the
+    /// account's id, named as the account is. Outside anyone's undo; true
+    /// when something was written.
+    pub fn follow_member(&mut self, id: &str, name: &str) -> Result<bool> {
+        let op = match self.people().into_iter().find(|p| p.id == id) {
+            Some(p) if p.name == name => return Ok(false),
+            Some(_) => Op::RenamePerson {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            },
+            None => Op::AddPerson {
+                id: Some(id.to_owned()),
+                name: name.to_owned(),
+                color: None,
+            },
+        };
+        self.commit_ops_as(
+            ChangesetOrigin::System,
+            &[op],
+            Label::new("core.change.member"),
+        )?;
+        Ok(true)
+    }
+
+    /// Who wrote changeset `id` (ADR-0018): none on a device, where the one
+    /// person is the author of all.
+    pub fn author_of(&self, id: &str) -> Result<Option<String>> {
+        let cs = self
+            .store
+            .changeset(id)?
+            .ok_or_else(|| CoreError::Invalid(format!("no changeset {id} in the journal")))?;
+        Ok(cs.author)
+    }
+}

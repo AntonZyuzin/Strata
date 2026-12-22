@@ -50,6 +50,7 @@ pub struct ChangesetHead {
     pub ts: i64,
     pub origin: strata_model::ChangesetOrigin,
     pub label: Label,
+    pub author: Option<String>,
     pub reverts: Option<String>,
     pub status: Status,
 }
@@ -301,6 +302,7 @@ impl Store for MemoryStore {
                 ts: c.ts,
                 origin: c.origin.clone(),
                 label: c.label.clone(),
+                author: c.author.clone(),
                 reverts: c.reverts.clone(),
                 status: if self.open.contains(&c.id) {
                     Status::InProgress

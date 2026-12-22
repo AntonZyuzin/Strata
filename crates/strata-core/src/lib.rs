@@ -49,12 +49,12 @@ pub use store::{ChangesetHead, MemoryStore, Status, Store, StoreError, StoredDoc
 pub use strata_model as model;
 pub use strata_model::Flag;
 pub use workspace::{
-    Attrs, CopyAt, CoreError, Edited, ExternalWire, Fold, History, ImportBatch, ImportCounts,
-    ImportItem, ImportOptions, ImportProgress, ImportReport, ImportShadow, Journal, JournalEntry,
-    JournalKind, JournalRef, LinkTarget, LinkTargets, Linked, NetworkView, NodeDetails, PathHit,
-    PathMissing, PathText, Person, Place, Placeable, PlannedImport, Prop, ReadyBatch, Resolved,
-    Staying, TrashItem, TrashPreview, TreeItem, ViewDot, ViewEdge, ViewGhost, ViewNode, WireEnds,
-    Workspace, escape_segment, parse_path, path_text,
+    Attrs, Changes, CopyAt, CoreError, Edited, ExternalWire, Fold, History, ImportBatch,
+    ImportCounts, ImportItem, ImportOptions, ImportProgress, ImportReport, ImportShadow, Journal,
+    JournalEntry, JournalKind, JournalRef, LinkTarget, LinkTargets, Linked, NetworkView,
+    NodeDetails, PathHit, PathMissing, PathText, Person, Place, Placeable, PlannedImport, Prop,
+    ReadyBatch, Resolved, Session, Staying, TrashItem, TrashPreview, TreeItem, ViewDot, ViewEdge,
+    ViewGhost, ViewNode, WireEnds, Workspace, escape_segment, parse_path, path_text,
 };
 
 /// Version of the core, shared by every binary built from this workspace.

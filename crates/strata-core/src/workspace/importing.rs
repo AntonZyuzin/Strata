@@ -198,6 +198,7 @@ impl<S: Store> Workspace<S> {
             ts: (self.clock)(),
             origin: ChangesetOrigin::Import,
             label: plan.label.clone(),
+            author: self.live.author(),
             reverts: None,
             writes: Vec::new(),
             texts: Vec::new(),
@@ -465,6 +466,7 @@ impl<S: Store> Workspace<S> {
                 ..header.clone()
             };
             self.store.commit_part(&part, &updates)?;
+            self.live.wrote(&part);
             Ok(part.writes)
         });
         if done.is_err() {

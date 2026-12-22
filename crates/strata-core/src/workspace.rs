@@ -35,6 +35,7 @@ mod places;
 mod purge;
 mod reconcile;
 mod refs;
+mod session;
 mod structure;
 
 pub use dots::ViewDot;
@@ -47,6 +48,7 @@ pub use links::{LinkTarget, LinkTargets};
 pub use paths::{PathHit, PathMissing, PathText, Resolved, escape_segment, parse_path, path_text};
 pub use purge::TRASH_DAYS;
 pub use reconcile::Reconciled;
+pub use session::{Changes, Session};
 
 /// Version of the documents' layout (10 §13).
 pub const SCHEMA: i64 = 1;
@@ -672,6 +674,8 @@ pub struct Workspace<S: Store> {
     /// A long task's changeset the app left in progress (10 §3.3, NFR-71):
     /// it waits for «Откатить» or «Оставить».
     interrupted: Option<Changeset>,
+    /// The call under way, where several people write (ADR-0018).
+    live: session::Live,
 }
 
 /// Edits of content documents kept for editors to catch up with.
@@ -819,6 +823,7 @@ impl<S: Store> Workspace<S> {
             edit_seq: 0,
             job: None,
             interrupted: None,
+            live: session::Live::default(),
         };
         for doc in ["manifest", "sys"] {
             ws.docs.insert(doc.to_owned(), LoroDoc::new());
@@ -875,6 +880,7 @@ impl<S: Store> Workspace<S> {
             edit_seq: 0,
             job: None,
             interrupted: None,
+            live: session::Live::default(),
         };
         ws.load_index()?;
         ws.interrupted = ws.store.unfinished()?.into_iter().next();
@@ -908,6 +914,7 @@ impl<S: Store> Workspace<S> {
             edit_seq: 0,
             job: None,
             interrupted: None,
+            live: session::Live::default(),
         })
     }
 
@@ -1159,6 +1166,7 @@ impl<S: Store> Workspace<S> {
             ts: (self.clock)(),
             origin,
             label,
+            author: self.live.author(),
             reverts,
             writes,
             texts,
@@ -1185,6 +1193,7 @@ impl<S: Store> Workspace<S> {
         for doc in edited {
             self.note_edit(doc);
         }
+        self.live.wrote(&changeset);
         Ok(changeset)
     }
 
@@ -1239,8 +1248,7 @@ impl<S: Store> Workspace<S> {
         let Some(cs) = self.undo.pop() else {
             return Ok(None);
         };
-        let (back, report) = self.revert(&cs)?;
-        self.links_after(&back, true)?;
+        let (_, report) = self.take_step_back(&cs)?;
         Ok(Some(report))
     }
 
@@ -2148,9 +2156,8 @@ impl<S: Store> Workspace<S> {
         let Some(cs) = self.undo.pop() else {
             return Ok(None);
         };
-        let (back, report) = self.revert(&cs)?;
-        self.links_after(&back, true)?;
-        self.redo.push(back);
+        let (back, report) = self.take_step_back(&cs)?;
+        self.redo.extend(back);
         Ok(Some(report))
     }
 
@@ -2159,9 +2166,10 @@ impl<S: Store> Workspace<S> {
         let Some(cs) = self.redo.pop() else {
             return Ok(None);
         };
-        let (again, report) = self.revert(&cs)?;
-        self.links_after(&again, true)?;
-        self.push_undo(again);
+        let (again, report) = self.take_step_back(&cs)?;
+        if let Some(again) = again {
+            self.push_undo(again);
+        }
         Ok(Some(report))
     }
 
@@ -2202,16 +2210,19 @@ impl<S: Store> Workspace<S> {
         let d = &self.docs[doc];
         let vv = d.oplog_vv();
         d.import(update).map_err(engine)?;
-        let fresh = d.export(ExportMode::updates(&vv)).map_err(engine)?;
-        if fresh.is_empty() {
+        // Nothing new — the same update again after a lost answer (ADR-0018):
+        // no record of only an update's header.
+        if d.oplog_vv() == vv {
             return Ok(false);
         }
+        let fresh = d.export(ExportMode::updates(&vv)).map_err(engine)?;
         if let Err(e) = self.store.append(doc, &fresh, now_ms()) {
             // Memory goes back to what the store holds (10 §3.3).
             let d = load(&self.store, doc)?.unwrap_or_default();
             self.docs.insert(doc.to_owned(), d);
             return Err(e.into());
         }
+        self.live.edited(doc);
         if links::links_from(self.kind(node)) {
             return self.relink(&BTreeSet::from([node])).map(|c| c.is_some());
         }

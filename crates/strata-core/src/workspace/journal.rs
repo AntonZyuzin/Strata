@@ -43,6 +43,9 @@ pub struct JournalEntry {
     pub ts: i64,
     pub origin: ChangesetOrigin,
     pub label: Label,
+    /// The account that wrote it (ADR-0018); none on a device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     pub kind: JournalKind,
     /// The changeset this one reverts: an undo, a redo, a revert.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,6 +227,7 @@ impl<S: Store> Workspace<S> {
                 ts: h.ts,
                 origin: h.origin.clone(),
                 label: h.label.clone(),
+                author: h.author.clone(),
                 kind: kind(h),
                 reverts: h
                     .reverts

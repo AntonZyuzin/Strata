@@ -13,11 +13,11 @@ import {
 import rawAliases from './smart-aliases.generated.json';
 
 /**
- * «Найти или создать» (☑ Q-06-26): one list of rows over the commands, the
- * nodes and what one would create of the query. With an empty query the
- * commands the screen offers first and the nodes visited last; with a query
- * the engine's matches in that order, and at most two rows of «Создать»
- * (09 §3.5). Pure TypeScript: every ranking call goes to `MenuSearch`.
+ * Unified smart search rows (Q-06-26): one list over commands, workspace nodes
+ * and create suggestions. With an empty query, shows contextual actions and
+ * recently visited nodes; with a query, shows WASM-ranked matches in section
+ * order plus at most two create rows (09 §3.5). Pure TypeScript: every
+ * ranking call delegates to `MenuSearch` (`crates/strata-search` WASM).
  */
 
 export interface AliasEntry {
@@ -143,9 +143,9 @@ export interface CreateIntent {
 }
 
 /**
- * «доска: Спринт» or «доска Спринт» — the kind named first, the rest as the
- * name. An empty name leaves `rename` true so the caller names the node by
- * its localized kind.
+ * Parses explicit (`board: Sprint`) or colloquial prefix (`whiteboard Sprint`)
+ * kind intents. An empty name leaves `rename` true so the caller names the
+ * node by its localized kind and opens inline rename.
  */
 export function parseCreateIntent(query: string, kindIndex: KindIndex): CreateIntent | null {
   const trimmed = query.trim();
@@ -244,7 +244,7 @@ export interface BuildSmartInput {
   allowCreate?: boolean | undefined;
 }
 
-/** The rows «Найти или создать» lays out of the engine's answer. */
+/** Builds the unified smart search rows from the engine's ranked output. */
 export function buildSmartRows(input: BuildSmartInput): SmartRow[] {
   const commands = input.commands ?? COMMANDS;
   const secondaryActionOf = (nodeId: string): 'link' | 'place' =>

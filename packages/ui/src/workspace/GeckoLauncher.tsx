@@ -32,6 +32,16 @@ const EDGE = 8;
 /** Delay (ms) before Gecko shows the `?` while the engine is asked. */
 const THINKING_MS = 220;
 
+/** Maps a keyboard submit intent to the concrete quick action for a row. */
+const resolveNodeAction = (
+  row: SmartRow | undefined,
+  intent: 'go' | 'open' | 'alt',
+): NodeQuickAction => {
+  if (intent === 'open') return 'open';
+  if (intent === 'alt') return row?.section === 'nodes' ? row.secondaryAction : 'place';
+  return 'go';
+};
+
 /** The header over each group of rows. */
 const sectionKey = (section: SmartSection) =>
   section === 'actions'
@@ -41,12 +51,12 @@ const sectionKey = (section: SmartSection) =>
       : ('gecko.search.create' as const);
 
 /**
- * «Найти или создать» (Gecko): the Tab menu's window opened above the Gecko
- * button, or at the top of the canvas by `Ctrl+F`. One list of rows over the
- * commands, the nodes and what one would create of the query (see
- * `smartSearch`). `Enter` goes to a node, `Shift+Enter` opens it, `Alt+Enter`
- * links or places it; each row carries those three buttons. A row run before
- * the engine's answer is taken once it comes.
+ * Unified Gecko smart search & actions popover: opened above the Gecko button
+ * or at the top of the canvas via `Ctrl+F`. One listbox over commands, nodes
+ * and create suggestions (see `smartSearch`). `Enter` jumps to a node,
+ * `Shift+Enter` opens its window, `Alt+Enter` links or places it; each node
+ * row exposes those three clickable buttons. A key pressed before the engine
+ * settles runs once the answer arrives.
  */
 export function GeckoLauncher(props: {
   locale: Locale;
@@ -77,7 +87,7 @@ export function GeckoLauncher(props: {
   const [index, setIndex] = useState(0);
   const [moved] = useState(pointerMoved);
   const [ranking, setRanking] = useState<SmartRanking | null>(null);
-  const [waiting, setWaiting] = useState<NodeQuickAction | null>(null);
+  const [waiting, setWaiting] = useState<'go' | 'open' | 'alt' | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -112,6 +122,7 @@ export function GeckoLauncher(props: {
       onThinkingRef.current?.();
     }, THINKING_MS);
     void rankSmart(props.search, q, props.searchContext, cmdIndex, kindIndex).then((r) => {
+      window.clearTimeout(thinking);
       if (live) setRanking(r);
     });
     return () => {
@@ -242,12 +253,13 @@ export function GeckoLauncher(props: {
     props.onCreate(row.kind, row.name, row.rename);
   };
 
-  const submit = (rowIndex: number, nodeAction: NodeQuickAction): void => {
+  const submit = (rowIndex: number, intent: 'go' | 'open' | 'alt'): void => {
     if (!ready) {
-      setWaiting(nodeAction);
+      setWaiting(intent);
       return;
     }
-    activate(rows[rowIndex], nodeAction);
+    const row = rows[rowIndex];
+    activate(row, resolveNodeAction(row, intent));
   };
 
   // An `Enter` typed before the engine's answer is taken once it comes.
@@ -257,7 +269,8 @@ export function GeckoLauncher(props: {
     if (waiting === null || !ready) return;
     setWaiting(null);
     const at = activeOptionIndex(rows.length, index);
-    activateRef.current(at >= 0 ? rows[at] : undefined, waiting);
+    const row = at >= 0 ? rows[at] : undefined;
+    activateRef.current(row, resolveNodeAction(row, waiting));
   }, [waiting, ready, rows, index]);
 
   const label = t(locale, 'gecko.search.title');
@@ -314,6 +327,10 @@ export function GeckoLauncher(props: {
                 props.onClose();
                 return;
               }
+              if (e.key === 'Tab') {
+                e.preventDefault();
+                return;
+              }
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 if (rows.length > 0) setIndex((i) => (i + 1) % rows.length);
@@ -326,15 +343,8 @@ export function GeckoLauncher(props: {
               }
               if (e.key === 'Enter') {
                 e.preventDefault();
-                const current = rows[active];
-                const action: NodeQuickAction = e.shiftKey
-                  ? 'open'
-                  : e.altKey
-                    ? current?.section === 'nodes'
-                      ? current.secondaryAction
-                      : 'place'
-                    : 'go';
-                submit(active, action);
+                const intent: 'go' | 'open' | 'alt' = e.shiftKey ? 'open' : e.altKey ? 'alt' : 'go';
+                submit(active, intent);
                 return;
               }
               if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
@@ -377,10 +387,9 @@ export function GeckoLauncher(props: {
                   if (moved(e)) setIndex(i);
                 }}
                 onPointerDown={(e) => {
+                  if (e.button !== 0) return;
                   e.preventDefault();
-                  if (row.section === 'actions') activate(row);
-                  else if (row.section === 'nodes') activate(row);
-                  else activate(row);
+                  activate(row);
                 }}
               >
                 {row.section === 'actions' ? (
@@ -414,6 +423,7 @@ export function GeckoLauncher(props: {
                         title={`${t(locale, 'gecko.search.go')} (Enter)`}
                         aria-label={t(locale, 'gecko.search.go')}
                         onPointerDown={(e) => {
+                          if (e.button !== 0) return;
                           e.preventDefault();
                           e.stopPropagation();
                           activate(row, 'go');
@@ -428,6 +438,7 @@ export function GeckoLauncher(props: {
                         title={`${t(locale, 'gecko.search.open')} (Shift+Enter)`}
                         aria-label={t(locale, 'gecko.search.open')}
                         onPointerDown={(e) => {
+                          if (e.button !== 0) return;
                           e.preventDefault();
                           e.stopPropagation();
                           activate(row, 'open');
@@ -452,6 +463,7 @@ export function GeckoLauncher(props: {
                             : 'gecko.search.place',
                         )}
                         onPointerDown={(e) => {
+                          if (e.button !== 0) return;
                           e.preventDefault();
                           e.stopPropagation();
                           activate(row, row.secondaryAction);

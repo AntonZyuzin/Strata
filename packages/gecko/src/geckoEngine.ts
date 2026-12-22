@@ -197,7 +197,8 @@ export function ropePointAt(
   weight = 1,
 ): { x: number; y: number } {
   const t = clamp(progress, 0, 1);
-  const point = rope.c1 && rope.c2 ? cubicAt(rope, t) : linearAt(rope, t);
+  const point =
+    rope.c1 && rope.c2 ? cubicAt(rope.start, rope.c1, rope.c2, rope.end, t) : linearAt(rope, t);
   const sag = (rope.sag ?? GECKO_ROPE_SAG) * 4 * weight * t * (1 - t);
   return { x: point.x, y: point.y + sag };
 }
@@ -209,7 +210,10 @@ export function ropeTangentAt(
   weight = 1,
 ): { x: number; y: number } {
   const t = clamp(progress, 0, 1);
-  const tangent = rope.c1 && rope.c2 ? cubicTangentAt(rope, t) : linearTangentAt(rope);
+  const tangent =
+    rope.c1 && rope.c2
+      ? cubicTangentAt(rope.start, rope.c1, rope.c2, rope.end, t)
+      : linearTangentAt(rope);
   const sagSlope = (rope.sag ?? GECKO_ROPE_SAG) * 4 * weight * (1 - 2 * t);
   return { x: tangent.x, y: tangent.y + sagSlope };
 }
@@ -267,29 +271,23 @@ function linearTangentAt(rope: GeckoRope): Point {
   return { x: rope.end.x - rope.start.x, y: rope.end.y - rope.start.y };
 }
 
-function cubicAt(rope: GeckoRope, t: number): Point {
+function cubicAt(start: Point, c1: Point, c2: Point, end: Point, t: number): Point {
   const u = 1 - t;
   const a = u * u * u;
   const b = 3 * u * u * t;
   const c = 3 * u * t * t;
   const d = t * t * t;
   return {
-    x: a * rope.start.x + b * rope.c1!.x + c * rope.c2!.x + d * rope.end.x,
-    y: a * rope.start.y + b * rope.c1!.y + c * rope.c2!.y + d * rope.end.y,
+    x: a * start.x + b * c1.x + c * c2.x + d * end.x,
+    y: a * start.y + b * c1.y + c * c2.y + d * end.y,
   };
 }
 
-function cubicTangentAt(rope: GeckoRope, t: number): Point {
+function cubicTangentAt(start: Point, c1: Point, c2: Point, end: Point, t: number): Point {
   const u = 1 - t;
   return {
-    x:
-      3 * u * u * (rope.c1!.x - rope.start.x) +
-      6 * u * t * (rope.c2!.x - rope.c1!.x) +
-      3 * t * t * (rope.end.x - rope.c2!.x),
-    y:
-      3 * u * u * (rope.c1!.y - rope.start.y) +
-      6 * u * t * (rope.c2!.y - rope.c1!.y) +
-      3 * t * t * (rope.end.y - rope.c2!.y),
+    x: 3 * u * u * (c1.x - start.x) + 6 * u * t * (c2.x - c1.x) + 3 * t * t * (end.x - c2.x),
+    y: 3 * u * u * (c1.y - start.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (end.y - c2.y),
   };
 }
 

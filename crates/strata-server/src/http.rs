@@ -436,6 +436,10 @@ async fn setup(State(app): Shared, from: From_, Json(r): Json<SignUp>) -> Answer
         ));
     }
     fit(&r.password)?;
+    let gate = match r.server_password.as_deref().filter(|p| !p.is_empty()) {
+        Some(p) => Some(crate::admin::gate_password(&app, p).await?),
+        None => None,
+    };
     let account = Account {
         admin: true,
         ..new_account(&app, &r.login, &r.name, &r.password).await?
@@ -447,11 +451,15 @@ async fn setup(State(app): Shared, from: From_, Json(r): Json<SignUp>) -> Answer
             "there is an administrator",
         ));
     }
+    let mut s = app.db.settings()?;
     if let Some(name) = r.server_name.as_deref().and_then(auth::name_of) {
-        let mut s = app.db.settings()?;
         s.name = name;
-        app.db.save_settings(&s)?;
     }
+    if gate.is_some() {
+        s.password = gate;
+        s.gate += 1;
+    }
+    app.db.save_settings(&s)?;
     app.db.log(Some(&account.id), "setup", None, None);
     begin(&app, from, &account, r.device.as_deref())
 }
@@ -897,13 +905,16 @@ async fn asset(
 }
 
 /// The picture of a workspace's card, one's own: made by one's client of
-/// what one sees there.
+/// what one sees there. None yet — nothing is sent, and that is no error.
 async fn preview(State(app): Shared, me: Me, Path(id): Path<String>) -> Answer<Response> {
     role_in(&app, &me, &id, Action::Read)?;
     blocking(&app, move |app| {
-        let png = std::fs::read(app.hub.preview_file(&id, &me.account.id))
-            .map_err(|_| fail(StatusCode::NOT_FOUND, "no-such", "no picture yet"))?;
-        Ok(file(png, "image/png", false))
+        Ok(
+            match std::fs::read(app.hub.preview_file(&id, &me.account.id)) {
+                Ok(png) => file(png, "image/png", false),
+                Err(_) => StatusCode::NO_CONTENT.into_response(),
+            },
+        )
     })
     .await
 }

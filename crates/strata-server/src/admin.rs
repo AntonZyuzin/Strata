@@ -63,6 +63,19 @@ struct NewSettings {
     server_password: Option<String>,
 }
 
+/// A server password, hashed. One for a whole team, told in a chat: any
+/// length a person's password may have, short ones too.
+pub async fn gate_password(app: &App, given: &str) -> Answer<String> {
+    if given.len() > auth::PASSWORD_MAX || given.chars().count() < 4 {
+        return Err(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "weak-server-password",
+            "a server password of 4 characters or more",
+        ));
+    }
+    Ok(app.passwords.hash(given).await)
+}
+
 /// What is given changes, the rest stays. A new server password is asked of
 /// everyone once more; the signed in stay signed in.
 async fn save_settings(
@@ -94,16 +107,7 @@ async fn save_settings(
             s.password = None;
             changed.push("server password off");
         } else {
-            // One for a whole team, told in a chat: any length a person's
-            // password may have, short ones too.
-            if p.len() > auth::PASSWORD_MAX || p.chars().count() < 4 {
-                return Err(fail(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "weak-password",
-                    "a server password of 4 characters or more",
-                ));
-            }
-            s.password = Some(app.passwords.hash(p).await);
+            s.password = Some(gate_password(&app, p).await?);
             s.gate += 1;
             changed.push("server password");
         }

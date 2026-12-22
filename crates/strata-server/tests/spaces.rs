@@ -230,7 +230,8 @@ async fn the_picture_of_a_card_is_ones_own() {
     assert_eq!(bytes(&s, &ann, "PUT", &path, png.clone()).await.0, 200);
     assert_eq!(bytes(&s, &ann, "GET", &path, vec![]).await.2, png);
     // What she sees there is not for him, even by its picture.
-    assert_eq!(bytes(&s, &bob, "GET", &path, vec![]).await.0, 404);
+    let (code, _, none) = bytes(&s, &bob, "GET", &path, vec![]).await;
+    assert_eq!((code.as_u16(), none.len()), (204, 0));
     let page = b"<svg onload=alert(1)>".to_vec();
     assert_eq!(bytes(&s, &ann, "PUT", &path, page).await.0, 422);
 }
@@ -271,6 +272,16 @@ async fn the_web_client_is_one_page_for_every_address_of_its() {
         .to_str()
         .expect("text");
     assert!(kept.contains("immutable"));
+    // Packed beforehand, as in the image, it goes out as it is.
+    std::fs::write(web.join("assets/app-1a2b.js.gz"), "packed").expect("a packed script");
+    let r = Request::get("/assets/app-1a2b.js")
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .body(Body::empty())
+        .expect("a request");
+    let packed = s.raw(r).await;
+    assert_eq!(packed.headers()[header::CONTENT_ENCODING], "gzip");
+    let body = axum::body::to_bytes(packed.into_body(), 100).await;
+    assert_eq!(body.expect("a body"), "packed");
     assert_eq!(get("/assets/none.js").await.status(), 404);
     assert_eq!(get("/../server.sqlite").await.status(), 404);
     // Under the API an address there is not is the API's answer, not the page.

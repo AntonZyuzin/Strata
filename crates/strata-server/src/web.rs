@@ -96,7 +96,9 @@ pub fn router(dir: Option<&Path>) -> Router<Arc<App>> {
         .route("/index.html", get(serve.clone()))
         .route("/w/{*rest}", get(serve.clone()))
         .route("/b/{token}", get(serve))
-        .fallback_service(ServeDir::new(dir))
+        // `app.js.gz` beside `app.js`, as the image has them, goes out as it is;
+        // without one the file is packed on its way, for each who asks.
+        .fallback_service(ServeDir::new(dir).precompressed_gzip())
         .layer(middleware::from_fn(cached))
 }
 

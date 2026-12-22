@@ -48,6 +48,23 @@ async fn the_first_to_come_sets_the_server_up() {
 }
 
 #[tokio::test]
+async fn the_first_start_may_set_the_server_password_at_once() {
+    let s = Server::start().await;
+    let mut first = sign_up("ann");
+    first["serverPassword"] = "abc".into();
+    let short = s.ask("POST", "/setup", Some(first.clone())).await;
+    assert_eq!(code(&short), (422, "weak-server-password"));
+    // Nobody was made by the refused one: the setup is still open.
+    assert_eq!(s.ask("GET", "/server", None).await.1["setup"], "open");
+    first["serverPassword"] = "opens the door".into();
+    assert_eq!(s.ask("POST", "/setup", Some(first)).await.0, 200);
+    let server = s.ask("GET", "/server", None).await.1;
+    assert_eq!(server["serverPassword"], true);
+    let bare = s.ask("POST", "/register", Some(sign_up("bob"))).await;
+    assert_eq!(code(&bare), (403, "server-password"));
+}
+
+#[tokio::test]
 async fn the_setup_is_not_left_open_for_whoever_finds_it() {
     let s = Server::start_with(|c| c.setup_window = Duration::ZERO).await;
     assert_eq!(s.ask("GET", "/server", None).await.1["setup"], "late");

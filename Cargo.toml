@@ -65,6 +65,16 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# The page's files packed on their way out: 3 s a page load otherwise.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

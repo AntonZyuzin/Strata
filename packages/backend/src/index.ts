@@ -23,6 +23,14 @@ export { GALLERY_SIZE, SEED_SPACING, type SeedShape, seedGraph } from './seed';
 export * from './server-api';
 export { type ServerHome, serverHome } from './server-home';
 export {
+  type DeskCarrier,
+  type DeskWires,
+  type FoundServer,
+  type KnownAccount,
+  type KnownServer,
+  ServerDesk,
+} from './servers';
+export {
   CoreSync,
   copiesOf,
   followExternal,

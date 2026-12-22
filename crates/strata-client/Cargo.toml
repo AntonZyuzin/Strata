@@ -1,0 +1,30 @@
+[package]
+name = "strata-client"
+description = "A device's way to Gexogon servers: which ones it knows, their tokens, requests and connections"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# The system's store of keys (11 §6.2): Keychain, Credential Manager, Secret Service; MIT or Apache-2.0.
+keyring = "4.2"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+# TLS is the system's own, its trusted roots with it, as for the core's requests (ADR-0012).
+tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+ureq = { version = "3.5", default-features = false, features = ["native-tls-no-default", "gzip"] }
+url = "2"
+
+[dev-dependencies]
+base64 = "0.22"
+strata-server.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

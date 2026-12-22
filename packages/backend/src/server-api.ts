@@ -36,6 +36,8 @@ export interface Carrier {
     body?: { json: unknown } | { bytes: Uint8Array },
   ): Promise<{ status: number; body: Uint8Array }>;
   connect(on: LineEvents): Line;
+  /** Where the page cannot save a file itself: the answer goes into the one at `to`. */
+  save?(path: string, to: string): Promise<{ status: number; body: Uint8Array }>;
 }
 
 /** A page's own way to the server at `origin` — the one it came from, by its cookie. */
@@ -80,6 +82,9 @@ export class ServerError extends Error {
     this.name = 'ServerError';
   }
 }
+
+/** The protocol of `/api/v1` and `/sync` this client speaks; a server tells its own. */
+export const PROTOCOL = 1;
 
 /** What anyone may know of a server before they sign in. */
 export interface ServerInfo {
@@ -229,15 +234,20 @@ const path = (parts: TemplateStringsArray, ...ids: string[]) =>
 export class ServerApi {
   constructor(readonly carrier: Carrier) {}
 
-  private async send(
+  private send(
     method: string,
     at: string,
     body?: { json: unknown } | { bytes: Uint8Array },
   ): Promise<Uint8Array> {
-    let r: Awaited<ReturnType<Carrier['request']>>;
+    return this.answer(this.carrier.request(method, `/api/v1${at}`, body));
+  }
+
+  private async answer(asked: ReturnType<Carrier['request']>): Promise<Uint8Array> {
+    let r: Awaited<typeof asked>;
     try {
-      r = await this.carrier.request(method, `/api/v1${at}`, body);
+      r = await asked;
     } catch (e) {
+      if (e instanceof ServerError) throw e;
       throw new ServerError('offline', e instanceof Error ? e.message : String(e));
     }
     if (r.status < 400) return r.body;
@@ -364,6 +374,12 @@ export class ServerApi {
 
   archive(id: string): Promise<Uint8Array> {
     return this.send('GET', path`/spaces/${id}/archive`);
+  }
+
+  /** The archive into the file at `to`, where the carrier saves files (`Carrier.save`). */
+  async saveArchive(id: string, to: string): Promise<void> {
+    if (!this.carrier.save) throw new Error('this carrier saves no files');
+    await this.answer(this.carrier.save(path`/api/v1/spaces/${id}/archive`, to));
   }
 
   /** The card's picture; null — none. */

@@ -1,9 +1,9 @@
-import { type HomeBackend, pageCarrier } from '@strata/backend';
+import { type HomeBackend, pageCarrier, type ServerDesk } from '@strata/backend';
 import { type Profile, SCENARIO_IDS, type ScenarioId } from '@strata/bench/report';
 import { detectLocale, type Locale, t } from '@strata/i18n';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BenchWindow } from './BenchWindow';
-import { type BuildInfo, closeAppWindow, loadBuildInfo, openHome } from './backend';
+import { type BuildInfo, closeAppWindow, loadBuildInfo, openHome, openServers } from './backend';
 import { CreditsWindow } from './CreditsWindow';
 import { EngravingWindow } from './EngravingWindow';
 import { FontsWindow } from './FontsWindow';
@@ -13,6 +13,7 @@ import { loadPrefs, type Prefs, savePrefs } from './prefs';
 import { Prototype } from './proto/Prototype';
 import { useReadable } from './readable';
 import { Shell } from './Shell';
+import type { ServerPlace } from './server/DeviceServers';
 import { onServer } from './server/page';
 import { ServerGate } from './server/ServerGate';
 
@@ -94,6 +95,21 @@ export function App() {
   // A page a server gave shows the server's workspaces (11 §6, ADR-0018).
   const served = useMemo(onServer, []);
   const carrier = useMemo(() => (served ? pageCarrier(location.origin) : null), [served]);
+  // The desktop: the device, or one of the servers it knows (11 §7.5).
+  const [desk, setDesk] = useState<ServerDesk | null>(null);
+  useEffect(() => {
+    if (!served) void openServers().then(setDesk, () => undefined);
+  }, [served]);
+  const [visit, setVisit] = useState<{ n: number; to: ServerPlace } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const goTo = useCallback((to: ServerPlace) => {
+    setNote(null);
+    setVisit((v) => ({ n: (v?.n ?? 0) + 1, to }));
+  }, []);
+  const way = useMemo(
+    () => (visit && desk ? desk.carrier(visit.to.origin, visit.to.account?.id ?? null) : null),
+    [visit, desk],
+  );
   const needsHome = screen === 'home' && !served;
   useEffect(() => {
     if (!needsHome || home) return;
@@ -139,6 +155,30 @@ export function App() {
     );
   }
 
+  if (screen === 'home' && desk && visit && way) {
+    const { origin, account, place } = visit.to;
+    return (
+      <ServerGate
+        key={visit.n}
+        prefs={prefs}
+        onPrefs={setPrefs}
+        carrier={way}
+        origin={origin}
+        place={place}
+        device={{
+          desk,
+          account,
+          onLeave: (said) => {
+            setNote(said ?? null);
+            setVisit(null);
+          },
+          onAccount: (a) => goTo({ origin, account: a }),
+        }}
+        onAbout={() => setScreen('about')}
+      />
+    );
+  }
+
   if (screen === 'home') {
     if (!home) {
       return (
@@ -156,6 +196,9 @@ export function App() {
         home={home}
         onAbout={() => setScreen('about')}
         updates={info?.updates === true}
+        desk={desk}
+        onServer={goTo}
+        note={note}
       />
     );
   }

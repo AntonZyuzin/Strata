@@ -3,7 +3,14 @@
  * the window, the home screen's backend and the folder picker.
  */
 
-import { type HomeBackend, type HomeState, type ImportEvent, jsonHome } from '@strata/backend';
+import {
+  type DeskWires,
+  type HomeBackend,
+  type HomeState,
+  type ImportEvent,
+  jsonHome,
+  ServerDesk,
+} from '@strata/backend';
 
 export interface BuildInfo {
   core: string;
@@ -173,6 +180,32 @@ function withSecondPlace(home: HomeBackend): HomeBackend {
     },
     restore: (id, backup) => home.restore(id, backup),
   };
+}
+
+declare global {
+  interface Window {
+    /** A test of the interface stands for the shell with its own way to servers. */
+    __strataDesk?: DeskWires;
+  }
+}
+
+/**
+ * The servers of this device (11 §7.5): through the shell, which keeps their
+ * tokens (`strata-client`). A page in a browser may reach no other site, and
+ * has nowhere to keep a token: null there.
+ */
+export async function openServers(): Promise<ServerDesk | null> {
+  if (!isTauri()) return window.__strataDesk ? new ServerDesk(window.__strataDesk) : null;
+  const { Channel, invoke } = await import('@tauri-apps/api/core');
+  return new ServerDesk({
+    call: (request) => invoke<string>('servers', { request }),
+    request: async (frame) => new Uint8Array(await invoke<ArrayBuffer>('server_request', frame)),
+    connect: (origin, account, hear) => {
+      const on = new Channel<Parameters<typeof hear>[0]>();
+      on.onmessage = hear;
+      return invoke<number>('server_connect', { origin, account, on });
+    },
+  });
 }
 
 /** «Импорт…» on desktop: an archive picked in the system dialog; null when cancelled. */

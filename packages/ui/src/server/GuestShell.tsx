@@ -13,12 +13,18 @@ export function GuestShell(props: {
   home: ServerHome;
   link: LinkTarget;
   thread?: string | undefined;
+  origin: string;
   onSignIn: () => void;
+  /** The desktop's way back to the device. */
+  onLeave?: (() => void) | undefined;
 }) {
-  const { home, link, prefs } = props;
+  const { home, link, prefs, origin } = props;
   const locale = prefs.locale;
   const thread = useMemo(() => (props.thread ? { id: props.thread } : undefined), [props.thread]);
-  const scope = useMemo<ServerScope>(() => ({ home, share: () => undefined }), [home]);
+  const scope = useMemo<ServerScope>(
+    () => ({ home, origin, share: () => undefined }),
+    [home, origin],
+  );
   return (
     <ServerContext.Provider value={scope}>
       <div className="app">
@@ -31,6 +37,11 @@ export function GuestShell(props: {
             {link.name}
           </h1>
           <span className="srv-guest-note">{t(locale, 'boardTab.guest')}</span>
+          {props.onLeave ? (
+            <button type="button" className="srv-guest-back" onClick={props.onLeave}>
+              {t(locale, 'servers.back')}
+            </button>
+          ) : null}
           <button type="button" className="is-default srv-guest-in" onClick={props.onSignIn}>
             {t(locale, 'boardTab.signIn')}
           </button>

@@ -545,7 +545,7 @@ export function BoardWindow(props: {
               c={comments}
               stage={stage}
               linkOf={(thread) =>
-                `${location.origin}${pathOf({ t: 'board', space: ids?.workspace ?? '', board: ids?.board ?? '', thread })}`
+                `${server?.origin ?? location.origin}${pathOf({ t: 'board', space: ids?.workspace ?? '', board: ids?.board ?? '', thread })}`
               }
             />
           ) : null}

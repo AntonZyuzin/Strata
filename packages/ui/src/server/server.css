@@ -827,3 +827,95 @@
 .srv-form button.is-default:disabled {
   outline: none;
 }
+
+/* --- the servers of a device, in the desktop app */
+
+/* Over the device's own workspaces: a few rows, however many workspaces there are. */
+.srv-servers {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: calc(14 * var(--u)) calc(16 * var(--u)) 0;
+}
+
+.srv-servers .srv-group-top {
+  justify-content: space-between;
+}
+
+.srv-servers ul {
+  max-width: 130ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.srv-server {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--st-size-control);
+  align-items: center;
+  gap: calc(4 * var(--u));
+  border-top: var(--u) solid var(--st-color-divider);
+}
+
+.srv-server:last-child {
+  border-bottom: var(--u) solid var(--st-color-divider);
+}
+
+.srv-server:hover .srv-board-open {
+  background: var(--st-color-surface);
+}
+
+.srv-server-line {
+  display: grid;
+  grid-template-columns: calc(16 * var(--u)) minmax(12ch, 3fr) minmax(14ch, 2fr) minmax(12ch, 2fr) 16ch;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: 0 calc(6 * var(--u));
+}
+
+.srv-server-who {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-width: 0;
+}
+
+.srv-server-state {
+  color: var(--st-color-attention);
+}
+
+.srv-servers-note {
+  max-width: 100ch;
+  margin-top: calc(8 * var(--u));
+}
+
+.window.srv-connect {
+  width: min(48ch, calc(100vw - 32px));
+}
+
+/* On a server from the device: the way back, and which server it is. */
+.srv-crumb {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  min-width: 0;
+  margin-bottom: calc(18 * var(--u));
+}
+
+.srv-crumb-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-height: calc(28 * var(--u));
+}
+
+.srv-crumb strong {
+  flex: 0 1 auto;
+  margin-left: calc(4 * var(--u));
+  font-weight: inherit;
+}
+
+.srv-guest-back {
+  flex: none;
+}

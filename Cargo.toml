@@ -5,6 +5,7 @@ members = [
     "crates/strata-core",
     "crates/strata-core-wasm",
     "crates/strata-cli",
+    "crates/strata-client",
     "crates/strata-server",
     "crates/strata-layout",
     "crates/strata-layout-wasm",
@@ -21,6 +22,7 @@ default-members = [
     "crates/strata-model",
     "crates/strata-core",
     "crates/strata-cli",
+    "crates/strata-client",
     "crates/strata-server",
     "crates/strata-layout",
     "crates/strata-markdown",
@@ -38,6 +40,7 @@ authors = ["Strata contributors"]
 
 [workspace.dependencies]
 strata-model = { path = "crates/strata-model" }
+strata-client = { path = "crates/strata-client" }
 strata-core = { path = "crates/strata-core" }
 strata-layout = { path = "crates/strata-layout" }
 strata-markdown = { path = "crates/strata-markdown" }

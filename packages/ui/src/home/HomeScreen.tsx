@@ -9,7 +9,7 @@ import {
   type WorkspaceEntry,
 } from '@strata/backend';
 import { formatAgo, type Locale, t } from '@strata/i18n';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { pickFolder, pickSavePath } from '../backend';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
@@ -78,6 +78,10 @@ export function HomeScreen(props: {
   /** The import was asked for before the home was shown: the picker opens at once. */
   vaultNow?: boolean;
   onVaultTaken?: () => void;
+  /** The servers this device knows, over its own workspaces (11 §7.5). */
+  servers?: ReactNode;
+  /** «Подключиться к серверу…» among the actions, while no server is known. */
+  connect?: ReactNode;
 }) {
   const { locale, home, onOpen } = props;
   const [state, setState] = useState<HomeState | null>(null);
@@ -286,6 +290,7 @@ export function HomeScreen(props: {
       aria-label={t(locale, 'home.title')}
       data-profile={state?.profile.name ?? ''}
     >
+      {props.servers}
       {/* Like Figma's files (owner, 2026-10-24): the heading of where the
           workspaces live, its actions on the same line, room as in the panel. */}
       <div className="home-top">
@@ -320,6 +325,7 @@ export function HomeScreen(props: {
               {t(locale, 'home.open')}
             </button>
           ) : null}
+          {props.connect}
           <IconButton
             icon="vault"
             className="home-vault"

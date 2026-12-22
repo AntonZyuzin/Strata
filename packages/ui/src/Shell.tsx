@@ -1,4 +1,4 @@
-import type { HomeBackend, Opened } from '@strata/backend';
+import type { HomeBackend, KnownServer, Opened, ServerDesk } from '@strata/backend';
 import { t } from '@strata/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -13,6 +13,8 @@ import { errorText } from './errors';
 import { download, HomeScreen } from './home/HomeScreen';
 import { SecondPlaceQuestion } from './home/SecondPlaceQuestion';
 import { type Prefs, reading } from './prefs';
+import { ConnectWindow, DeviceServers, type ServerPlace } from './server/DeviceServers';
+import { placeOf } from './server/page';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { type Tab, TabBar } from './TabBar';
 import { UpdateOffer, UpdateQuestion } from './UpdateDialogs';
@@ -55,8 +57,14 @@ export function Shell(props: {
   onAbout: () => void;
   /** The build has an update channel (NFR-89). */
   updates: boolean;
+  /** The way to servers (11 §7.5); null where a page may reach none — a browser's. */
+  desk: ServerDesk | null;
+  /** To a server; the shell of the device goes meanwhile, its tabs are kept. */
+  onServer: (p: ServerPlace) => void;
+  /** Said as one comes back from a server. */
+  note: string | null;
 }) {
-  const { prefs, home } = props;
+  const { prefs, home, desk } = props;
   const locale = prefs.locale;
   /** The language for a failure worded in a callback made once. */
   const localeRef = useRef(locale);
@@ -74,6 +82,29 @@ export function Shell(props: {
    */
   const [welcome, setWelcome] = useState(() => prefs.welcome === 'show');
   const [keys, setKeys] = useState(false);
+  /** The servers this device knows; null till the shell says. */
+  const [servers, setServers] = useState<KnownServer[] | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void desk?.servers().then(
+      (s) => live && setServers(s),
+      () => live && setServers([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [desk]);
+  /** The last server was forgotten, and its list went: the focus goes to the button left of it. */
+  const forgot = useRef(false);
+  const toConnect = useCallback((el: HTMLButtonElement | null) => {
+    if (el && forgot.current) el.focus();
+    forgot.current = false;
+  }, []);
+  const takeServers = useCallback((list: KnownServer[]) => {
+    forgot.current = list.length === 0;
+    setServers(list);
+  }, []);
   const [tabs, setTabs] = useState<Tab[]>(loadTabs);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -388,6 +419,31 @@ export function Shell(props: {
             vault={homeVault}
             vaultNow={vaultNext}
             onVaultTaken={vaultTaken}
+            servers={
+              desk && servers && servers.length > 0 ? (
+                <DeviceServers
+                  locale={locale}
+                  desk={desk}
+                  servers={servers}
+                  onServers={takeServers}
+                  note={props.note}
+                  onEnter={props.onServer}
+                  onConnect={() => setConnecting(true)}
+                />
+              ) : null
+            }
+            connect={
+              desk && servers?.length === 0 ? (
+                <button
+                  ref={toConnect}
+                  type="button"
+                  className="home-action"
+                  onClick={() => setConnecting(true)}
+                >
+                  {t(locale, 'servers.connect')}
+                </button>
+              ) : null
+            }
           />
         )}
         {settings ? (
@@ -454,6 +510,18 @@ export function Shell(props: {
         />
       ) : null}
       {keys ? <HelpWindow locale={locale} onClose={() => setKeys(false)} /> : null}
+      {connecting && desk ? (
+        <ConnectWindow
+          locale={locale}
+          desk={desk}
+          onClose={() => setConnecting(false)}
+          onFound={({ origin, rest }) => {
+            const known = servers?.find((s) => s.origin === origin)?.accounts[0];
+            const [path = '/', hash = ''] = rest.split(/(?=#)/);
+            props.onServer({ origin, account: known ?? null, place: placeOf(path, hash) });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import {
   type BoardRow,
+  type KnownAccount,
   type Me,
   type Opened,
   ServerError,
@@ -10,7 +11,6 @@ import { t } from '@strata/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
-import { download } from '../home/HomeScreen';
 import type { Prefs } from '../prefs';
 import { SettingsScreen } from '../settings/SettingsScreen';
 import { type Tab, TabBar } from '../TabBar';
@@ -26,11 +26,13 @@ import { AdminWindow } from './AdminWindow';
 import { BoardScreen } from './BoardScreen';
 import { NoticesButton } from './comments/NoticesButton';
 import { ServerContext, type ServerScope } from './context';
+import type { DeviceSide } from './DeviceServers';
 import { LinkStrip } from './LinkStrip';
 import { ProfileWindow } from './ProfileWindow';
-import { type Place, placeOf, showPlace } from './page';
+import { calledIn, type Place, placeOf, showPlace } from './page';
 import { Avatar } from './parts';
 import { ServerHomeScreen } from './ServerHomeScreen';
+import { saveArchive } from './saveArchive';
 
 /** A tab: a workspace, or a board of it on its own. */
 interface ServerTab extends Tab {
@@ -87,11 +89,13 @@ export function ServerShell(props: {
   /** What the address asked for as the page opened. */
   place: Place;
   origin: string;
+  /** The server is open in the desktop app. */
+  device?: DeviceSide | undefined;
   onAbout: () => void;
   /** Signed out, by oneself or by the server. */
   onOut: () => void;
 }) {
-  const { prefs, home, me } = props;
+  const { prefs, home, me, device } = props;
   const locale = prefs.locale;
   const localeRef = useRef(locale);
   localeRef.current = locale;
@@ -280,9 +284,7 @@ export function ServerShell(props: {
       ? () =>
           void act(async () => {
             await bridge.current?.save();
-            const w = screen.opened.workspace;
-            const bytes = await home.exportArchive(w.id);
-            if (bytes) download(`${w.name}.strata.zip`, bytes);
+            await saveArchive(home.api, screen.opened.workspace);
           })
       : undefined;
 
@@ -298,6 +300,7 @@ export function ServerShell(props: {
   const scope = useMemo<ServerScope>(
     () => ({
       home,
+      origin: props.origin,
       share: (space, board) =>
         void home
           .at(space)
@@ -305,22 +308,70 @@ export function ServerShell(props: {
           .then((n) => setShared({ t: 'board', space, board, name: n.name }))
           .catch((e: unknown) => setError(errorText(localeRef.current, e))),
     }),
-    [home],
+    [home, props.origin],
   );
 
   const signOut = () =>
     void act(async () => {
       await away();
+      let told = true;
       await home.api.logout().catch((e: unknown) => {
-        if (!(e instanceof ServerError && e.status === 401)) throw e;
+        if (e instanceof ServerError && e.status === 401) return;
+        // The desktop's token is gone from the device all the same.
+        if (device && e instanceof ServerError && e.code === 'offline') told = false;
+        else throw e;
       });
-      props.onOut();
+      if (device) device.onLeave(told ? undefined : t(localeRef.current, 'servers.leftSilently'));
+      else props.onOut();
     });
+
+  /** The accounts of this server one has on this device, one's own among them. */
+  const [known, setKnown] = useState<KnownAccount[]>([]);
+  useEffect(() => {
+    let live = true;
+    void device?.desk.servers().then(
+      (servers) => {
+        if (live) setKnown(servers.find((s) => s.origin === props.origin)?.accounts ?? []);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [device?.desk, props.origin]);
+  const others = known.filter((a) => a.id !== me.id);
+
+  /** Everything of the open workspace is written, then the place changes. */
+  const leave = (to: () => void) =>
+    void act(async () => {
+      await away();
+      to();
+    });
+  const back = device ? () => leave(() => device.onLeave()) : undefined;
 
   const entries: MenuEntry[] = [
     { label: t(locale, 'account.profile'), onSelect: () => setOver('profile') },
     ...(me.admin ? [{ label: t(locale, 'account.admin'), onSelect: () => setOver('admin') }] : []),
-    { label: t(locale, 'account.signOut'), separated: true, onSelect: signOut },
+    ...(device
+      ? [
+          ...others.map((a, i) => ({
+            label: t(locale, 'servers.as', { name: calledIn(known, a) }),
+            separated: i === 0,
+            onSelect: () => leave(() => device.onAccount(a)),
+          })),
+          {
+            label: t(locale, 'servers.another'),
+            separated: others.length === 0,
+            onSelect: () => leave(() => device.onAccount(null)),
+          },
+          {
+            label: t(locale, 'servers.back'),
+            separated: true,
+            onSelect: () => leave(() => device.onLeave()),
+          },
+        ]
+      : []),
+    { label: t(locale, 'account.signOut'), separated: !device, onSelect: signOut },
   ];
   const whoAmI = t(locale, 'account.menu', { name: me.name });
 
@@ -441,6 +492,9 @@ export function ServerShell(props: {
               home={home}
               me={me}
               lists={lists}
+              back={back}
+              name={props.info.name}
+              origin={props.origin}
               onSpace={(id) => void act(() => openSpace(id))}
               onBoard={(b: Pick<BoardRow, 'space' | 'id' | 'name'>) =>
                 void act(() => openBoard(b.space, b.id, b.name))

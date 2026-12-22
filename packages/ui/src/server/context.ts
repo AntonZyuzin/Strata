@@ -8,6 +8,8 @@ import { createContext, useCallback, useContext, useSyncExternalStore } from 're
  */
 export interface ServerScope {
   home: ServerHome;
+  /** Where its links lead: the desktop's page is not the server's own. */
+  origin: string;
   /** Opens «Поделиться» of a board. */
   share: (space: string, board: string) => void;
 }

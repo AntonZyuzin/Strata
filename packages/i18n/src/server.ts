@@ -39,6 +39,28 @@ export const serverRu = {
   'sign.unreachable': 'Сервер не отвечает',
   'sign.retry': 'Повторить',
   'sign.show': 'Показать пароль',
+  'sign.again': 'Вход на этом устройстве закончился: введите пароль',
+
+  // The servers of a device
+  'servers.title': 'Серверы',
+  'servers.connect': 'Подключиться к серверу…',
+  'servers.connectTitle': 'Подключение',
+  'servers.connectDo': 'Подключиться',
+  'servers.connecting': 'Подключаюсь…',
+  'servers.address': 'Адрес сервера',
+  'servers.addressHint': 'IP с портом, домен или присланная ссылка на доску',
+  'servers.enter': 'Войти на «{server}» как {name} ({login})',
+  'servers.passwordNeeded': 'Нужен пароль',
+  'servers.passwordHint': 'Вы вышли, или вход на этом устройстве закончился',
+  'servers.as': 'Войти как {name}',
+  'servers.another': 'Войти с другой учёткой…',
+  'servers.back': 'Вернуться на это устройство',
+  'servers.forget': 'Забыть',
+  'servers.forgetAsk': 'Забыть «{name}»?',
+  'servers.forgetText':
+    'Учётка {login} и всё, что на сервере, останется на месте. Вернуться можно по адресу и паролю',
+  'servers.leftSilently':
+    'Вы вышли, но сервер об этом не узнал: нет связи. Там вход закончится сам, не позже чем через 30 дней',
 
   // What went wrong
   'server.error.wrong': 'Неверный логин или пароль',
@@ -72,6 +94,11 @@ export const serverRu = {
   'server.error.no-account': 'Такой учётки нет',
   'server.error.failed': 'Сбой на сервере',
   'server.error.too-large': 'Файл слишком большой',
+  'server.error.bad-address': 'Это не адрес. Пример: 192.168.1.5:8080',
+  'server.error.silent': 'Не отвечает: проверьте адрес и порт',
+  'server.error.not-gexogon': 'Там отвечает не Gexogon: проверьте порт',
+  'server.error.newer': 'Сервер новее приложения: обновите приложение',
+  'server.error.older': 'Приложение новее сервера: пусть администратор обновит сервер',
 
   // The home of a server
   'server.spaces': 'Пространства',
@@ -431,6 +458,28 @@ export const serverEn: Texts = {
   'sign.unreachable': 'The server does not answer',
   'sign.retry': 'Try again',
   'sign.show': 'Show the password',
+  'sign.again': 'You are signed out on this device: enter the password',
+
+  // The servers of a device
+  'servers.title': 'Servers',
+  'servers.connect': 'Connect to a server…',
+  'servers.connectTitle': 'Connection',
+  'servers.connectDo': 'Connect',
+  'servers.connecting': 'Connecting…',
+  'servers.address': 'Server address',
+  'servers.addressHint': 'An IP with a port, a domain, or a link to a board you were sent',
+  'servers.enter': 'Enter “{server}” as {name} ({login})',
+  'servers.passwordNeeded': 'Password needed',
+  'servers.passwordHint': 'You signed out, or the sign-in on this device has ended',
+  'servers.as': 'Sign in as {name}',
+  'servers.another': 'Sign in with another account…',
+  'servers.back': 'Back to this device',
+  'servers.forget': 'Forget',
+  'servers.forgetAsk': 'Forget “{name}”?',
+  'servers.forgetText':
+    'The account {login} and everything on the server stays there. The address and the password bring you back',
+  'servers.leftSilently':
+    'You are signed out here, but the server was not told: no connection. There the sign-in ends by itself within 30 days',
 
   'server.error.wrong': 'Wrong login or password',
   'server.error.disabled': 'The administrator has disabled this account',
@@ -463,6 +512,11 @@ export const serverEn: Texts = {
   'server.error.no-account': 'No such account',
   'server.error.failed': 'The server failed',
   'server.error.too-large': 'The file is too large',
+  'server.error.bad-address': 'Not an address. Example: 192.168.1.5:8080',
+  'server.error.silent': 'No answer: check the address and the port',
+  'server.error.not-gexogon': 'Not a Gexogon server: check the port',
+  'server.error.newer': 'The server is newer than the app: update the app',
+  'server.error.older': 'The app is newer than the server: ask for the server to be updated',
 
   'server.spaces': 'Workspaces',
   'server.boards': 'Boards',

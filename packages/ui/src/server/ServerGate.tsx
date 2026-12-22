@@ -4,6 +4,7 @@ import {
   type LinkTarget,
   type Me,
   newId,
+  PROTOCOL,
   ServerApi,
   ServerError,
   type ServerHome,
@@ -13,8 +14,18 @@ import {
 import { t } from '@strata/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Prefs } from '../prefs';
+import type { DeviceSide } from './DeviceServers';
 import { GuestShell } from './GuestShell';
-import { codeText, type Place, placeOf, serverErrorText, showPlace } from './page';
+import {
+  codeText,
+  hostOf,
+  keepLogin,
+  lastLogin,
+  type Place,
+  placeOf,
+  serverErrorText,
+  showPlace,
+} from './page';
 import { ServerShell } from './ServerShell';
 import { SignWindow } from './SignWindow';
 import './server.css';
@@ -24,6 +35,8 @@ type Stage =
   | { t: 'asking' }
   | { t: 'unreachable'; error: unknown }
   | { t: 'late'; info: ServerInfo }
+  /** It speaks another protocol than this app. */
+  | { t: 'other'; info: ServerInfo }
   /** Not signed in: a link of a board, when one brought here, and what it leads to. */
   | { t: 'door'; info: ServerInfo; link: LinkTarget | null; dead: boolean }
   | { t: 'guest'; info: ServerInfo; home: ServerHome; link: LinkTarget }
@@ -44,23 +57,32 @@ export function ServerGate(props: {
   carrier: Carrier;
   /** Where the links of this server lead. */
   origin: string;
-  /** What the address asked for; the desktop starts at the server's home. */
-  place?: Place;
+  /** What the address asked for; the desktop's page has none, a link of a board may stand for it. */
+  place?: Place | undefined;
+  /** The server is open in the desktop app. */
+  device?: DeviceSide | undefined;
   onAbout: () => void;
 }) {
-  const { prefs, carrier } = props;
+  const { prefs, carrier, device } = props;
   const locale = prefs.locale;
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const api = useMemo(() => new ServerApi(carrier), [carrier]);
   const [stage, setStage] = useState<Stage>({ t: 'asking' });
-  const place = useRef<Place>(props.place ?? placeOf(location.pathname, location.hash));
+  const place = useRef<Place>(
+    props.place ?? (device ? { t: 'home' } : placeOf(location.pathname, location.hash)),
+  );
   const home = useRef<ServerHome | null>(null);
+  /** Who was inside last from here: the login stands in the door for them. */
+  const last = useRef(device?.account ?? null);
+  /** The desktop has gone elsewhere: what is still answered opens nothing. */
+  const gone = useRef(false);
 
   /** A window of the server, told of what others do; the one before is let go. */
   const enter = useCallback(
     (me: Me | null, link?: string) => {
       home.current?.line.close();
+      if (me) last.current = me;
       // One id a page's life: a copy of the tab is another window.
       const line = new Connection(carrier, { client: newId(), ...(link ? { link } : {}) });
       home.current = serverHome(
@@ -77,11 +99,17 @@ export function ServerGate(props: {
   const ask = useCallback(async () => {
     try {
       const info = await api.info();
+      if (gone.current) return;
+      if (info.protocol !== PROTOCOL) {
+        setStage({ t: 'other', info });
+        return;
+      }
       if (info.setup === 'late') {
         setStage({ t: 'late', info });
         return;
       }
       const me = info.setup === 'done' ? await api.me() : null;
+      if (gone.current) return;
       if (me) {
         setStage({ t: 'in', info, home: enter(me), me });
         return;
@@ -93,6 +121,7 @@ export function ServerGate(props: {
           if (e instanceof ServerError && e.status > 0) return null;
           throw e;
         });
+        if (gone.current) return;
         if (link?.guest) {
           setStage({ t: 'guest', info, home: enter(null, at.token), link });
           return;
@@ -111,6 +140,17 @@ export function ServerGate(props: {
     started.current = true;
     void ask();
   }, [ask]);
+
+  // The desktop goes elsewhere: this server's line with it.
+  useEffect(() => {
+    const kept = home;
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      kept.current?.line.close();
+      kept.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (stage.t !== 'unreachable') return;
@@ -146,20 +186,40 @@ export function ServerGate(props: {
       </main>
     );
   }
-  if (stage.t === 'unreachable' || stage.t === 'late') {
+  if (stage.t === 'unreachable' || stage.t === 'late' || stage.t === 'other') {
     const text =
-      stage.t === 'late' ? t(locale, 'sign.setupLate') : serverErrorText(locale, stage.error);
+      stage.t === 'late'
+        ? t(locale, 'sign.setupLate')
+        : stage.t === 'other'
+          ? codeText(locale, stage.info.protocol > PROTOCOL ? 'newer' : 'older')
+          : serverErrorText(locale, stage.error);
+    const title =
+      stage.t === 'late'
+        ? t(locale, 'sign.setup')
+        : stage.t === 'other'
+          ? stage.info.name
+          : t(locale, 'sign.unreachable');
     return (
       <main className="srv-door">
         <section className="window srv-sign" role="alert">
           <header className="window-title">
-            <h1>{t(locale, stage.t === 'late' ? 'sign.setup' : 'sign.unreachable')}</h1>
+            <h1 title={title}>{title}</h1>
           </header>
           <div className="window-body srv-form">
+            {device ? (
+              <p className="srv-text srv-quiet srv-cell" title={props.origin}>
+                {hostOf(props.origin)}
+              </p>
+            ) : null}
             <p className="srv-text">{text}</p>
             <button type="button" className="is-default srv-send" onClick={() => void ask()}>
               {t(locale, 'sign.retry')}
             </button>
+            {device ? (
+              <button type="button" onClick={() => device.onLeave()}>
+                {t(locale, 'servers.back')}
+              </button>
+            ) : null}
           </div>
         </section>
       </main>
@@ -172,8 +232,20 @@ export function ServerGate(props: {
         api={api}
         info={stage.info}
         board={stage.link?.name}
-        notice={stage.dead ? t(locale, 'boardTab.noLink') : null}
-        onIn={(me) => setStage({ t: 'in', info: stage.info, home: enter(me), me })}
+        notice={
+          stage.dead
+            ? t(locale, 'boardTab.noLink')
+            : device && last.current
+              ? t(locale, 'sign.again')
+              : null
+        }
+        login={device ? (last.current?.login ?? '') : lastLogin()}
+        origin={props.origin}
+        onClose={device ? () => device.onLeave() : undefined}
+        onIn={(me) => {
+          if (!device) keepLogin(me.login);
+          setStage({ t: 'in', info: stage.info, home: enter(me), me });
+        }}
         onStale={() => void ask()}
       />
     );
@@ -185,6 +257,8 @@ export function ServerGate(props: {
         home={stage.home}
         link={stage.link}
         thread={place.current.t === 'link' ? place.current.thread : undefined}
+        origin={props.origin}
+        onLeave={device ? () => device.onLeave() : undefined}
         // With an account the link's role is one's own: the door, then the board.
         onSignIn={() => {
           home.current?.line.close();
@@ -204,6 +278,7 @@ export function ServerGate(props: {
       onMe={(me) => setStage({ ...stage, me })}
       place={place.current}
       origin={props.origin}
+      device={device}
       onAbout={props.onAbout}
       onOut={out}
     />

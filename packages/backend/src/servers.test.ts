@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest';
+import { ServerApi, ServerError } from './server-api';
+import { type DeskWires, frame, ServerDesk, unframe } from './servers';
+
+const bytes = (s: string) => new TextEncoder().encode(s);
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+
+type Asked = { origin: string; account: string | null; method: string; path: string };
+
+/** A shell that answers as it is told and remembers what it was asked. */
+function shell(over: Partial<DeskWires> = {}) {
+  const calls: Record<string, unknown>[] = [];
+  const asked: (Asked & { body: string })[] = [];
+  const wires: DeskWires = {
+    call: async (r) => {
+      calls.push(JSON.parse(r));
+      return '{}';
+    },
+    request: async (f) => {
+      const { head, body } = unframe<Asked>(f);
+      asked.push({ ...head, body: text(body) });
+      return frame({ status: 200 }, bytes('{}'));
+    },
+    connect: async () => 1,
+    ...over,
+  };
+  return { desk: new ServerDesk(wires), calls, asked };
+}
+
+const quiet = { open() {}, message() {}, close() {} };
+const settled = () => new Promise((r) => setTimeout(r, 0));
+
+describe('the servers of a device (11 §7.5)', () => {
+  it('a frame comes back as it was', () => {
+    const f = frame({ path: '/api/v1/Ж' }, new Uint8Array([0, 255, 7]));
+    // A view into a larger buffer, as the shell may give it.
+    const inside = new Uint8Array([9, 9, ...f]).subarray(2);
+    expect(unframe(inside)).toEqual({
+      head: { path: '/api/v1/Ж' },
+      body: new Uint8Array([0, 255, 7]),
+    });
+  });
+
+  it('a request names its account; who signs in over a way stays on it', async () => {
+    const { desk, asked } = shell({
+      request: async (f) => {
+        const { head, body } = unframe<Asked>(f);
+        asked.push({ ...head, body: text(body) });
+        return frame({ status: 200 }, bytes('{"me":{"id":"A1","login":"anna"}}'));
+      },
+    });
+    const way = desk.carrier('http://nas:8080', null);
+    const api = new ServerApi(way);
+    await api.login({ login: 'anna', password: 'secret' });
+    expect(way.account).toBe('A1');
+    await api.setName('Анна');
+    expect(asked).toEqual([
+      {
+        origin: 'http://nas:8080',
+        account: null,
+        method: 'POST',
+        path: '/api/v1/login',
+        kind: 'json',
+        body: '{"login":"anna","password":"secret"}',
+      },
+      {
+        origin: 'http://nas:8080',
+        account: 'A1',
+        method: 'PATCH',
+        path: '/api/v1/me',
+        kind: 'json',
+        body: '{"name":"Анна"}',
+      },
+    ]);
+  });
+
+  it('what the shell could not do and what the server refused are told apart', async () => {
+    const answers = [
+      frame({ error: 'offline', message: 'no answer' }),
+      frame({ status: 403 }, bytes('{"error":"forbidden","message":"no"}')),
+    ];
+    const { desk } = shell({ request: async () => answers.shift() ?? frame({ status: 200 }) });
+    const api = new ServerApi(desk.carrier('http://nas', 'A1'));
+    await expect(api.info()).rejects.toMatchObject({ code: 'offline', status: 0 });
+    await expect(api.info()).rejects.toMatchObject({ code: 'forbidden', status: 403 });
+  });
+
+  it('messages go in their order, one call at a time, also those said before the line has a number', async () => {
+    const sent: string[][] = [];
+    let let_go: (() => void) | null = null;
+    let number: (n: number) => void = () => undefined;
+    const { desk } = shell({
+      connect: () => new Promise((r) => (number = r)),
+      call: async (r) => {
+        const c = JSON.parse(r) as { call: string; texts: string[] };
+        if (c.call === 'send') {
+          sent.push(c.texts);
+          await new Promise<void>((done) => (let_go = done));
+        }
+        return '{}';
+      },
+    });
+    const line = desk.carrier('http://nas', 'A1').connect(quiet);
+    line.send('1');
+    line.send('2');
+    await settled();
+    expect(sent).toEqual([]);
+    number(5);
+    await settled();
+    expect(sent).toEqual([['1', '2']]);
+    line.send('3');
+    line.send('4');
+    await settled();
+    expect(sent).toHaveLength(1);
+    (let_go as (() => void) | null)?.();
+    await settled();
+    expect(sent).toEqual([
+      ['1', '2'],
+      ['3', '4'],
+    ]);
+  });
+
+  it('a line closed before it is there closes as it comes; one that cannot be is closed', async () => {
+    let number: (n: number) => void = () => undefined;
+    const a = shell({ connect: () => new Promise((r) => (number = r)) });
+    const line = a.desk.carrier('http://nas', 'A1').connect(quiet);
+    line.close();
+    line.close();
+    expect(a.calls).toEqual([]);
+    number(5);
+    await settled();
+    expect(a.calls).toEqual([{ call: 'close', line: 5 }]);
+
+    let closed = 0;
+    const b = shell({ connect: () => Promise.reject(new Error('unknown-server')) });
+    b.desk.carrier('http://nas', 'A1').connect({ ...quiet, close: () => closed++ });
+    await settled();
+    expect(closed).toBe(1);
+  });
+
+  it('a refusal of the shell is an error with its word', async () => {
+    const { desk } = shell({
+      call: async () => '{"error":"not-gexogon","message":"not a server of Gexogon"}',
+    });
+    const e = await desk.find('example.com').catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ServerError);
+    expect((e as ServerError).code).toBe('not-gexogon');
+  });
+
+  it('an archive goes into a file where the carrier saves files', async () => {
+    const { desk } = shell({
+      call: async (r) => {
+        expect(JSON.parse(r)).toEqual({
+          call: 'download',
+          origin: 'http://nas',
+          account: 'A1',
+          path: '/api/v1/spaces/S1/archive',
+          to: '/tmp/a.zip',
+        });
+        return '{"status":403,"body":"{\\"error\\":\\"others-boards\\"}"}';
+      },
+    });
+    const api = new ServerApi(desk.carrier('http://nas', 'A1'));
+    await expect(api.saveArchive('S1', '/tmp/a.zip')).rejects.toMatchObject({
+      code: 'others-boards',
+    });
+  });
+});

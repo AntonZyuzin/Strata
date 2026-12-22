@@ -2,7 +2,7 @@ import { type Me, type ServerApi, ServerError, type ServerInfo } from '@strata/b
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../TabBar';
-import { serverErrorText, unencrypted } from './page';
+import { hostOf, serverErrorText, unencrypted } from './page';
 import { Failure, Field, PasswordField } from './parts';
 
 /** What the window asks: to come in, to register, the first account, a password of one's own. */
@@ -35,15 +35,21 @@ export function SignWindow(props: {
   info: ServerInfo;
   /** A board's link brought here: its name, to know what one signs in for. */
   board?: string | null | undefined;
-  /** Said first: the link that brought here does not work. */
+  /** Said first: the link that brought here does not work, the sign-in here has ended. */
   notice?: string | null | undefined;
+  /** The login one came in with last. */
+  login: string;
+  /** Where the server is; the desktop, which has no address bar, says it too (`onClose`). */
+  origin: string;
+  /** The desktop's way back to the device. */
+  onClose?: (() => void) | undefined;
   onIn: (me: Me) => void;
   /** The server is not as it was said: someone was first to set it up. */
   onStale: () => void;
 }) {
   const { locale, api, info } = props;
   const [mode, setMode] = useState<SignMode>(info.setup === 'open' ? 'setup' : 'in');
-  const [login, setLogin] = useState('');
+  const [login, setLogin] = useState(props.login);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [next, setNext] = useState('');
@@ -62,6 +68,15 @@ export function SignWindow(props: {
     name: useRef<HTMLInputElement>(null),
     password: useRef<HTMLInputElement>(null),
     server: useRef<HTMLInputElement>(null),
+  };
+
+  /** To another side of the door: the login put in for the one who has an account is not a new one's. */
+  const turn = (m: SignMode) => {
+    setMode(m);
+    if (m === 'up' && login === props.login) setLogin('');
+    if (m === 'in' && login === '') setLogin(props.login);
+    setError(null);
+    setWrong(null);
   };
 
   // The first empty field has the keys: at the start and as the switch turns.
@@ -140,6 +155,7 @@ export function SignWindow(props: {
         : props.board
           ? t(locale, 'sign.toBoard', { name: props.board })
           : (props.notice ?? null);
+  const { onClose } = props;
   const min = t(locale, 'sign.passwordPlaceholder', { n: info.passwordMin });
   const failed =
     wait > 0
@@ -166,13 +182,32 @@ export function SignWindow(props: {
           e.preventDefault();
           if (!empty) void send();
         }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onClose?.();
+        }}
       >
         <header className="window-title">
           <h1 id={`${id}-title`} title={title}>
             {title}
           </h1>
+          {onClose ? (
+            <button
+              type="button"
+              className="window-close"
+              aria-label={t(locale, 'servers.back')}
+              title={t(locale, 'servers.back')}
+              onClick={onClose}
+            >
+              ×
+            </button>
+          ) : null}
         </header>
         <div className="window-body srv-form">
+          {onClose ? (
+            <p className="srv-text srv-quiet srv-cell" title={props.origin}>
+              {hostOf(props.origin)}
+            </p>
+          ) : null}
           {mode === 'in' || mode === 'up' ? (
             info.registration === 'open' ? (
               <fieldset className="segmented srv-switch">
@@ -184,11 +219,7 @@ export function SignWindow(props: {
                       name="sign-mode"
                       value={m}
                       checked={mode === m}
-                      onChange={() => {
-                        setMode(m);
-                        setError(null);
-                        setWrong(null);
-                      }}
+                      onChange={() => turn(m)}
                     />
                     {t(locale, m === 'in' ? 'sign.in' : 'sign.up')}
                   </label>
@@ -301,7 +332,7 @@ export function SignWindow(props: {
             <p className="srv-text srv-quiet">{t(locale, 'sign.closed')}</p>
           ) : null}
         </div>
-        {unencrypted() ? (
+        {unencrypted(new URL(props.origin)) ? (
           <p className="srv-plain" title={t(locale, 'sign.plainHint')}>
             <Glyph name="bang" />
             {t(locale, 'sign.plain')}

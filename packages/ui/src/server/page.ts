@@ -1,4 +1,4 @@
-import { type HomeBackend, ServerError, type ServerHome } from '@strata/backend';
+import { type HomeBackend, type KnownAccount, ServerError, type ServerHome } from '@strata/backend';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 
 /** The page came from a server of Gexogon (11 §6): its `index.html` says so. */
@@ -42,8 +42,12 @@ export function pathOf(p: Place): string {
   }
 }
 
-/** The address in the page's bar follows what is shown, so a reload comes back to it. */
+/**
+ * The address in the page's bar follows what is shown, so a reload comes
+ * back to it. The desktop's page has no bar, and its address is its own.
+ */
 export function showPlace(p: Place): void {
+  if (!onServer()) return;
   const path = pathOf(p);
   if (`${location.pathname}${location.hash}` !== path) {
     history.replaceState(
@@ -84,6 +88,11 @@ const CODES = new Set([
   'no-account',
   'failed',
   'too-large',
+  'bad-address',
+  'silent',
+  'not-gexogon',
+  'newer',
+  'older',
 ]);
 const SAME: Record<string, string> = { 'no-such': 'closed', 'bad-role': 'failed' };
 
@@ -100,11 +109,41 @@ export function serverErrorText(locale: Locale, e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The login one came in with last on this page: put in for the next time. The password never is. */
+const LOGIN_KEY = 'strata.login';
+
+export function lastLogin(): string {
+  try {
+    return localStorage.getItem(LOGIN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function keepLogin(login: string): void {
+  try {
+    localStorage.setItem(LOGIN_KEY, login);
+  } catch {
+    // A convenience; private windows may refuse storage.
+  }
+}
+
+/** An account as its rows and entries name it: the login with it where two are called the same. */
+export function calledIn(all: KnownAccount[], a: KnownAccount): string {
+  const same = all.some((x) => x.id !== a.id && x.name === a.name);
+  return same ? `${a.name} (${a.login})` : a.name;
+}
+
+/** A server's address as a person says it: `192.168.1.5:8080`. */
+export function hostOf(origin: string): string {
+  return new URL(origin).host;
+}
+
 /**
  * The connection is plain HTTP to another machine: what is typed may be read
  * on the way (11 §8.1). A page of this machine itself goes nowhere.
  */
-export function unencrypted(at: Pick<Location, 'protocol' | 'hostname'> = location): boolean {
+export function unencrypted(at: Pick<URL, 'protocol' | 'hostname'>): boolean {
   return (
     at.protocol === 'http:' &&
     !/^(localhost|127(\.\d+){3}|\[::1\]|.*\.localhost)$/.test(at.hostname)

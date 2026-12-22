@@ -7,7 +7,10 @@
 //! of a vault runs on a thread of its own and tells the UI each batch as an
 //! `import` event (13 §3.3). `update_check` and `update_install` take a signed
 //! update (NFR-89) — in a build with the update key only, and asked by the UI
-//! only with the person's consent (NFR-94).
+//! only with the person's consent (NFR-94). `servers` is the way to Gexogon
+//! servers (11 §7.5).
+
+mod servers;
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -304,15 +307,15 @@ pub fn run() {
         .setup(|app| {
             // The home list lives in the app's data folder; the app starts
             // on the home screen with no workspace open.
-            let loaded = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| e.to_string())
-                .map(|dir| App {
-                    home: Home::load(&dir),
-                    desk: Desk::default(),
-                });
-            app.manage(Core(Mutex::new(loaded)));
+            let dir = app.path().app_data_dir().map_err(|e| e.to_string());
+            // So does the list of servers, beside it.
+            app.manage(servers::Servers::load(
+                dir.as_deref().map_err(String::as_str),
+            ));
+            app.manage(Core(Mutex::new(dir.map(|dir| App {
+                home: Home::load(&dir),
+                desk: Desk::default(),
+            }))));
             // The window is built here, not from tauri.conf.json, to keep it on
             // the app's own page (`own_page`): its config has `create: false`.
             let config = app
@@ -339,6 +342,9 @@ pub fn run() {
             home,
             picture,
             preview,
+            servers::server_connect,
+            servers::server_request,
+            servers::servers,
             update_check,
             update_install
         ])

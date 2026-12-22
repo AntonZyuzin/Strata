@@ -11,10 +11,12 @@ import { formatAgo, type Locale, t } from '@strata/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
-import { download, NameDialog } from '../home/HomeScreen';
+import { NameDialog } from '../home/HomeScreen';
 import { Icon } from '../icons/Icon';
 import type { Shared } from './AccessWindow';
+import { hostOf } from './page';
 import { Confirm, Field, Modal, MoreButton, roleName } from './parts';
+import { saveArchive } from './saveArchive';
 
 type Dialog =
   | { t: 'space' }
@@ -55,6 +57,10 @@ export function ServerHomeScreen(props: {
   me: Me;
   /** Grows as the server says its lists changed. */
   lists: number;
+  /** The desktop's way back to the device: the server is named beside it. */
+  back?: (() => void) | undefined;
+  name: string;
+  origin: string;
   onSpace: (id: string) => void;
   onBoard: (b: Pick<BoardRow, 'space' | 'id' | 'name'>) => void;
   onShare: (what: Shared) => void;
@@ -153,8 +159,7 @@ export function ServerHomeScreen(props: {
       : []),
     {
       label: t(locale, 'home.export'),
-      onSelect: () =>
-        void run(async () => download(`${s.name}.strata.zip`, await api.archive(s.id))),
+      onSelect: () => void run(() => saveArchive(api, s)),
     },
     s.role === 'owner'
       ? {
@@ -222,6 +227,25 @@ export function ServerHomeScreen(props: {
         <p className="home-error srv-home-error" role="alert" title={error}>
           {error}
         </p>
+      ) : null}
+      {props.back ? (
+        <nav className="srv-crumb" aria-label={t(locale, 'servers.title')}>
+          <button
+            type="button"
+            className="srv-crumb-back"
+            title={t(locale, 'servers.back')}
+            onClick={props.back}
+          >
+            <Icon name="back" />
+            <span className="srv-cell">{t(locale, 'home.desktop')}</span>
+          </button>
+          <strong className="srv-cell" title={props.name}>
+            {props.name}
+          </strong>
+          <span className="srv-cell srv-quiet" title={props.origin}>
+            {hostOf(props.origin)}
+          </span>
+        </nav>
       ) : null}
       <section className="srv-group" aria-labelledby="srv-spaces">
         <div className="srv-group-top">

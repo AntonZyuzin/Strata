@@ -104,7 +104,9 @@ test('from the first start to a board shared and a password reset', async ({ bro
   const once = await a.getByRole('textbox', { name: 'Временный пароль' }).inputValue();
   // He is out at once, the board with him.
   await expect(b.getByRole('button', { name: 'Войти' })).toBeVisible();
-  await b.getByLabel('Логин').fill('boris');
+  // His login is in the door already; the password never is.
+  await expect(b.getByLabel('Логин')).toHaveValue('boris');
+  await expect(b.getByLabel('Пароль', { exact: true })).toHaveValue('');
   await b.getByLabel('Пароль', { exact: true }).fill(once);
   await b.keyboard.press('Enter');
   await expect(b.getByRole('heading', { name: 'Новый пароль' })).toBeVisible();

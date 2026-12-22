@@ -5,6 +5,7 @@ members = [
     "crates/strata-core",
     "crates/strata-core-wasm",
     "crates/strata-cli",
+    "crates/strata-server",
     "crates/strata-layout",
     "crates/strata-layout-wasm",
     "crates/strata-markdown",
@@ -20,6 +21,7 @@ default-members = [
     "crates/strata-model",
     "crates/strata-core",
     "crates/strata-cli",
+    "crates/strata-server",
     "crates/strata-layout",
     "crates/strata-markdown",
     "crates/strata-search",
@@ -40,8 +42,9 @@ strata-core = { path = "crates/strata-core" }
 strata-layout = { path = "crates/strata-layout" }
 strata-markdown = { path = "crates/strata-markdown" }
 strata-search = { path = "crates/strata-search" }
+strata-server = { path = "crates/strata-server" }
 
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -54,6 +57,13 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Slow by design (11 §6.0), and seconds a password when not optimised.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

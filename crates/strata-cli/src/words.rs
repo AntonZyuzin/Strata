@@ -4,6 +4,7 @@
 //! language.
 
 use serde_json::Value;
+use std::net::SocketAddr;
 use strata_core::backups::{Backup, BackupKind, DAY_MS, day_stamp};
 use strata_core::doctor::{Check, Verdict};
 
@@ -360,6 +361,56 @@ pub fn locked(lang: Lang, who: &str) -> String {
         lang.pick(
             "закройте её вкладку и повторите",
             "close its tab and try again"
+        )
+    )
+}
+
+/// The server is up: where to open it, and that nothing encrypts it (11 §3).
+pub fn serving(lang: Lang, at: SocketAddr) -> String {
+    let open = if at.ip().is_unspecified() {
+        let port = at.port();
+        format!(
+            "http://localhost:{port} {} http://<{}>:{port}",
+            lang.pick("или", "or"),
+            lang.pick("адрес этой машины", "this machine's address")
+        )
+    } else {
+        format!("http://{at}")
+    };
+    format!(
+        "{} {open}\n{}",
+        lang.pick("Сервер Gexogon работает:", "The Gexogon server is up:"),
+        lang.pick(
+            "Соединение не зашифровано: для доступа из интернета поставьте перед сервером HTTPS-прокси.",
+            "The connection is not encrypted: put an HTTPS proxy in front before opening it to the internet."
+        )
+    )
+}
+
+pub fn no_server(lang: Lang, data: &str) -> String {
+    format!(
+        "{} {data}",
+        lang.pick(
+            "Здесь нет данных сервера:",
+            "There is no server's data here:"
+        )
+    )
+}
+
+pub fn no_login(lang: Lang, login: &str) -> String {
+    format!(
+        "{} {login}",
+        lang.pick("Нет учётной записи", "There is no account")
+    )
+}
+
+pub fn temporary(lang: Lang, login: &str, password: &str) -> String {
+    format!(
+        "{} {login}: {password}\n{}",
+        lang.pick("Временный пароль для", "A temporary password for"),
+        lang.pick(
+            "При входе сервер попросит придумать свой.",
+            "At the sign-in the server asks for a new one."
         )
     )
 }

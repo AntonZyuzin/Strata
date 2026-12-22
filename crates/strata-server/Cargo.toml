@@ -1,0 +1,33 @@
+[package]
+name = "strata-server"
+description = "The self-hosted server: accounts, workspaces and their roles, live edits, the web client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+argon2 = "0.5"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+getrandom = "0.3"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+strata-core.workspace = true
+strata-model.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "fs"] }
+
+[dev-dependencies]
+loro = "=1.16.2"
+tokio-tungstenite = "0.28"
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

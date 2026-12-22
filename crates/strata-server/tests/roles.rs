@@ -1,0 +1,483 @@
+//! «Роль × действие» (11 §5, 05 §16): the role in the workspace, the role on
+//! a board and each thing a person may ask for — against the server itself,
+//! over HTTP and `/sync`, as a client that hides nothing would ask.
+
+mod common;
+
+use common::{Person, Server, Window};
+use serde_json::{Value, json};
+
+/// What became of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Got {
+    Done,
+    /// They see it, and the role is not enough.
+    Forbidden,
+    /// For them it is not there.
+    Closed,
+}
+use Got::{Closed, Done, Forbidden};
+
+fn of_http((status, v): (axum::http::StatusCode, Value)) -> Got {
+    match (status.as_u16(), v["error"].as_str()) {
+        (200, None) => Done,
+        (403, Some("forbidden")) => Forbidden,
+        (404, Some("closed")) => Closed,
+        other => panic!("{other:?}: {v}"),
+    }
+}
+
+fn of_call(v: &Value) -> Got {
+    // A board one does not see is told of in the words for a node there is
+    // not (05 §16 rule 2): the two are not to be told apart.
+    let gone = v["message"]
+        .as_str()
+        .is_some_and(|m| m.ends_with("does not exist or is in the trash"));
+    match (v["type"].as_str(), v["code"].as_str()) {
+        (Some("error"), Some("forbidden")) => Forbidden,
+        (Some("error"), Some("closed")) => Closed,
+        (Some("error"), None) if gone => Closed,
+        (Some("error"), _) => panic!("{v}"),
+        _ => Done,
+    }
+}
+
+/// A workspace of Ann's with a note, a board of hers and a board of Eve's.
+struct Scene {
+    s: Server,
+    ann: Person,
+    /// Whose roles are tried.
+    bob: Person,
+    space: String,
+    root: String,
+    note: String,
+    board: String,
+}
+
+impl Scene {
+    async fn new() -> Self {
+        let s = Server::start().await;
+        // The administrator is someone else: a role of the server's gives
+        // none in a workspace.
+        s.admin("root").await;
+        let ann = s.register("ann").await;
+        let bob = s.register("bob").await;
+        let space = ann.new_space(&s, "Дело").await;
+        let mut w = ann.window(&s, &space).await;
+        let root = w.root().await;
+        let note = w.make(&root, "note", "Заметка").await;
+        let board = w.make(&root, "board", "План").await;
+        w.draw(&board, "first").await;
+        Self {
+            s,
+            ann,
+            bob,
+            space,
+            root,
+            note,
+            board,
+        }
+    }
+
+    /// Bob's roles: in the workspace, on the board.
+    async fn give(&self, space: Option<&str>, board: Option<&str>) {
+        let (ws, bob) = (&self.space, &self.bob.id);
+        for (path, role) in [
+            (format!("/spaces/{ws}/members/{bob}"), space),
+            (
+                format!("/spaces/{ws}/boards/{}/people/{bob}", self.board),
+                board,
+            ),
+        ] {
+            let method = if role.is_some() { "PUT" } else { "DELETE" };
+            let body = role.map(|r| json!({ "role": r }));
+            self.ann.done(&self.s, method, &path, body).await;
+        }
+    }
+
+    /// Bob's window with the workspace open; none — it is closed to him.
+    async fn window(&self) -> Option<Window> {
+        let mut w = Window::connect(&self.s, Some(&self.bob.token), None)
+            .await
+            .expect("connected");
+        let opened = w.open(&self.space).await;
+        match opened["error"].as_str() {
+            None => Some(w),
+            Some("closed") => None,
+            Some(e) => panic!("{e}"),
+        }
+    }
+
+    async fn call(&self, req: Value) -> Got {
+        // Asked even when the workspace did not open: a client of someone
+        // else's may.
+        let mut w = Window::connect(&self.s, Some(&self.bob.token), None)
+            .await
+            .expect("connected");
+        w.open(&self.space).await;
+        of_call(&w.call(req).await)
+    }
+
+    async fn http(&self, method: &str, path: &str, body: Option<Value>) -> Got {
+        let path = format!("/spaces/{}{path}", self.space);
+        of_http(self.bob.ask(&self.s, method, &path, body).await)
+    }
+
+    fn apply(&self, op: Value) -> Value {
+        json!({ "call": "apply", "ops": [op], "label": { "key": "t" } })
+    }
+}
+
+const SPACE: [Option<&str>; 3] = [None, Some("viewer"), Some("editor")];
+const BOARD: [Option<&str>; 4] = [None, Some("viewer"), Some("commenter"), Some("editor")];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_in_the_workspace_is_a_role_in_what_has_no_owner() {
+    let c = Scene::new().await;
+    let (root, note) = (&c.root, &c.note);
+    let doc = json!({ "call": "openDoc", "doc": format!("content/{note}") });
+    let rename = c.apply(json!({ "op": "rename", "id": note, "name": "Заметка" }));
+    let own = c.bob.id.clone();
+    for (space, [see, edit, manage]) in [
+        (None, [Closed, Closed, Closed]),
+        (Some("viewer"), [Done, Forbidden, Forbidden]),
+        (Some("editor"), [Done, Done, Forbidden]),
+    ] {
+        c.give(space, None).await;
+        assert_eq!(c.window().await.is_some(), see == Done, "{space:?}");
+        // To see.
+        for req in [
+            json!({ "call": "view", "net": root }),
+            json!({ "call": "node", "id": note }),
+            json!({ "call": "tree" }),
+            json!({ "call": "journal" }),
+            json!({ "call": "trash" }),
+            json!({ "call": "people" }),
+            json!({ "call": "purgeTrash", "dry": true }),
+            doc.clone(),
+        ] {
+            assert_eq!(c.call(req.clone()).await, see, "{space:?} {req}");
+        }
+        for path in ["", "/access"] {
+            assert_eq!(c.http("GET", path, None).await, see, "{space:?} {path}");
+        }
+        // To edit.
+        let make = c.apply(json!({
+            "op": "createNode", "kind": "note", "name": "Ещё", "net": root, "x": 1, "y": 1,
+        }));
+        for req in [rename.clone(), make, json!({ "call": "undo" })] {
+            assert_eq!(c.call(req.clone()).await, edit, "{space:?} {req}");
+        }
+        // To manage: its people, its name, its end.
+        let role = |r: &str| Some(json!({ "role": r }));
+        for (method, path, body) in [
+            ("PUT", format!("/members/{own}"), role("editor")),
+            ("PUT", "/everyone".to_owned(), role("editor")),
+            ("POST", "/owner".to_owned(), Some(json!({ "account": own }))),
+            ("PATCH", String::new(), Some(json!({ "name": "Моё" }))),
+            ("DELETE", String::new(), None),
+        ] {
+            let got = c.http(method, &path, body).await;
+            assert_eq!(got, manage, "{space:?} {method} {path}");
+        }
+        let purge = json!({ "call": "purgeTrash", "dry": false });
+        assert_eq!(c.call(purge).await, manage, "{space:?}");
+    }
+    // Nothing of what was refused was done.
+    let access = c
+        .ann
+        .get(&c.s, &format!("/spaces/{}/access", c.space))
+        .await;
+    assert_eq!(access["owner"]["login"], "ann");
+    assert_eq!(access["everyone"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_on_a_board_is_one_on_the_board_alone() {
+    let c = Scene::new().await;
+    let (board, note) = (&c.board, &c.note);
+    let doc = format!("content/{board}");
+    for space in SPACE {
+        for role in BOARD {
+            c.give(space, role).await;
+            let at = format!("{space:?} {role:?}");
+            // To look: anyone let in, whatever they are around it. Not let
+            // in — it is not there, for an editor of the workspace too.
+            let see = if role.is_some() { Done } else { Closed };
+            for req in [
+                json!({ "call": "openDoc", "doc": doc }),
+                json!({ "call": "node", "id": board }),
+            ] {
+                assert_eq!(c.call(req.clone()).await, see, "{at} {req}");
+            }
+            let access = c
+                .http("GET", &format!("/boards/{board}/access"), None)
+                .await;
+            assert_eq!(access, see, "{at}");
+            // To draw and to rename: its editors.
+            let edit = match role {
+                Some("editor") => Done,
+                Some(_) => Forbidden,
+                None => Closed,
+            };
+            let mut w = Window::connect(&c.s, Some(&c.bob.token), None)
+                .await
+                .expect("connected");
+            w.open(&c.space).await;
+            let drawn = w.draw(board, &format!("by bob {at}")).await;
+            // A viewer of the workspace edits nothing in it: told so at once,
+            // before what it is about.
+            let told = |got: Got| match (got, space, role) {
+                (Closed, Some("viewer"), None) => Forbidden,
+                _ => got,
+            };
+            assert_eq!(of_call(&drawn), told(edit), "{at}: {drawn}");
+            let rename = c.apply(json!({ "op": "rename", "id": board, "name": "План" }));
+            assert_eq!(c.call(rename).await, told(edit), "{at}");
+            // To say who sees it: its owner, and nobody else.
+            let share = match role {
+                Some(_) => Forbidden,
+                None => Closed,
+            };
+            for (method, path, body) in [
+                (
+                    "PUT",
+                    format!("people/{}", c.ann.id),
+                    json!({ "role": "viewer" }),
+                ),
+                ("PUT", "everyone".to_owned(), json!({ "role": "viewer" })),
+                ("PUT", "link".to_owned(), json!({ "role": "viewer" })),
+                ("POST", "link".to_owned(), Value::Null),
+                ("POST", "owner".to_owned(), json!({ "account": c.bob.id })),
+            ] {
+                let path = format!("/boards/{board}/{path}");
+                let got = c.http(method, &path, Some(body)).await;
+                assert_eq!(got, share, "{at} {method} {path}");
+            }
+            // The role on the board is none around it.
+            let listed = c.bob.get(&c.s, "/boards").await["boards"][0].clone();
+            let around = space.and(role).map(|_| "Дело");
+            assert_eq!(listed["spaceName"].as_str(), around, "{at}: {listed}");
+            if space.is_none() {
+                for req in [
+                    json!({ "call": "tree" }),
+                    json!({ "call": "view", "net": c.root }),
+                    json!({ "call": "journal" }),
+                ] {
+                    assert_eq!(c.call(req.clone()).await, Closed, "{at} {req}");
+                }
+                let near = json!({ "call": "openDoc", "doc": format!("content/{note}") });
+                assert_eq!(c.call(near).await, Closed, "{at}");
+                assert_eq!(c.http("GET", "/access", None).await, Closed, "{at}");
+            }
+        }
+    }
+    // Only what an editor drew is there.
+    let mut w = c.ann.window(&c.s, &c.space).await;
+    let drawn = w.drawn(board).await.expect("hers");
+    assert_eq!(drawn.len(), 1 + SPACE.len(), "{drawn:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_of_ones_own_is_ones_own_whatever_ones_role() {
+    let c = Scene::new().await;
+    c.give(Some("editor"), None).await;
+    let mut bob = c.bob.window(&c.s, &c.space).await;
+    let mine = bob.make(&c.root, "board", "Мой план").await;
+    // Not for the workspace's owner, nor the server's administrator.
+    let mut ann = c.ann.window(&c.s, &c.space).await;
+    assert_eq!(ann.names(&c.root).await, ["Заметка", "План"]);
+    assert_eq!(ann.drawn(&mine).await.map_err(|e| of_call(&e)), Err(Closed));
+    let share = format!("/spaces/{}/boards/{mine}/everyone", c.space);
+    let role = || Some(json!({ "role": "editor" }));
+    let hers = c.ann.ask(&c.s, "PUT", &share, role()).await;
+    assert_eq!(of_http(hers), Closed);
+    // Out of the workspace, he keeps his board: his list opens it.
+    c.give(None, None).await;
+    let boards = c.bob.get(&c.s, "/boards").await;
+    assert_eq!(boards["boards"][0]["name"], "Мой план", "{boards}");
+    assert_eq!(boards["boards"][0]["role"], "owner");
+    let mut bob = c.bob.window(&c.s, &c.space).await;
+    assert_eq!(of_call(&bob.draw(&mine, "still").await), Done);
+    c.bob.done(&c.s, "PUT", &share, role()).await;
+    assert_eq!(ann.names(&c.root).await, ["Заметка", "Мой план", "План"]);
+    assert_eq!(ann.drawn(&mine).await, Ok(vec!["still".to_owned()]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_of_anothers_is_the_owners_to_revert() {
+    let c = Scene::new().await;
+    c.give(Some("editor"), None).await;
+    let mut bob = c.bob.window(&c.s, &c.space).await;
+    let mut ann = c.ann.window(&c.s, &c.space).await;
+    let rename = |name: &str| json!([{ "op": "rename", "id": c.note, "name": name }]);
+    let hers = ann.apply(rename("Анна")).await["changeset"].clone();
+    let revert = |id: &Value| json!({ "call": "revertChangeset", "id": id });
+    assert_eq!(of_call(&bob.call(revert(&hers)).await), Forbidden);
+    let his = bob.apply(rename("Боб")).await["changeset"].clone();
+    assert_eq!(of_call(&bob.call(revert(&his)).await), Done);
+    assert_eq!(ann.names(&c.root).await, ["Анна", "План"]);
+    let his = bob.apply(rename("Боб")).await["changeset"].clone();
+    assert_eq!(of_call(&ann.call(revert(&his)).await), Done);
+    assert_eq!(ann.names(&c.root).await, ["Анна", "План"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_to_all_on_the_server_is_open_to_every_account() {
+    let c = Scene::new().await;
+    let path = format!("/spaces/{}/boards/{}/everyone", c.space, c.board);
+    let set = |role: Value| Some(json!({ "role": role }));
+    c.ann
+        .done(&c.s, "PUT", &path, set("commenter".into()))
+        .await;
+    // Not in the workspace, Bob finds the board in his list.
+    let boards = c.bob.get(&c.s, "/boards").await;
+    let b = &boards["boards"][0];
+    assert_eq!(
+        [&b["name"], &b["role"], &b["via"], &b["owner"]["login"]],
+        ["План", "commenter", "everyone", "ann"]
+    );
+    // Of two roles the greater (05 §16 rule 3).
+    c.give(None, Some("editor")).await;
+    let b = c.bob.get(&c.s, "/boards").await["boards"][0].clone();
+    assert_eq!([&b["role"], &b["via"]], ["editor", "person"]);
+    c.give(None, Some("viewer")).await;
+    let b = c.bob.get(&c.s, "/boards").await["boards"][0].clone();
+    assert_eq!([&b["role"], &b["via"]], ["commenter", "everyone"]);
+    c.ann.done(&c.s, "PUT", &path, set(Value::Null)).await;
+    let b = c.bob.get(&c.s, "/boards").await["boards"][0].clone();
+    assert_eq!([&b["role"], &b["via"]], ["viewer", "person"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_lets_in_whoever_has_it_till_it_is_replaced() {
+    let c = Scene::new().await;
+    let path = format!("/spaces/{}/boards/{}/link", c.space, c.board);
+    let set = |role: Value| Some(json!({ "role": role }));
+    let on = c.ann.done(&c.s, "PUT", &path, set("editor".into())).await;
+    let token = on["token"].as_str().expect("a link").to_owned();
+    let link = format!("/links/{token}");
+    // Known, it is not yet used: the board is not in Bob's list till he comes.
+    let what = c.bob.get(&c.s, &link).await;
+    assert_eq!([&what["name"], &what["role"]], ["План", "editor"]);
+    assert_eq!(c.bob.get(&c.s, "/boards").await["boards"], json!([]));
+    let came = c.bob.done(&c.s, "POST", &link, None).await;
+    assert_eq!([&came["role"], &came["via"]], ["editor", "link"]);
+    let mut bob = c.bob.window(&c.s, &c.space).await;
+    assert_eq!(of_call(&bob.draw(&c.board, "by the link").await), Done);
+    // He is told who is let in, not the link itself: that is hers to give.
+    let access = format!("/spaces/{}/boards/{}/access", c.space, c.board);
+    assert_eq!(c.bob.get(&c.s, &access).await["link"]["token"], Value::Null);
+    assert_eq!(
+        c.ann.get(&c.s, &access).await["link"]["token"],
+        token.as_str()
+    );
+
+    // With no account one looks, and only looks, at this board.
+    let mut guest = Window::connect(&c.s, None, Some(&token)).await.expect("in");
+    assert_eq!(guest.welcome["me"], Value::Null);
+    let opened = guest.open(&c.space).await;
+    assert_eq!(opened["role"], Value::Null);
+    assert_eq!(opened["boards"], json!({ (c.board.clone()): "viewer" }));
+    let seen = guest.drawn(&c.board).await.expect("open");
+    assert!(seen.contains(&"by the link".to_owned()), "{seen:?}");
+    assert_eq!(of_call(&guest.draw(&c.board, "guest").await), Forbidden);
+    let near = json!({ "call": "tree" });
+    assert_eq!(of_call(&guest.call(near).await), Closed);
+    assert_eq!(c.s.ask("GET", &link, None).await.1["guest"], true);
+
+    // Off and on again it is the same link; a new one lets the old in no more.
+    c.ann.done(&c.s, "PUT", &path, set(Value::Null)).await;
+    assert_eq!(bob.event("access").await["boards"], json!({}));
+    assert_eq!(guest.event("access").await["boards"], json!({}));
+    assert_eq!(c.s.ask("GET", &link, None).await.0, 404);
+    let on = c.ann.done(&c.s, "PUT", &path, set("viewer".into())).await;
+    assert_eq!(on["token"], token.as_str());
+    assert_eq!(
+        c.bob.get(&c.s, "/boards").await["boards"][0]["role"],
+        "viewer"
+    );
+    let new = c.ann.done(&c.s, "POST", &path, None).await;
+    assert_ne!(new["token"], token.as_str());
+    assert_eq!(c.bob.get(&c.s, "/boards").await["boards"], json!([]));
+    assert_eq!(c.bob.ask(&c.s, "POST", &link, None).await.0, 404);
+    let old = Window::connect(&c.s, None, Some(&token)).await.err();
+    assert_eq!(old.as_deref(), Some("signed-out"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guests_are_the_administrators_to_turn_away() {
+    let s = Server::start().await;
+    let admin = s.admin("root").await;
+    let ann = s.register("ann").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let mut w = ann.window(&s, &space).await;
+    let root = w.root().await;
+    let board = w.make(&root, "board", "План").await;
+    let path = format!("/spaces/{space}/boards/{board}/link");
+    let role = Some(json!({ "role": "viewer" }));
+    let on = ann.done(&s, "PUT", &path, role).await;
+    let token = on["token"].as_str().expect("a link");
+    let mut guest = Window::connect(&s, None, Some(token)).await.expect("in");
+    guest.open(&space).await;
+    let off = Some(json!({ "guests": false }));
+    admin.done(&s, "PUT", "/admin/settings", off).await;
+    // The one who was looking is out at once.
+    assert_eq!(guest.event("access").await["boards"], json!({}));
+    assert_eq!(
+        guest.drawn(&board).await.map_err(|e| of_call(&e)),
+        Err(Closed)
+    );
+    let refused = Window::connect(&s, None, Some(token)).await.err();
+    assert_eq!(refused.as_deref(), Some("signed-out"));
+    // The link asks them to sign in; with an account it opens as before.
+    let link = format!("/links/{token}");
+    let (status, v) = s.ask("GET", &link, None).await;
+    assert_eq!((status.as_u16(), &v["error"]), (401, &json!("signed-out")));
+    let bob = s.register("bob").await;
+    assert_eq!(bob.done(&s, "POST", &link, None).await["role"], "viewer");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_leaves_ones_list_when_one_leaves_it() {
+    let c = Scene::new().await;
+    c.give(None, Some("editor")).await;
+    let people = format!("/spaces/{}/boards/{}/people", c.space, c.board);
+    let mine = format!("{people}/{}", c.bob.id);
+    c.bob.done(&c.s, "DELETE", &mine, None).await;
+    assert_eq!(c.bob.get(&c.s, "/boards").await["boards"], json!([]));
+    assert_eq!(
+        of_http(c.bob.ask(&c.s, "DELETE", &mine, None).await),
+        Closed
+    );
+    // Its owner does not leave it with nobody.
+    let hers = format!("{people}/{}", c.ann.id);
+    assert_eq!(
+        of_http(c.ann.ask(&c.s, "DELETE", &hers, None).await),
+        Forbidden
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_and_a_workspace_pass_to_another_owner() {
+    let c = Scene::new().await;
+    c.give(Some("editor"), None).await;
+    let to = |p: &Person| Some(json!({ "account": p.id }));
+    let path = format!("/spaces/{}/boards/{}/owner", c.space, c.board);
+    c.ann.done(&c.s, "POST", &path, to(&c.bob)).await;
+    // Who had it stays as an editor.
+    assert_eq!(
+        c.ann.get(&c.s, "/boards").await["boards"][0]["role"],
+        "editor"
+    );
+    assert_eq!(
+        c.bob.get(&c.s, "/boards").await["boards"][0]["role"],
+        "owner"
+    );
+    let space = format!("/spaces/{}", c.space);
+    c.ann
+        .done(&c.s, "POST", &format!("{space}/owner"), to(&c.bob))
+        .await;
+    assert_eq!(c.ann.get(&c.s, &space).await["role"], "editor");
+    assert_eq!(c.bob.get(&c.s, &space).await["role"], "owner");
+}

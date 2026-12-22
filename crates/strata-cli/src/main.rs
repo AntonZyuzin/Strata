@@ -1,10 +1,13 @@
 //! `strata` — one binary for the server, the headless core, the MCP launcher
 //! and diagnostics (15 §2.2). Subcommands arrive with their roadmap stages:
-//! for a workspace folder, `doctor` and `backup` (11 §4.1).
+//! for a workspace folder, `doctor` and `backup` (11 §4.1); the server
+//! itself, `serve`, and what is done beside it, `admin` (11 §3.4, §9).
 
+mod server;
 mod words;
 
 use clap::{Parser, Subcommand};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use strata_core::doctor::{self, Check, Verdict};
@@ -47,6 +50,51 @@ enum Command {
     Backup {
         #[command(subcommand)]
         action: Backup,
+    },
+    /// The server: accounts, shared workspaces, the web client.
+    Serve(Serve),
+    /// What is done at the server itself.
+    Admin {
+        #[command(subcommand)]
+        action: Admin,
+    },
+    /// Whether the server on this machine answers: for Docker's health check.
+    #[command(hide = true)]
+    Health {
+        #[arg(long, env = "STRATA_LISTEN", default_value = LISTEN)]
+        listen: SocketAddr,
+    },
+}
+
+const LISTEN: &str = "0.0.0.0:8080";
+const DATA: &str = "/var/lib/strata";
+
+/// How the server is started; the rest an administrator sets in the client.
+#[derive(Debug, clap::Args)]
+struct Serve {
+    /// The address and port to listen on.
+    #[arg(long, env = "STRATA_LISTEN", default_value = LISTEN)]
+    listen: SocketAddr,
+    /// The folder of accounts, workspaces and their copies.
+    #[arg(long, env = "STRATA_DATA", default_value = DATA)]
+    data: PathBuf,
+    /// The folder of the built web client; without it, the API alone.
+    #[arg(long, env = "STRATA_WEB")]
+    web: Option<PathBuf>,
+    /// A reverse proxy stands in front: trust its X-Forwarded-For and
+    /// X-Forwarded-Proto. Without a proxy anyone could write them.
+    #[arg(long, env = "STRATA_BEHIND_PROXY")]
+    behind_proxy: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum Admin {
+    /// A temporary password for an account: the way back in when the last
+    /// administrator forgot theirs.
+    ResetPassword {
+        login: String,
+        #[arg(long, env = "STRATA_DATA", default_value = DATA)]
+        data: PathBuf,
     },
 }
 
@@ -95,6 +143,11 @@ fn main() -> ExitCode {
         },
         Command::Doctor { folder, json } => return doctor(lang, &folder, json),
         Command::Backup { action } => return backup(lang, action),
+        Command::Serve(s) => return server::serve(lang, s),
+        Command::Admin {
+            action: Admin::ResetPassword { login, data },
+        } => return server::reset_password(lang, &data, &login),
+        Command::Health { listen } => return server::health(listen),
     }
     ExitCode::SUCCESS
 }

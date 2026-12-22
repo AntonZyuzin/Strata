@@ -18,8 +18,10 @@ serde.workspace = true
 serde_json.workspace = true
 strata-core.workspace = true
 strata-model.workspace = true
+strata-server.workspace = true
 # The system's language for the messages (11 §4): Russian or English.
 sys-locale = "0.3"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "signal"] }
 
 [lints]
 workspace = true

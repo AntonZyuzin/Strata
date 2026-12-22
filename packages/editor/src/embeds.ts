@@ -642,6 +642,7 @@ function fileHandlers(source: EmbedSource) {
       const files = [...(e.dataTransfer?.files ?? [])];
       if (files.length === 0) return false;
       e.preventDefault();
+      if (view.state.readOnly) return true;
       const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
       void insertFiles(view, source, files, 'drop', at, at);
       return true;
@@ -650,6 +651,7 @@ function fileHandlers(source: EmbedSource) {
       const files = [...(e.clipboardData?.files ?? [])];
       if (files.length === 0) return false;
       e.preventDefault();
+      if (view.state.readOnly) return true;
       const main = view.state.selection.main;
       void insertFiles(view, source, files, 'paste', main.from, main.to);
       return true;

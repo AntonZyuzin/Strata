@@ -19,8 +19,8 @@ export function WelcomeWindow(props: {
   onAtStart: (show: boolean) => void;
   /** «Клавиши»: the whole table. */
   onKeys: () => void;
-  /** «Импорт из Obsidian…»: a vault's folder becomes a new workspace (13 §3). */
-  onVault: () => void;
+  /** «Импорт из Obsidian…»: a vault's folder becomes a new workspace (13 §3); none on a server. */
+  onVault: (() => void) | undefined;
   onClose: () => void;
 }) {
   const { locale } = props;
@@ -62,7 +62,9 @@ export function WelcomeWindow(props: {
         </header>
         <div className="window-body welcome-body">
           <p className="welcome-text">{t(locale, 'welcome.what')}</p>
-          <p className="welcome-text">{t(locale, 'welcome.where')}</p>
+          <p className="welcome-text">
+            {t(locale, props.onVault ? 'welcome.where' : 'server.welcomeWhere')}
+          </p>
           <section className="help-group">
             <h2 className="ins-heading">{steps}</h2>
             <dl className="help-rows">
@@ -87,14 +89,16 @@ export function WelcomeWindow(props: {
             <span>{t(locale, 'welcome.atStart')}</span>
           </label>
           <div className="dialog-actions welcome-actions">
-            <button
-              type="button"
-              className="welcome-vault"
-              title={t(locale, 'home.vaultHint')}
-              onClick={props.onVault}
-            >
-              {t(locale, 'home.vault')}
-            </button>
+            {props.onVault ? (
+              <button
+                type="button"
+                className="welcome-vault"
+                title={t(locale, 'home.vaultHint')}
+                onClick={props.onVault}
+              >
+                {t(locale, 'home.vault')}
+              </button>
+            ) : null}
             <button type="button" onClick={props.onKeys}>
               {t(locale, 'welcome.keys')}
             </button>

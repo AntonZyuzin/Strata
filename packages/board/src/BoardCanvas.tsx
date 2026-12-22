@@ -7,6 +7,7 @@ import {
   Excalidraw,
   FONT_FAMILY,
   newElementWith,
+  sceneCoordsToViewportCoords,
   viewportCoordsToSceneCoords,
 } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -29,6 +30,7 @@ import {
   writeFiles,
   writeLocal,
 } from './binding';
+import { contentId } from './digest';
 import type { BoardTool } from './tools';
 import { createWidget, parseWidgetLink, type WidgetKind, widgetKind } from './widgets';
 
@@ -57,12 +59,6 @@ function dataUrl(file: Blob): Promise<string> {
     r.onerror = () => fail(r.error);
     r.readAsDataURL(file);
   });
-}
-
-/** A file's id by its content: the same picture twice is one file (10 §11). */
-async function contentId(file: Blob): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
-  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** A new widget's size in scene units (ADR-0006 item 4). */
@@ -135,6 +131,16 @@ export interface BoardHandle {
    * the next text's colour, selected; one step of the scene's undo.
    */
   insertText(text: string, at?: PagePoint): void;
+  /** Where scene point (x, y) is on the page now: a comment's pin (06 §20). */
+  toPage(x: number, y: number): PagePoint;
+  /** The scene point under page point `at`. */
+  toScene(at: PagePoint): { x: number; y: number };
+  /** The topmost element under page point `at`; null — the bare board. */
+  itemAt(at: PagePoint): string | null;
+  /** Where an element stands, erased ones too: a pin on it stays where it was last. */
+  itemPlace(id: string): { x: number; y: number } | null;
+  /** The camera moved, or something on the scene did. */
+  follow(turn: () => void): () => void;
 }
 
 /** A point of the page, CSS px. */
@@ -153,6 +159,8 @@ function centreOf(st: AppState, at?: PagePoint): { x: number; y: number } {
 export function BoardCanvas(props: {
   doc: LoroDoc;
   tool: BoardTool;
+  /** To look at only (05 §16): moved about and zoomed, nothing chosen or changed. */
+  viewOnly?: boolean | undefined;
   /** The scene changed locally (for saving). */
   onChange?: () => void;
   /** The board is ready: its handle. */
@@ -226,6 +234,7 @@ export function BoardCanvas(props: {
   return (
     <Excalidraw
       ui={false}
+      viewModeEnabled={props.viewOnly === true}
       theme="light"
       handleKeyboardGlobally={false}
       initialData={initial}
@@ -373,6 +382,39 @@ export function BoardCanvas(props: {
             );
           },
           files: () => Object.keys(a.getFiles()),
+          toPage: (x, y) => {
+            const p = sceneCoordsToViewportCoords({ sceneX: x, sceneY: y }, a.getAppState());
+            return { x: p.x, y: p.y };
+          },
+          toScene: (at) =>
+            viewportCoordsToSceneCoords({ clientX: at.x, clientY: at.y }, a.getAppState()),
+          itemAt: (at) => {
+            const p = viewportCoordsToSceneCoords(
+              { clientX: at.x, clientY: at.y },
+              a.getAppState(),
+            );
+            const hit = a.getSceneElements().findLast((e) => {
+              // The point turned back into the element's own frame.
+              const cx = e.x + e.width / 2;
+              const cy = e.y + e.height / 2;
+              const cos = Math.cos(-e.angle);
+              const sin = Math.sin(-e.angle);
+              const x = cx + (p.x - cx) * cos - (p.y - cy) * sin;
+              const y = cy + (p.x - cx) * sin + (p.y - cy) * cos;
+              return x >= e.x && x <= e.x + e.width && y >= e.y && y <= e.y + e.height;
+            });
+            return hit?.id ?? null;
+          },
+          itemPlace: (id) => {
+            const e = a.getSceneElementsIncludingDeleted().find((x) => x.id === id);
+            return e ? { x: e.x, y: e.y } : null;
+          },
+          follow: (turn) => {
+            const off = [a.onScrollChange(turn), a.onChange(turn)];
+            return () => {
+              for (const f of off) f();
+            };
+          },
           view: (x, y, zoom, gesture = false) => {
             const st = a.getAppState();
             // Excalidraw: screen = (scene + scroll) × zoom.
@@ -395,7 +437,7 @@ export function BoardCanvas(props: {
         if (handle.current) props.onLoaded?.(handle.current);
       }}
       // Before the scene is in, a paste is the window's, kept for `onLoaded` (06 §13.1).
-      onPaste={() => loaded.current}
+      onPaste={() => loaded.current && !props.viewOnly}
       activeTool={{ type: tool }}
       onChange={(_elements, _state, files) => {
         const fresh = Object.values(files).filter((f) => !stored.current.has(f.id));

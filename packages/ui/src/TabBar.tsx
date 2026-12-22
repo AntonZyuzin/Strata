@@ -13,6 +13,8 @@ import { Icon, type IconName } from './icons/Icon';
 export interface Tab {
   id: string;
   name: string;
+  /** A workspace's folder, unless told otherwise: a board of a server on its own. */
+  icon?: IconName;
 }
 
 /** A 1-bit glyph of 07 §6.2 in the current text colour. */
@@ -61,12 +63,14 @@ export function TabBar(props: {
   /** The open workspace; null on the home screen. */
   active: string | null;
   onHome: () => void;
-  onImport: () => void;
+  /** Absent for one who may not make workspaces on a server. */
+  onImport: (() => void) | undefined;
   /** Absent on the home screen: there a card exports itself. */
   onExport: (() => void) | undefined;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
-  onNew: () => void;
+  /** «+»; absent for one who may not make workspaces on a server. */
+  onNew: (() => void) | undefined;
   /**
    * Undo and redo of the open workspace, back and forward over its places
    * (09 §6.1), its star map; absent on the home screen.
@@ -89,6 +93,8 @@ export function TabBar(props: {
   /** «Настройки» (✅ Q-06-23): the gear's window is open. */
   settings: boolean;
   onSettings: () => void;
+  /** Before the gear: who is signed in on a server. */
+  end?: ReactNode;
 }) {
   const { settings } = props;
   const { locale, active } = props;
@@ -106,7 +112,12 @@ export function TabBar(props: {
         <span aria-hidden="true">{t(locale, 'app.title')}</span>
       </button>
       <div className="tabbar-tools">
-        <IconButton icon="import" label={t(locale, 'home.importHint')} onClick={props.onImport} />
+        <IconButton
+          icon="import"
+          label={t(locale, 'home.importHint')}
+          disabled={!props.onImport}
+          onClick={() => props.onImport?.()}
+        />
         <IconButton
           icon="export"
           label={t(locale, 'home.exportHint')}
@@ -160,7 +171,7 @@ export function TabBar(props: {
               title={tab.name}
               onClick={() => props.onSelect(tab.id)}
             >
-              <Icon name="network" />
+              <Icon name={tab.icon ?? 'network'} />
               <span className="tab-label">{tab.name}</span>
             </button>
             <IconButton
@@ -171,13 +182,16 @@ export function TabBar(props: {
             />
           </div>
         ))}
-        <IconButton
-          icon="plus"
-          className="tab-new"
-          label={t(locale, 'home.new')}
-          onClick={props.onNew}
-        />
+        {props.onNew ? (
+          <IconButton
+            icon="plus"
+            className="tab-new"
+            label={t(locale, 'home.new')}
+            onClick={props.onNew}
+          />
+        ) : null}
       </div>
+      {props.end}
       <IconButton
         icon="settings"
         className="tabbar-settings"

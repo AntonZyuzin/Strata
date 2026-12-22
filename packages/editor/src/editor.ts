@@ -44,6 +44,8 @@ export interface NoteEditorOptions {
    * editor would, one step of undo.
    */
   paste?: string | undefined;
+  /** To read only (05 §16): the text is selected and copied, others' edits still come in. */
+  readOnly?: boolean | undefined;
 }
 
 /** Fonts and colours from the tokens (07 §3.2: Golos Text for text, JetBrains Mono for code). */
@@ -176,6 +178,12 @@ export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
   const undoManager = new UndoManager(o.doc, { maxUndoSteps: 100, mergeInterval: 1000 });
   const extensions = noteExtensions(o.doc, undoManager, o.embeds);
   if (o.placeholder) extensions.push(placeholder(o.placeholder));
+  if (o.readOnly) {
+    extensions.push(
+      EditorState.readOnly.of(true),
+      EditorView.contentAttributes.of({ 'aria-readonly': 'true' }),
+    );
+  }
   if (o.onChange) {
     const cb = o.onChange;
     extensions.push(
@@ -194,7 +202,7 @@ export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
   const paste = o.paste;
   void Promise.resolve().then(() => {
     view.dispatch({});
-    if (paste) {
+    if (paste && !o.readOnly) {
       view.dispatch(view.state.replaceSelection(paste), {
         userEvent: 'input.paste',
         scrollIntoView: true,

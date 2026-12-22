@@ -1,0 +1,829 @@
+/* A server's workspaces (11, ADR-0018): the door, the home, «Поделиться»,
+   the administrator's window. The Chrome's tokens and pixel units (07 §2);
+   widths in ch, one-line values with an ellipsis, so nothing moves between
+   the languages. */
+
+/* --- shared parts */
+
+.srv-text {
+  margin: 0;
+}
+
+.srv-quiet {
+  color: var(--st-color-text-muted);
+}
+
+.srv-cell {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-selectable {
+  user-select: text;
+}
+
+.srv-number {
+  text-align: right;
+  color: var(--st-color-text-muted);
+}
+
+.srv-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+}
+
+.srv-field {
+  display: grid;
+  gap: calc(2 * var(--u));
+}
+
+.srv-label {
+  color: var(--st-color-text-muted);
+}
+
+.srv-field .field,
+.srv-password .field {
+  width: 100%;
+  min-height: calc(28 * var(--u));
+}
+
+.srv-password {
+  position: relative;
+  display: block;
+}
+
+.srv-password .field {
+  padding-right: calc(28 * var(--u));
+}
+
+/* The eye inside the field, at its right. */
+.srv-eye {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: calc(28 * var(--u));
+  min-height: 0;
+  padding: 0;
+  color: var(--st-color-text-muted);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.srv-eye:hover:not(:disabled),
+.srv-eye[aria-pressed="true"] {
+  color: var(--st-color-text);
+  background: transparent;
+}
+
+.srv-eye:active:not(:disabled) {
+  padding: 0;
+  box-shadow: none;
+}
+
+/* What went wrong, or what was done: one line kept for either. */
+.srv-failure,
+.srv-said {
+  min-height: var(--st-font-ui-line);
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-failure {
+  color: var(--st-color-attention);
+}
+
+.srv-said {
+  color: var(--st-color-text-muted);
+}
+
+.srv-confirm .srv-text {
+  margin-bottom: calc(4 * var(--u));
+}
+
+/* A person: the first letter on their colour, a square as everything here. */
+.srv-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  color: var(--st-color-selection-fg);
+  background: var(--person);
+  border: var(--u) solid var(--st-color-frame);
+  line-height: 1;
+}
+
+.srv-person-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-person-login,
+.srv-you {
+  color: var(--st-color-text-muted);
+}
+
+.srv-person-login {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-more.icon-button {
+  flex: none;
+}
+
+/* --- the door (SignWindow) */
+
+.srv-door {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: calc(8 * var(--u));
+  background: radial-gradient(ellipse at 50% 40%, #232326 0%, var(--st-color-bg) 70%);
+}
+
+/* One height for signing in and registering: the switch stays where it was. */
+.window.srv-sign {
+  display: flex;
+  flex-direction: column;
+  width: min(44ch, calc(100vw - 32px));
+  min-height: calc(330 * var(--u));
+}
+
+.srv-sign .window-body {
+  flex: 1 1 auto;
+  padding: calc(12 * var(--u));
+}
+
+.segmented.srv-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.srv-switch label {
+  min-height: calc(28 * var(--u));
+}
+
+.srv-send {
+  min-height: calc(32 * var(--u));
+}
+
+.srv-plain {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  margin: 0;
+  padding: calc(4 * var(--u)) calc(12 * var(--u));
+  color: var(--st-color-text-muted);
+  border-top: var(--u) solid var(--st-color-frame);
+}
+
+.srv-plain .kind-icon {
+  flex: none;
+  color: var(--st-color-attention);
+}
+
+/* --- the bar: who one is, the line to the server */
+
+.srv-account {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-end;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  max-width: 24ch;
+  margin: 0 0 calc(2 * var(--u)) auto;
+  padding: 0 calc(4 * var(--u));
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.srv-account:hover:not(:disabled),
+.srv-account[aria-expanded="true"] {
+  background: var(--st-color-surface-raised);
+  border-color: var(--st-color-frame);
+}
+
+.srv-account:active:not(:disabled) {
+  padding-top: 0;
+}
+
+.srv-account .srv-avatar {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+}
+
+.srv-account-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-offline {
+  display: flex;
+  flex: none;
+  gap: calc(8 * var(--u));
+  margin: 0;
+  padding: calc(2 * var(--u)) calc(8 * var(--u));
+  color: var(--st-color-selection-fg);
+  background: var(--st-color-attention);
+  border-bottom: var(--u) solid var(--st-color-frame);
+}
+
+.srv-offline-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-offline b {
+  flex: none;
+  font-weight: inherit;
+}
+
+/* A guest's bar: the logo, the board's name, the way in. */
+.tabbar.srv-guest-bar {
+  align-items: center;
+}
+
+.srv-guest-bar .tabbar-logo {
+  align-self: center;
+  margin: 0;
+}
+
+.srv-guest-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: inherit;
+}
+
+.srv-guest-note {
+  flex: none;
+  color: var(--st-color-text-muted);
+}
+
+.srv-guest-in {
+  flex: none;
+}
+
+/* --- the home */
+
+.srv-home {
+  overflow: auto;
+  padding: calc(14 * var(--u)) calc(16 * var(--u)) calc(24 * var(--u));
+}
+
+.srv-group + .srv-group {
+  margin-top: calc(24 * var(--u));
+}
+
+.srv-group-top {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  margin-bottom: calc(10 * var(--u));
+}
+
+/* The boards in one grid: a row's columns stand under the heading's. */
+.srv-boards {
+  max-width: 130ch;
+}
+
+.srv-boards ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.srv-board-line {
+  display: grid;
+  grid-template-columns:
+    calc(16 * var(--u)) minmax(12ch, 3fr) minmax(8ch, 1.4fr) 17ch minmax(8ch, 1.6fr)
+    17ch;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  padding: 0 calc(6 * var(--u));
+}
+
+.srv-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16ch var(--st-size-control);
+  align-items: center;
+  gap: calc(4 * var(--u));
+  border-top: var(--u) solid var(--st-color-divider);
+}
+
+.srv-board:last-child {
+  border-bottom: var(--u) solid var(--st-color-divider);
+}
+
+.srv-board.srv-board-head {
+  padding-bottom: calc(4 * var(--u));
+  color: var(--st-color-text-muted);
+  border: 0;
+}
+
+.srv-board-open {
+  min-height: calc(32 * var(--u));
+  text-align: left;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.srv-board-open:active:not(:disabled) {
+  padding-top: 0;
+  box-shadow: none;
+}
+
+.srv-board:hover .srv-board-open:not(:disabled) {
+  background: var(--st-color-surface);
+}
+
+.srv-board-open:disabled {
+  color: var(--st-color-text);
+  background: transparent;
+}
+
+.srv-board-share {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A narrow window keeps the name, whose it is and what one may. */
+@media (max-width: 900px) {
+  .srv-board-line {
+    grid-template-columns: calc(16 * var(--u)) minmax(10ch, 3fr) minmax(8ch, 1.4fr) 17ch;
+  }
+
+  .srv-board-line > :nth-child(n + 5) {
+    display: none;
+  }
+}
+
+/* --- a board on its own */
+
+.srv-board-screen,
+.srv-notice {
+  position: absolute;
+  inset: 0;
+}
+
+.srv-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(8 * var(--u));
+  padding: calc(8 * var(--u));
+  background: var(--st-color-bg);
+}
+
+.srv-notice .home-group {
+  max-width: 100%;
+}
+
+.srv-board-screen .board-window.is-alone {
+  inset: 0;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.srv-board-screen .board-window.is-alone:focus-visible {
+  outline: none;
+}
+
+.srv-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
+  border-bottom: var(--u) solid var(--st-color-frame);
+}
+
+.srv-refusal {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--st-color-attention);
+}
+
+/* What one may here, said where the tools would be. */
+.srv-role-note {
+  flex: none;
+  align-self: center;
+  padding: 0 calc(4 * var(--u));
+  white-space: nowrap;
+}
+
+.srv-strip .srv-role-note {
+  color: var(--st-color-text-muted);
+}
+
+/* On a window's plate: a button of the plate's own colours, inverse under the pointer. */
+.window-title .srv-share {
+  flex: none;
+  margin-right: calc(4 * var(--u));
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+  box-shadow: none;
+}
+
+.window-title .srv-share:hover:not(:disabled) {
+  color: var(--st-color-title-bg);
+  background: var(--st-color-title-fg);
+}
+
+.window-title .srv-share:active:not(:disabled) {
+  padding-top: 0;
+}
+
+/* --- choosing a person */
+
+.srv-picker {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.srv-picker .field {
+  width: 100%;
+}
+
+.srv-people {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + var(--u));
+  right: 0;
+  left: 0;
+  max-height: calc(8 * var(--st-size-row) + 2 * var(--u));
+  margin: 0;
+  padding: var(--u) 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--st-color-surface-raised);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-menu);
+}
+
+.srv-person {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: calc(4 * var(--u));
+  min-height: var(--st-size-row);
+  padding: 0 calc(4 * var(--u));
+  cursor: pointer;
+}
+
+.srv-person.is-current {
+  color: var(--st-color-selection-fg);
+  background: var(--st-color-selection-bg);
+}
+
+.srv-person.is-current .srv-person-login {
+  color: inherit;
+}
+
+.srv-people-none {
+  margin: 0;
+  padding: calc(3 * var(--u)) calc(4 * var(--u));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--st-color-text-muted);
+}
+
+/* --- «Поделиться», «Участники» */
+
+.dialog.srv-access {
+  width: min(68ch, calc(100vw - 32px));
+}
+
+.srv-access-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+}
+
+.srv-invite {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+}
+
+.srv-role.field {
+  flex: none;
+  width: 19ch;
+}
+
+.srv-access-list {
+  display: grid;
+  gap: calc(2 * var(--u));
+  min-height: calc(3 * var(--st-size-row) + 4 * var(--u));
+  max-height: calc(8 * var(--st-size-row));
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  align-content: start;
+  list-style: none;
+}
+
+.srv-access-row {
+  display: grid;
+  grid-template-columns: calc(20 * var(--u)) minmax(0, 1fr) minmax(0, 14ch) 19ch;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-height: var(--st-size-row);
+}
+
+.srv-access-all .srv-access-row {
+  grid-template-columns: calc(20 * var(--u)) minmax(0, 1fr) 19ch;
+}
+
+.srv-access-icon {
+  display: grid;
+  place-items: center;
+}
+
+.srv-access-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.srv-role-fixed {
+  padding-left: calc(4 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+.srv-access-all {
+  display: grid;
+  gap: calc(2 * var(--u));
+  padding-top: calc(8 * var(--u));
+  border-top: var(--u) solid var(--st-color-divider);
+}
+
+.srv-address.field {
+  width: 100%;
+}
+
+.dialog-actions.srv-access-actions {
+  margin-top: 0;
+}
+
+.srv-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  margin-right: auto;
+}
+
+/* --- the profile */
+
+.dialog.srv-profile {
+  width: min(48ch, calc(100vw - 32px));
+}
+
+.srv-row {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(4 * var(--u));
+  min-width: 0;
+}
+
+.srv-row > .srv-field,
+.srv-row > .field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.srv-row > button {
+  flex: none;
+  min-height: calc(28 * var(--u));
+}
+
+.srv-profile .divider {
+  margin: calc(2 * var(--u)) 0;
+}
+
+.srv-left {
+  margin-right: auto;
+}
+
+/* --- the administrator's window */
+
+.dialog.srv-admin {
+  display: flex;
+  flex-direction: column;
+  width: min(104ch, calc(100vw - 32px));
+  height: min(calc(420 * var(--u)), calc(100vh - 32px));
+}
+
+.dialog.srv-choose {
+  width: min(56ch, calc(100vw - 32px));
+}
+
+.srv-tabs {
+  display: flex;
+  flex: none;
+  gap: calc(2 * var(--u));
+  padding: calc(8 * var(--u)) calc(8 * var(--u)) 0;
+  border-bottom: var(--u) solid var(--st-color-frame);
+}
+
+.srv-tabs [role="tab"] {
+  min-width: 14ch;
+  margin-bottom: calc(-1 * var(--u));
+  color: var(--st-color-text-muted);
+  background: var(--st-color-surface);
+  box-shadow: none;
+}
+
+.srv-tabs [role="tab"]:active:not(:disabled) {
+  padding-top: 0;
+}
+
+.srv-tabs [aria-selected="true"] {
+  color: var(--st-color-text);
+  border-bottom-color: var(--st-color-surface);
+}
+
+.srv-tab-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+  min-height: 0;
+}
+
+.srv-tab-page > button {
+  align-self: flex-start;
+  flex: none;
+}
+
+.srv-admin-foot {
+  flex: none;
+  padding: 0 calc(8 * var(--u)) calc(6 * var(--u));
+}
+
+.srv-table-top {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  gap: calc(8 * var(--u));
+}
+
+.srv-table-top .field {
+  width: 32ch;
+}
+
+/* The heading stands at the top while the rows scroll under it: one grid, one width. */
+.srv-table {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.srv-table ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.srv-table-row {
+  display: grid;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  min-height: calc(28 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  border-bottom: var(--u) solid var(--st-color-divider);
+}
+
+.srv-table-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  min-height: var(--st-size-row);
+  color: var(--st-color-text-muted);
+  background: var(--st-color-surface);
+}
+
+.srv-table.is-accounts .srv-table-row {
+  grid-template-columns:
+    calc(20 * var(--u)) minmax(0, 2fr) minmax(0, 1.2fr) 22ch 16ch
+    var(--st-size-control);
+}
+
+.srv-table.is-spaces .srv-table-row {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) 10ch 8ch 10ch minmax(
+      var(--st-size-control),
+      auto
+    );
+}
+
+.srv-table.is-spaces .srv-table-head .srv-cell:nth-child(n + 3) {
+  text-align: right;
+}
+
+.srv-table.is-spaces .srv-more {
+  justify-self: end;
+}
+
+.srv-table-row.is-off .srv-cell {
+  color: var(--st-color-text-disabled);
+}
+
+/* The labels on one line in both languages. */
+.ins-fields.srv-settings {
+  grid-template-columns: 26ch minmax(0, 1fr);
+  max-width: 86ch;
+}
+
+.srv-settings .field {
+  width: 100%;
+}
+
+.srv-server-password {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+}
+
+.srv-server-password > :first-child {
+  flex: 1 1 auto;
+}
+
+.srv-server-password .srv-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.srv-server-password .srv-row .field,
+.srv-server-password .srv-row > button {
+  min-height: var(--st-size-control);
+}
+
+.srv-log {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.srv-log-row {
+  display: grid;
+  grid-template-columns: 20ch minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 2.2fr);
+  gap: calc(8 * var(--u));
+  min-height: var(--st-size-row);
+  align-items: center;
+  padding: 0 calc(4 * var(--u));
+  border-bottom: var(--u) solid var(--st-color-divider);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .srv-board-open,
+  .srv-eye {
+    transition: background-color var(--st-motion-hover, 120ms) ease-out;
+  }
+}
+
+/* What cannot be sent yet is not what `Enter` does: no ring of the default. */
+.srv-form button.is-default:disabled {
+  outline: none;
+}

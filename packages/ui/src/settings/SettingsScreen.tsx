@@ -121,27 +121,30 @@ export function SettingsScreen(props: {
         </button>
       </header>
       <div className="settings-page">
-        <section className="ins-section">
-          <h3 className="ins-heading">{t(locale, 'settings.profile')}</h3>
-          <dl className="ins-fields">
-            <dt className="ins-label">{t(locale, 'settings.name')}</dt>
-            <dd className="ins-value">
-              <input
-                className="field"
-                aria-label={t(locale, 'settings.name')}
-                title={t(locale, 'home.profileHint')}
-                placeholder={t(locale, 'home.profilePlaceholder')}
-                maxLength={80}
-                value={name}
-                onChange={(e) => setName(e.currentTarget.value)}
-                onBlur={saveName}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                }}
-              />
-            </dd>
-          </dl>
-        </section>
+        {/* On a server the name is the account's: in its own window, with the password. */}
+        {home.live ? null : (
+          <section className="ins-section">
+            <h3 className="ins-heading">{t(locale, 'settings.profile')}</h3>
+            <dl className="ins-fields">
+              <dt className="ins-label">{t(locale, 'settings.name')}</dt>
+              <dd className="ins-value">
+                <input
+                  className="field"
+                  aria-label={t(locale, 'settings.name')}
+                  title={t(locale, 'home.profileHint')}
+                  placeholder={t(locale, 'home.profilePlaceholder')}
+                  maxLength={80}
+                  value={name}
+                  onChange={(e) => setName(e.currentTarget.value)}
+                  onBlur={saveName}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                  }}
+                />
+              </dd>
+            </dl>
+          </section>
+        )}
         <section className="ins-section">
           <h3 className="ins-heading">{t(locale, 'settings.format')}</h3>
           <dl className="ins-fields">

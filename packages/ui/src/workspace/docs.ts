@@ -91,29 +91,39 @@ export class CoreDocs {
       .then(async () => {
         const edited = await this.core.edited(this.seen);
         this.seen = edited.seq;
-        const ids = edited.docs ?? [...this.open.keys()].map((id) => `content/${id}`);
-        for (const name of ids) {
-          const id = name.slice('content/'.length);
-          const e = this.open.get(id);
-          if (!e) continue;
-          let update: Uint8Array;
-          try {
-            update = await this.core.pullDoc(name, e.doc.oplogVersion().encode());
-          } catch (err) {
-            // Its node went to the trash (06 §2.2): the core refuses its
-            // document now, so it is let go and the others are still read.
-            if (!(err instanceof CoreError && err.invalid)) throw err;
-            this.forget([id]);
-            continue;
-          }
-          if (update.length === 0) continue;
-          e.doc.import(update);
-          // What came from the core is not to be sent back.
-          if (!e.dirty) e.sent = e.doc.oplogVersion();
-        }
+        await this.read(edited.docs);
       })
       .catch((err: unknown) => this.onError(err));
     return this.queue.then(() => undefined);
+  }
+
+  /** What others wrote on a server (ADR-0018): these documents, null — every open one. */
+  pull(names: readonly string[] | null): Promise<void> {
+    this.queue = this.queue.then(() => this.read(names)).catch((err: unknown) => this.onError(err));
+    return this.queue.then(() => undefined);
+  }
+
+  private async read(names: readonly string[] | null): Promise<void> {
+    for (const name of names ?? [...this.open.keys()].map((id) => `content/${id}`)) {
+      const id = name.slice('content/'.length);
+      const e = this.open.get(id);
+      if (!e) continue;
+      let update: Uint8Array;
+      try {
+        update = await this.core.pullDoc(name, e.doc.oplogVersion().encode());
+      } catch (err) {
+        // Its node went to the trash (06 §2.2) or was closed to one (05 §16):
+        // the core refuses its document now, so it is let go and the others
+        // are still read.
+        if (!(err instanceof CoreError && err.invalid)) throw err;
+        this.forget([id]);
+        continue;
+      }
+      if (update.length === 0) continue;
+      e.doc.import(update);
+      // What came from the core is not to be sent back.
+      if (!e.dirty) e.sent = e.doc.oplogVersion();
+    }
   }
 
   /** Sends what is waiting and resolves when the core has it all. */

@@ -62,7 +62,13 @@ function useDoc<T>(doc: LoroDoc, read: () => T): T {
  * is typed merges by character with what others type. The note's own
  * undo while the focus is in it; `Esc` leaves it for the board.
  */
-function NoteWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: UndoManager }) {
+function NoteWidget(props: {
+  locale: Locale;
+  doc: LoroDoc;
+  id: string;
+  undo: UndoManager;
+  viewOnly?: boolean | undefined;
+}) {
   const { doc, id } = props;
   const text = useDoc(doc, () => noteText(doc, id)?.toString() ?? '');
   // What was typed over the document's text of then: shown until the
@@ -76,6 +82,7 @@ function NoteWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
       placeholder={t(props.locale, 'widget.note.placeholder')}
       aria-label={t(props.locale, 'board.widget.note')}
       spellCheck={false}
+      readOnly={props.viewOnly}
       onChange={(e) => {
         setTyped({ value: e.currentTarget.value, over: text });
         setNoteText(doc, id, e.currentTarget.value);
@@ -94,8 +101,14 @@ function NoteWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
  * arrows walk the items, `Esc` leaves for the board; the widget's own undo
  * while the focus is in it.
  */
-function TodoWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: UndoManager }) {
-  const { doc, id, locale } = props;
+function TodoWidget(props: {
+  locale: Locale;
+  doc: LoroDoc;
+  id: string;
+  undo: UndoManager;
+  viewOnly?: boolean | undefined;
+}) {
+  const { doc, id, locale, viewOnly } = props;
   const items: TodoItem[] = useDoc(doc, () => todoItems(doc, id));
   const list = useRef<HTMLUListElement>(null);
   const focusAt = (i: number) =>
@@ -104,6 +117,10 @@ function TodoWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
     );
   const key = (e: KeyboardEvent<HTMLInputElement>, i: number) => {
     e.stopPropagation();
+    if (viewOnly) {
+      leaveField(e);
+      return;
+    }
     if (undoKeys(e, props.undo) || leaveField(e)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -132,6 +149,7 @@ function TodoWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
               <input
                 type="checkbox"
                 checked={item.done}
+                disabled={viewOnly}
                 aria-label={t(locale, 'widget.todo.done', { text: item.text })}
                 onChange={(e) => setTodoDone(doc, id, i, e.currentTarget.checked)}
               />
@@ -142,13 +160,14 @@ function TodoWidget(props: { locale: Locale; doc: LoroDoc; id: string; undo: Und
               placeholder={t(locale, 'widget.todo.placeholder')}
               aria-label={t(locale, 'widget.todo.item', { n: i + 1 })}
               spellCheck={false}
+              readOnly={viewOnly}
               onChange={(e) => setTodoText(doc, id, i, e.currentTarget.value)}
               onKeyDown={(e) => key(e, i)}
             />
           </li>
         ))}
       </ul>
-      {items.length === 0 ? (
+      {items.length === 0 && !viewOnly ? (
         <button
           type="button"
           className="board-todo-first"
@@ -172,6 +191,8 @@ export function BoardWidget(props: {
   id: string;
   kind: WidgetKind;
   undo: UndoManager;
+  /** To read only (05 §16). */
+  viewOnly?: boolean | undefined;
 }) {
   return (
     <div className="board-widget" data-widget={props.kind}>

@@ -1,5 +1,6 @@
-import { CoreError } from '@strata/backend';
+import { CoreError, ServerError } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
+import { codeText, serverErrorText } from './server/page';
 
 /**
  * What went wrong, in words: the interface's own for what it knows — a
@@ -16,6 +17,9 @@ export function errorText(locale: Locale, e: unknown): string {
     if (e.code === 'place-workspace') return t(locale, 'second.workspace');
     if (e.code === 'place-inside') return t(locale, 'second.inside');
     if (e.code === 'place-write') return t(locale, 'second.unwritable');
+    const said = e.code ? codeText(locale, e.code) : null;
+    if (said) return said;
   }
+  if (e instanceof ServerError) return serverErrorText(locale, e);
   return e instanceof Error ? e.message : String(e);
 }

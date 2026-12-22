@@ -1,0 +1,500 @@
+import {
+  type BoardRow,
+  type Me,
+  type Opened,
+  ServerError,
+  type ServerHome,
+  type ServerInfo,
+} from '@strata/backend';
+import { t } from '@strata/i18n';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ContextMenu, type MenuEntry } from '../ContextMenu';
+import { errorText } from '../errors';
+import { download } from '../home/HomeScreen';
+import type { Prefs } from '../prefs';
+import { SettingsScreen } from '../settings/SettingsScreen';
+import { type Tab, TabBar } from '../TabBar';
+import { WelcomeWindow } from '../WelcomeWindow';
+import { HelpWindow } from '../workspace/HelpWindow';
+import {
+  type UndoState,
+  type WorkspaceBridge,
+  WorkspaceScreen,
+} from '../workspace/WorkspaceScreen';
+import { AccessWindow, type Shared } from './AccessWindow';
+import { AdminWindow } from './AdminWindow';
+import { BoardScreen } from './BoardScreen';
+import { ServerContext, type ServerScope } from './context';
+import { LinkStrip } from './LinkStrip';
+import { ProfileWindow } from './ProfileWindow';
+import { type Place, showPlace } from './page';
+import { Avatar } from './parts';
+import { ServerHomeScreen } from './ServerHomeScreen';
+
+/** A tab: a workspace, or a board of it on its own. */
+interface ServerTab extends Tab {
+  space: string;
+  board?: string;
+}
+
+const boardTab = (space: string, board: string, name: string): ServerTab => ({
+  id: `${space}/${board}`,
+  name,
+  icon: 'board',
+  space,
+  board,
+});
+
+const tabsKey = (me: string) => `strata.tabs.${me}`;
+
+function loadTabs(me: string): ServerTab[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(tabsKey(me)) ?? '[]');
+    if (!Array.isArray(v)) return [];
+    return v.flatMap((x: Partial<ServerTab> | null) =>
+      typeof x?.space === 'string' && typeof x.name === 'string'
+        ? typeof x.board === 'string'
+          ? [boardTab(x.space, x.board, x.name)]
+          : [{ id: x.space, space: x.space, name: x.name }]
+        : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
+type Screen =
+  | { t: 'home' }
+  | { t: 'space'; opened: Opened }
+  | { t: 'board'; space: string; board: string; thread?: string | undefined };
+
+type Over = 'settings' | 'welcome' | 'keys' | 'profile' | 'admin';
+
+/**
+ * The home and the open tabs on a server (ADR-0018), under the same bar as
+ * the device's: workspaces, and boards on their own — one may be let in to a
+ * board alone. Who one is stands at the bar's right end, with the way to
+ * one's profile, the server and out.
+ */
+export function ServerShell(props: {
+  prefs: Prefs;
+  onPrefs: (p: Prefs) => void;
+  home: ServerHome;
+  info: ServerInfo;
+  me: Me;
+  onMe: (me: Me) => void;
+  /** What the address asked for as the page opened. */
+  place: Place;
+  origin: string;
+  onAbout: () => void;
+  /** Signed out, by oneself or by the server. */
+  onOut: () => void;
+}) {
+  const { prefs, home, me } = props;
+  const locale = prefs.locale;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const [tabs, setTabs] = useState<ServerTab[]>(() => loadTabs(me.id));
+  const [screen, setScreen] = useState<Screen>({ t: 'home' });
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [undo, setUndo] = useState<UndoState | null>(null);
+  const [over, setOver] = useState<Over | null>(null);
+  const [shared, setShared] = useState<Shared | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /** The lists changed on the server: the home reads them again. */
+  const [lists, setLists] = useState(0);
+  const bridge = useRef<WorkspaceBridge | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
+  const account = useRef<HTMLButtonElement>(null);
+  const picture = useRef<Promise<void>>(Promise.resolve());
+  const busy = useRef(false);
+  const out = useRef(props.onOut);
+  out.current = props.onOut;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        tabsKey(me.id),
+        JSON.stringify(tabs.map(({ space, board, name }) => ({ space, board, name }))),
+      );
+    } catch {
+      // Tabs are a convenience; private windows may refuse storage.
+    }
+  }, [tabs, me.id]);
+
+  // A workspace or a board renamed elsewhere, or closed to one: its tab follows.
+  useEffect(() => {
+    const read = async () => {
+      const [spaces, boards] = await Promise.all([home.api.spaces(), home.api.boards()]);
+      const names = new Map<string, string>(spaces.map((s) => [s.id, s.name]));
+      for (const b of boards) names.set(`${b.space}/${b.id}`, b.name);
+      setTabs((ts) =>
+        ts.flatMap((tab) => {
+          const name = names.get(tab.id);
+          return name === undefined ? [] : [name === tab.name ? tab : { ...tab, name }];
+        }),
+      );
+    };
+    void read().catch(() => undefined);
+    return home.line.subscribe((e) => {
+      if (e.type === 'lists') {
+        setLists((n) => n + 1);
+        void read().catch(() => undefined);
+      } else if (e.type === 'state' && e.state === 'signed-out') out.current();
+    });
+  }, [home]);
+
+  const act = useCallback(async (f: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setError(null);
+    try {
+      await f();
+    } catch (e) {
+      setError(errorText(localeRef.current, e));
+    } finally {
+      busy.current = false;
+    }
+  }, []);
+
+  const away = async () => {
+    const b = bridge.current;
+    bridge.current = null;
+    if (b) picture.current = (await b.leave()).picture;
+  };
+
+  const addTab = useCallback((tab: ServerTab) => {
+    setTabs((ts) =>
+      ts.some((x) => x.id === tab.id) ? ts.map((x) => (x.id === tab.id ? tab : x)) : [...ts, tab],
+    );
+  }, []);
+
+  const showSpace = useCallback(
+    (opened: Opened) => {
+      const { id, name } = opened.workspace;
+      addTab({ id, space: id, name });
+      setScreen({ t: 'space', opened });
+      showPlace({ t: 'space', space: id });
+    },
+    [addTab],
+  );
+
+  const toHome = async () => {
+    await picture.current;
+    await home.close();
+    setScreen({ t: 'home' });
+    setLists((n) => n + 1);
+    showPlace({ t: 'home' });
+  };
+
+  const openSpace = async (id: string) => {
+    await away();
+    showSpace(await home.open(id));
+  };
+
+  const openBoard = async (space: string, board: string, name: string, thread?: string) => {
+    await away();
+    await home.close();
+    addTab(boardTab(space, board, name));
+    setScreen({ t: 'board', space, board, thread });
+    showPlace({ t: 'board', space, board, ...(thread ? { thread } : {}) });
+  };
+
+  // What the address asked for, once.
+  const start = useRef<Place | null>(props.place);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the page's address, once
+  useEffect(() => {
+    const at = start.current;
+    start.current = null;
+    if (!at || at.t === 'home') return;
+    void act(async () => {
+      try {
+        if (at.t === 'space') await openSpace(at.space);
+        else if (at.t === 'board') await openBoard(at.space, at.board, '…', at.thread);
+        else {
+          const b = await home.api.openLink(at.token);
+          await openBoard(b.space, b.id, '…', at.thread);
+        }
+      } catch (e) {
+        await toHome();
+        // A link taken back, a workspace closed to one: said over the home.
+        if (at.t === 'link' && e instanceof ServerError && e.code === 'no-link') {
+          setError(t(localeRef.current, 'boardTab.noLinkHint'));
+        } else throw e;
+      }
+    });
+  }, []);
+
+  const active =
+    screen.t === 'home'
+      ? null
+      : screen.t === 'space'
+        ? screen.opened.workspace.id
+        : `${screen.space}/${screen.board}`;
+
+  const goHome = () => {
+    setOver(null);
+    if (screen.t === 'home') return;
+    void act(async () => {
+      await away();
+      await toHome();
+    });
+  };
+
+  const select = (tab: ServerTab) =>
+    tab.board ? openBoard(tab.space, tab.board, tab.name) : openSpace(tab.space);
+
+  const close = (id: string) =>
+    void act(async () => {
+      const at = tabs.findIndex((x) => x.id === id);
+      const gone = tabs[at];
+      const rest = tabs.filter((x) => x.id !== id);
+      setTabs(rest);
+      if (gone && !gone.board && id !== active) await home.release(id);
+      if (id !== active) return;
+      await away();
+      if (gone && !gone.board) await home.release(id);
+      const next = rest[Math.min(at, rest.length - 1)];
+      if (next) await select(next);
+      else await toHome();
+    });
+
+  const save =
+    screen.t === 'space'
+      ? () =>
+          void act(async () => {
+            await bridge.current?.save();
+            const w = screen.opened.workspace;
+            const bytes = await home.exportArchive(w.id);
+            if (bytes) download(`${w.name}.strata.zip`, bytes);
+          })
+      : undefined;
+
+  const create = me.mayCreate
+    ? () =>
+        void act(async () => {
+          setOver(null);
+          await away();
+          showSpace(await home.create(t(locale, 'home.untitled')));
+        })
+    : undefined;
+
+  const scope = useMemo<ServerScope>(
+    () => ({
+      home,
+      share: (space, board) =>
+        void home
+          .at(space)
+          .core.node(board)
+          .then((n) => setShared({ t: 'board', space, board, name: n.name }))
+          .catch((e: unknown) => setError(errorText(localeRef.current, e))),
+    }),
+    [home],
+  );
+
+  const signOut = () =>
+    void act(async () => {
+      await away();
+      await home.api.logout().catch((e: unknown) => {
+        if (!(e instanceof ServerError && e.status === 401)) throw e;
+      });
+      props.onOut();
+    });
+
+  const entries: MenuEntry[] = [
+    { label: t(locale, 'account.profile'), onSelect: () => setOver('profile') },
+    ...(me.admin ? [{ label: t(locale, 'account.admin'), onSelect: () => setOver('admin') }] : []),
+    { label: t(locale, 'account.signOut'), separated: true, onSelect: signOut },
+  ];
+  const whoAmI = t(locale, 'account.menu', { name: me.name });
+
+  return (
+    <ServerContext.Provider value={scope}>
+      <div className="app">
+        <TabBar
+          locale={locale}
+          tabs={tabs}
+          active={pending ?? active}
+          settings={over === 'settings'}
+          onSettings={() => setOver((o) => (o === 'settings' ? null : 'settings'))}
+          undo={screen.t === 'space' ? (undo ?? undefined) : undefined}
+          onUndo={() => bridge.current?.undo()}
+          onRedo={() => bridge.current?.redo()}
+          onBack={() => bridge.current?.back()}
+          onForward={() => bridge.current?.forward()}
+          onMap={() => bridge.current?.map()}
+          onHome={goHome}
+          onImport={me.mayCreate ? () => importInput.current?.click() : undefined}
+          onExport={save}
+          onSelect={(id) => {
+            setOver(null);
+            const tab = tabs.find((x) => x.id === id);
+            if (!tab || id === active || busy.current) return;
+            setPending(id);
+            void act(() => select(tab)).finally(() => setPending(null));
+          }}
+          onClose={close}
+          onNew={create}
+          end={
+            <button
+              ref={account}
+              type="button"
+              className="srv-account"
+              aria-label={whoAmI}
+              aria-haspopup="menu"
+              aria-expanded={menu !== null}
+              title={whoAmI}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.right, y: r.bottom });
+              }}
+            >
+              <Avatar id={me.id} name={me.name} />
+              <span className="srv-account-name">{me.name}</span>
+            </button>
+          }
+        />
+        <input
+          ref={importInput}
+          className="sr-only"
+          type="file"
+          accept=".zip,application/zip"
+          tabIndex={-1}
+          aria-label={t(locale, 'home.importHint')}
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (!file) return;
+            void act(async () => {
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              await away();
+              showSpace(await home.importArchive(bytes));
+            });
+          }}
+        />
+        <LinkStrip locale={locale} line={home.line} />
+        {error ? (
+          <p className="shell-error" role="alert" title={error}>
+            {error}
+          </p>
+        ) : null}
+        <div className="app-body">
+          {screen.t === 'space' ? (
+            <WorkspaceScreen
+              locale={locale}
+              home={home}
+              opened={screen.opened}
+              prefs={prefs}
+              covered={over !== null || shared !== null || menu !== null}
+              app={{
+                save,
+                open: () => importInput.current?.click(),
+                create: () => create?.(),
+                home: goHome,
+                settings: () => setOver('settings'),
+                welcome: () => setOver('welcome'),
+                vault: () => setError(t(locale, 'server.error.unsupported')),
+              }}
+              bridge={bridge}
+              onUndoState={setUndo}
+            />
+          ) : screen.t === 'board' ? (
+            <BoardScreen
+              key={`${screen.space}/${screen.board}`}
+              locale={locale}
+              space={screen.space}
+              board={screen.board}
+              thread={screen.thread}
+              onName={(name) => addTab(boardTab(screen.space, screen.board, name))}
+              onSpace={(space) => void act(() => openSpace(space))}
+              onHome={goHome}
+            />
+          ) : (
+            <ServerHomeScreen
+              locale={locale}
+              home={home}
+              me={me}
+              lists={lists}
+              onSpace={(id) => void act(() => openSpace(id))}
+              onBoard={(b: Pick<BoardRow, 'space' | 'id' | 'name'>) =>
+                void act(() => openBoard(b.space, b.id, b.name))
+              }
+              onShare={setShared}
+            />
+          )}
+          {over === 'settings' ? (
+            <SettingsScreen
+              locale={locale}
+              home={home}
+              prefs={prefs}
+              onPrefs={props.onPrefs}
+              onAbout={props.onAbout}
+              onClose={() => setOver(null)}
+              updates={false}
+            />
+          ) : null}
+        </div>
+        {menu ? (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            label={whoAmI}
+            items={entries}
+            onClose={() => {
+              setMenu(null);
+              account.current?.focus();
+            }}
+          />
+        ) : null}
+        {shared ? (
+          <AccessWindow
+            key={`${shared.space}/${shared.t === 'board' ? shared.board : ''}`}
+            locale={locale}
+            home={home}
+            me={me.id}
+            what={shared}
+            origin={props.origin}
+            onClose={() => setShared(null)}
+            onLeft={() => {
+              setShared(null);
+              setLists((n) => n + 1);
+            }}
+          />
+        ) : null}
+        {over === 'profile' ? (
+          <ProfileWindow
+            locale={locale}
+            api={home.api}
+            me={me}
+            passwordMin={props.info.passwordMin}
+            onMe={props.onMe}
+            onOut={props.onOut}
+            onClose={() => setOver(null)}
+          />
+        ) : null}
+        {over === 'admin' ? (
+          <AdminWindow
+            prefs={prefs}
+            api={home.api}
+            me={me}
+            info={props.info}
+            origin={props.origin}
+            onClose={() => setOver(null)}
+          />
+        ) : null}
+        {over === 'welcome' ? (
+          <WelcomeWindow
+            locale={locale}
+            atStart={prefs.welcome === 'show'}
+            onAtStart={(show) => props.onPrefs({ ...prefs, welcome: show ? 'show' : 'hide' })}
+            onKeys={() => setOver('keys')}
+            onVault={undefined}
+            onClose={() => setOver(null)}
+          />
+        ) : null}
+        {over === 'keys' ? <HelpWindow locale={locale} onClose={() => setOver(null)} /> : null}
+      </div>
+    </ServerContext.Provider>
+  );
+}

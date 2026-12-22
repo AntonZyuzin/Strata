@@ -360,6 +360,11 @@ export class Graph {
   day: () => string = () => today();
   /** A new task, project or list takes its kind's colour (07 §2.2); off in the prototype's demo. */
   kindColors = false;
+  /**
+   * Set — steps are refused here: a viewer of a server's workspace (05 §16).
+   * Told each time one is tried; what follows the core goes on.
+   */
+  locked: (() => void) | null = null;
   /** How this network draws its wires (05 §9.2, 06 §6.2); null — Bézier. Set through `Tx`. */
   private shape: WireShape | null = null;
   private rolled: readonly Rollup[] = [];
@@ -442,7 +447,13 @@ export class Graph {
    * null when the gesture changed nothing, so no empty steps reach the stack.
    */
   transaction(label: ChangeLabel, build: (tx: Tx) => void): Changeset | null {
+    if (this.refuses()) return null;
     return this.apply(label, build, 'user', false);
+  }
+
+  private refuses(): boolean {
+    this.locked?.();
+    return this.locked !== null;
   }
 
   /**
@@ -564,6 +575,7 @@ export class Graph {
   amend(build: (tx: Tx) => void, label?: ChangeLabel): Changeset | null {
     const last = this.undoStack.at(-1);
     if (!last) return this.transaction(label ?? { key: 'change' }, build);
+    if (this.refuses()) return null;
     const cs = this.apply(label ?? last.label, build, 'user', true);
     // Fold the new operations into the previous step.
     if (cs) {
@@ -588,6 +600,7 @@ export class Graph {
   }
 
   undo(): Changeset | null {
+    if (this.undoStack.length > 0 && this.refuses()) return null;
     const cs = this.undoStack.pop();
     if (!cs) return null;
     for (let i = cs.inverse.length - 1; i >= 0; i--) this.applyOp(cs.inverse[i] as Op);
@@ -597,6 +610,7 @@ export class Graph {
   }
 
   redo(): Changeset | null {
+    if (this.redoStack.length > 0 && this.refuses()) return null;
     const cs = this.redoStack.pop();
     if (!cs) return null;
     for (const op of cs.ops) this.applyOp(op);

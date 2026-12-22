@@ -516,7 +516,7 @@ export function HomeScreen(props: {
 }
 
 /** A small window with one name field: create or rename a workspace. */
-function NameDialog(props: {
+export function NameDialog(props: {
   locale: Locale;
   title: string;
   initial: string;

@@ -1,7 +1,7 @@
-import type { HomeBackend } from '@strata/backend';
+import { type HomeBackend, pageCarrier } from '@strata/backend';
 import { type Profile, SCENARIO_IDS, type ScenarioId } from '@strata/bench/report';
 import { detectLocale, type Locale, t } from '@strata/i18n';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BenchWindow } from './BenchWindow';
 import { type BuildInfo, closeAppWindow, loadBuildInfo, openHome } from './backend';
 import { CreditsWindow } from './CreditsWindow';
@@ -13,6 +13,8 @@ import { loadPrefs, type Prefs, savePrefs } from './prefs';
 import { Prototype } from './proto/Prototype';
 import { useReadable } from './readable';
 import { Shell } from './Shell';
+import { onServer } from './server/page';
+import { ServerGate } from './server/ServerGate';
 
 /** `?bench` opens the benchmark at start; `?bench=quick` is the e2e profile; `?only=` picks scenarios. */
 function benchFromUrl(): Profile | null {
@@ -89,7 +91,10 @@ export function App() {
   }, []);
 
   // The core of the home screen and the workspaces, once it is needed.
-  const needsHome = screen === 'home';
+  // A page a server gave shows the server's workspaces (11 §6, ADR-0018).
+  const served = useMemo(onServer, []);
+  const carrier = useMemo(() => (served ? pageCarrier(location.origin) : null), [served]);
+  const needsHome = screen === 'home' && !served;
   useEffect(() => {
     if (!needsHome || home) return;
     openHome().then(setHome, (e: unknown) =>
@@ -119,6 +124,18 @@ export function App() {
           {t(locale, 'window.reopen')}
         </button>
       </main>
+    );
+  }
+
+  if (screen === 'home' && carrier) {
+    return (
+      <ServerGate
+        prefs={prefs}
+        onPrefs={setPrefs}
+        carrier={carrier}
+        origin={location.origin}
+        onAbout={() => setScreen('about')}
+      />
     );
   }
 

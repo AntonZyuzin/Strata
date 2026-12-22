@@ -1,0 +1,210 @@
+import {
+  type Carrier,
+  Connection,
+  type LinkTarget,
+  type Me,
+  newId,
+  ServerApi,
+  ServerError,
+  type ServerHome,
+  type ServerInfo,
+  serverHome,
+} from '@strata/backend';
+import { t } from '@strata/i18n';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Prefs } from '../prefs';
+import { GuestShell } from './GuestShell';
+import { codeText, type Place, placeOf, serverErrorText, showPlace } from './page';
+import { ServerShell } from './ServerShell';
+import { SignWindow } from './SignWindow';
+import './server.css';
+
+type Stage =
+  | { t: 'asking' }
+  | { t: 'unreachable'; error: unknown }
+  | { t: 'late'; info: ServerInfo }
+  /** Not signed in: a link of a board, when one brought here, and what it leads to. */
+  | { t: 'door'; info: ServerInfo; link: LinkTarget | null; dead: boolean }
+  | { t: 'guest'; info: ServerInfo; home: ServerHome; link: LinkTarget }
+  | { t: 'in'; info: ServerInfo; home: ServerHome; me: Me };
+
+/** How long till a server that does not answer is asked again, ms. */
+const AGAIN = 3000;
+
+/**
+ * A server's workspaces from the door on (11 §6, ADR-0018): who one is here,
+ * then what one came for — the home, a workspace, a board by its link. A
+ * board's link opens without an account where the server allows it, to look
+ * at only.
+ */
+export function ServerGate(props: {
+  prefs: Prefs;
+  onPrefs: (p: Prefs) => void;
+  carrier: Carrier;
+  /** Where the links of this server lead. */
+  origin: string;
+  /** What the address asked for; the desktop starts at the server's home. */
+  place?: Place;
+  onAbout: () => void;
+}) {
+  const { prefs, carrier } = props;
+  const locale = prefs.locale;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const api = useMemo(() => new ServerApi(carrier), [carrier]);
+  const [stage, setStage] = useState<Stage>({ t: 'asking' });
+  const place = useRef<Place>(props.place ?? placeOf(location.pathname, location.hash));
+  const home = useRef<ServerHome | null>(null);
+
+  /** A window of the server, told of what others do; the one before is let go. */
+  const enter = useCallback(
+    (me: Me | null, link?: string) => {
+      home.current?.line.close();
+      // One id a page's life: a copy of the tab is another window.
+      const line = new Connection(carrier, { client: newId(), ...(link ? { link } : {}) });
+      home.current = serverHome(
+        api,
+        line,
+        me,
+        (code, message) => codeText(localeRef.current, code) ?? message,
+      );
+      return home.current;
+    },
+    [api, carrier],
+  );
+
+  const ask = useCallback(async () => {
+    try {
+      const info = await api.info();
+      if (info.setup === 'late') {
+        setStage({ t: 'late', info });
+        return;
+      }
+      const me = info.setup === 'done' ? await api.me() : null;
+      if (me) {
+        setStage({ t: 'in', info, home: enter(me), me });
+        return;
+      }
+      const at = place.current;
+      let link: LinkTarget | null = null;
+      if (at.t === 'link' && info.setup === 'done') {
+        link = await api.link(at.token).catch((e: unknown) => {
+          if (e instanceof ServerError && e.status > 0) return null;
+          throw e;
+        });
+        if (link?.guest) {
+          setStage({ t: 'guest', info, home: enter(null, at.token), link });
+          return;
+        }
+      }
+      setStage({ t: 'door', info, link, dead: at.t === 'link' && link === null });
+    } catch (e) {
+      // The page itself came from the server: it was there a moment ago.
+      setStage({ t: 'unreachable', error: e });
+    }
+  }, [api, enter]);
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void ask();
+  }, [ask]);
+
+  useEffect(() => {
+    if (stage.t !== 'unreachable') return;
+    const id = setTimeout(() => void ask(), AGAIN);
+    return () => clearTimeout(id);
+  }, [stage, ask]);
+
+  // The line is dialled again at once as the network is back or the page is seen.
+  useEffect(() => {
+    const hurry = () => {
+      if (document.visibilityState === 'visible') home.current?.line.hurry();
+    };
+    window.addEventListener('online', hurry);
+    document.addEventListener('visibilitychange', hurry);
+    return () => {
+      window.removeEventListener('online', hurry);
+      document.removeEventListener('visibilitychange', hurry);
+    };
+  }, []);
+
+  const out = useCallback(() => {
+    home.current?.line.close();
+    home.current = null;
+    place.current = { t: 'home' };
+    showPlace({ t: 'home' });
+    void ask();
+  }, [ask]);
+
+  if (stage.t === 'asking') {
+    return (
+      <main className="scene">
+        <p className="home-loading">{t(locale, 'ws.loading')}</p>
+      </main>
+    );
+  }
+  if (stage.t === 'unreachable' || stage.t === 'late') {
+    const text =
+      stage.t === 'late' ? t(locale, 'sign.setupLate') : serverErrorText(locale, stage.error);
+    return (
+      <main className="srv-door">
+        <section className="window srv-sign" role="alert">
+          <header className="window-title">
+            <h1>{t(locale, stage.t === 'late' ? 'sign.setup' : 'sign.unreachable')}</h1>
+          </header>
+          <div className="window-body srv-form">
+            <p className="srv-text">{text}</p>
+            <button type="button" className="is-default srv-send" onClick={() => void ask()}>
+              {t(locale, 'sign.retry')}
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+  if (stage.t === 'door') {
+    return (
+      <SignWindow
+        locale={locale}
+        api={api}
+        info={stage.info}
+        board={stage.link?.name}
+        notice={stage.dead ? t(locale, 'boardTab.noLink') : null}
+        onIn={(me) => setStage({ t: 'in', info: stage.info, home: enter(me), me })}
+        onStale={() => void ask()}
+      />
+    );
+  }
+  if (stage.t === 'guest') {
+    return (
+      <GuestShell
+        prefs={prefs}
+        home={stage.home}
+        link={stage.link}
+        thread={place.current.t === 'link' ? place.current.thread : undefined}
+        // With an account the link's role is one's own: the door, then the board.
+        onSignIn={() => {
+          home.current?.line.close();
+          setStage({ t: 'door', info: stage.info, link: stage.link, dead: false });
+        }}
+      />
+    );
+  }
+  return (
+    <ServerShell
+      key={stage.me.id}
+      prefs={prefs}
+      onPrefs={props.onPrefs}
+      home={stage.home}
+      info={stage.info}
+      me={stage.me}
+      onMe={(me) => setStage({ ...stage, me })}
+      place={place.current}
+      origin={props.origin}
+      onAbout={props.onAbout}
+      onOut={out}
+    />
+  );
+}

@@ -23,16 +23,34 @@ export interface ServerHome extends HomeBackend {
   /** Who is signed in; null — a guest who came by a board's link. */
   readonly me: Me | null;
   readonly live: Live;
+  /** The core and the events of workspace `ws` whatever tab is shown: a board of its own. */
+  at(ws: string): { core: Core; live: Live };
 }
+
+/** The interface's words for a refusal; the server's own when it has none. */
+export type Words = (code: string, message: string) => string;
 
 /** The core of the open workspace; files go as they are, not as text in JSON. */
 class ServerCore extends Core {
   constructor(
-    send: (json: string) => Promise<string>,
+    line: Connection,
     private readonly api: ServerApi,
     private readonly space: () => string,
+    words: Words,
   ) {
-    super(send);
+    super(async (json) => {
+      let answer: string;
+      try {
+        answer = await line.call(space(), json);
+      } catch (e) {
+        if (!(e instanceof CoreError) || !e.code) throw e;
+        throw new CoreError(words(e.code, e.message), e.invalid, e.code);
+      }
+      if (!answer.startsWith('{"type":"error"')) return answer;
+      const said = JSON.parse(answer) as { message: string; code?: string };
+      if (!said.code) return answer;
+      return JSON.stringify({ ...said, message: words(said.code, said.message) });
+    });
   }
 
   override asset(sha: string): Promise<Uint8Array> {
@@ -48,7 +66,12 @@ function entryOf(s: SpaceRow): WorkspaceEntry {
   return { id: s.id, name: s.name, openedAt: s.openedAt ?? s.createdAt };
 }
 
-export function serverHome(api: ServerApi, line: Connection, me: Me | null): ServerHome {
+export function serverHome(
+  api: ServerApi,
+  line: Connection,
+  me: Me | null,
+  words: Words = (_, message) => message,
+): ServerHome {
   let current: string | null = null;
   /** The account's name may change while the page is open. */
   let name = me?.name ?? '';
@@ -56,7 +79,7 @@ export function serverHome(api: ServerApi, line: Connection, me: Me | null): Ser
     if (current === null) throw new CoreError('no workspace is open', false);
     return current;
   };
-  const core = new ServerCore(async (json) => line.call(space(), json), api, space);
+  const core = new ServerCore(line, api, space, words);
 
   const state = async (): Promise<HomeState> => ({
     workspaces: (me ? await api.spaces() : []).map(entryOf),
@@ -74,12 +97,13 @@ export function serverHome(api: ServerApi, line: Connection, me: Me | null): Ser
     throw new CoreError(`a server keeps ${what} itself`, true, 'unsupported');
   };
 
-  const live: Live = {
+  const liveOf = (ws: () => string | null): Live => ({
     get state(): LinkState {
       return line.state;
     },
     get access(): SpaceAccess | null {
-      return current === null ? null : line.access(current);
+      const id = ws();
+      return id === null ? null : line.access(id);
     },
     get unsaved(): number {
       return line.unsaved;
@@ -87,10 +111,11 @@ export function serverHome(api: ServerApi, line: Connection, me: Me | null): Ser
     subscribe: (fn: (e: LiveEvent) => void) =>
       line.subscribe((e) => {
         // Another tab's workspace is read afresh when its tab is shown.
-        if ('ws' in e && e.ws !== current) return;
+        if ('ws' in e && e.ws !== ws()) return;
         fn(e);
       }),
-  };
+  });
+  const live = liveOf(() => current);
 
   return {
     // The page takes and gives files as any page does; only the lists differ.
@@ -100,6 +125,10 @@ export function serverHome(api: ServerApi, line: Connection, me: Me | null): Ser
     me,
     core,
     live,
+    at: (ws) => ({
+      core: new ServerCore(line, api, () => ws, words),
+      live: liveOf(() => ws),
+    }),
     home: state,
     create: async (n) => open((await api.createSpace(n)).id),
     open,

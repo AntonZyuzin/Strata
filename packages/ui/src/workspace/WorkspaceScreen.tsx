@@ -107,6 +107,7 @@ import { NoteWindow } from '../proto/NoteWindow';
 import { type MenuHow, menuOpening, TabMenu } from '../proto/TabMenu';
 import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
+import { followOthers, viewerLock } from '../server/follow';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
 import { areasOf, nextArea, windowKeys } from './areas';
@@ -1520,6 +1521,9 @@ export function WorkspaceScreen(props: {
       if (netRef.current === parent) editor.current?.bringIntoView(from);
     };
 
+    /** A viewer of a server's workspace changes nothing (05 §16); set by `followOthers`. */
+    let lock: (() => void) | null = null;
+
     /** The graph's text wires and ghosts as the core has them, outside undo (05 §8.2, §8.5). */
     const followLinks = (p: Pane, g: Graph, nv: NetworkView) => {
       p.textWires = new Set(nv.edges.filter((e) => e.text).map((e) => pair(e.from, e.to)));
@@ -1615,6 +1619,7 @@ export function WorkspaceScreen(props: {
         (pid) => peopleRef.current.find((x) => x.id === pid)?.color ?? 0,
       );
       p.graph = g;
+      g.locked = lock;
       kindIconsRef.current = nv.kind_icons ?? {};
       v.setKindDefaults(kindIconsRef.current);
       ownIconsRef.current(p);
@@ -2232,6 +2237,34 @@ export function WorkspaceScreen(props: {
       );
     docs.current = makeDocs.current();
 
+    // On a server others work here too (ADR-0018): their steps come in.
+    const unfollow = home.live
+      ? followOthers<Pane>({
+          live: home.live,
+          core,
+          panes: () => allPanes(panes.current),
+          queue,
+          followed: (p, nv) => {
+            p.textWires = new Set(nv.edges.filter((e) => e.text).map((e) => pair(e.from, e.to)));
+            ownIconsRef.current(p);
+            void pictures(p);
+          },
+          docs: (names) => void docs.current?.pull(names),
+          refresh: () => {
+            refreshRef.current();
+            refreshTrash();
+            void core.history().then(setHistory, () => undefined);
+          },
+          show: (p, id, way) => showIn(p, id, way),
+          gone: (space) => toast(space ? 'server.toast.spaceGone' : 'server.toast.netGone'),
+          access: (a) => {
+            lock = viewerLock(a, () => toast('role.viewOnlyToast'));
+            for (const p of allPanes(panes.current)) if (p.graph) p.graph.locked = lock;
+          },
+          cancelled: () => cancelled,
+        })
+      : null;
+
     /**
      * A canvas's view as the screen draws it; the second one's as the first
      * (ADR-0015). Returns the ground it painted (`Pane.ground`), none under `&plain`.
@@ -2389,6 +2422,7 @@ export function WorkspaceScreen(props: {
     window.addEventListener('pagehide', leave);
     return () => {
       cancelled = true;
+      unfollow?.();
       if (trashTimer) clearTimeout(trashTimer);
       window.removeEventListener('pagehide', leave);
       void docs.current?.flush().finally(() => docs.current?.destroy());

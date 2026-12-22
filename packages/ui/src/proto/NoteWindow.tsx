@@ -2,6 +2,7 @@ import { createNoteEditor, type EmbedSource } from '@strata/editor';
 import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useOnlyLooks } from '../server/context';
 import {
   DockEdge,
   dockRoom,
@@ -56,6 +57,8 @@ export function NoteWindow(props: {
   change.current = onChange;
   const takePaste = useRef(props.takePaste);
   takePaste.current = props.takePaste;
+  /** A viewer of a server's workspace reads: the text takes nothing typed (05 §16). */
+  const readOnly = useOnlyLooks();
   /** Opened before its document: the keys may have gone on while it waited. */
   const waited = useRef(doc === null);
 
@@ -73,6 +76,7 @@ export function NoteWindow(props: {
       doc,
       embeds,
       paste: takePaste.current?.(),
+      readOnly,
       onChange: (text) => change.current(text),
     });
     // The keys to the editor — unless, while the window waited, they went
@@ -82,7 +86,7 @@ export function NoteWindow(props: {
       ed.view.focus();
     }
     return () => ed.destroy();
-  }, [doc, embeds]);
+  }, [doc, embeds, readOnly]);
 
   // Beside the bubble, then settled inside the canvas one sees: between
   // «Ноды» and the panel, which it covered when its 80ch did not fit.
@@ -133,6 +137,9 @@ export function NoteWindow(props: {
         closeLabel={t(locale, 'note.close')}
         onClose={props.onClose}
         onGrab={onTitleGrab}
+        extra={
+          readOnly ? <span className="srv-role-note">{t(locale, 'role.onlyLook')}</span> : null
+        }
       />
       {grips}
       {props.mode === 'pinned' && props.onDock ? (

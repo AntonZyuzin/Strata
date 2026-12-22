@@ -18,6 +18,7 @@ import type { LoroDoc } from 'loro-crdt';
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { ASSET_ICONS, Icon, nodeIcon } from '../icons/Icon';
 import type { Clock, DateFormat } from '../prefs';
+import { useOnlyLooks } from '../server/context';
 import { Glyph, IconButton } from '../TabBar';
 import { viewable } from './AssetWindow';
 import { ListItems } from './ListItems';
@@ -188,6 +189,7 @@ function Description(props: {
   embeds.current = props.embeds;
   const leave = useRef(props.onEscape);
   leave.current = props.onEscape;
+  const readOnly = useOnlyLooks();
   // The panel is keyed by its node: the editor is made once, not on every new `load`.
   useEffect(() => {
     let live = true;
@@ -203,7 +205,7 @@ function Description(props: {
     el?.addEventListener('keydown', key);
     void load.current().then((doc) => {
       if (!live || !doc || !el) return;
-      const ed = createNoteEditor({ parent: el, doc, embeds: embeds.current });
+      const ed = createNoteEditor({ parent: el, doc, embeds: embeds.current, readOnly });
       destroy = () => ed.destroy();
     });
     return () => {
@@ -211,7 +213,7 @@ function Description(props: {
       el?.removeEventListener('keydown', key);
       destroy?.();
     };
-  }, []);
+  }, [readOnly]);
   return (
     // The canvas leaves keys typed into an editable field alone.
     <div className="ins-description" ref={host} />

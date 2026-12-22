@@ -62,6 +62,35 @@ describe('wire rules (05 §8.2)', () => {
   });
 });
 
+describe('a network one only looks at (05 §16)', () => {
+  it('takes no step, undo or redo of one, and says so each time', () => {
+    const g = graph(['ab']);
+    g.transaction({ key: 't' }, (tx) => tx.connect('b', 'c'));
+    g.transaction({ key: 't' }, (tx) => tx.connect('c', 'd'));
+    g.undo();
+    let said = 0;
+    g.locked = () => {
+      said += 1;
+    };
+    const before = g.version;
+    expect(g.transaction({ key: 't' }, (tx) => tx.connect('d', 'e'))).toBeNull();
+    expect(g.amend((tx) => tx.connect('d', 'e'))).toBeNull();
+    expect(g.undo()).toBeNull();
+    expect(g.redo()).toBeNull();
+    expect([said, g.version, wires(g)]).toEqual([4, before, ['ab', 'bc']]);
+  });
+
+  it('still follows what others did, and takes steps once let in', () => {
+    const g = graph(['ab']);
+    g.locked = () => undefined;
+    g.derive({ key: 'others' }, (tx) => tx.connect('b', 'c'));
+    expect(wires(g)).toEqual(['ab', 'bc']);
+    g.locked = null;
+    g.transaction({ key: 't' }, (tx) => tx.connect('c', 'd'));
+    expect(wires(g)).toEqual(['ab', 'bc', 'cd']);
+  });
+});
+
 describe('insert into a wire (05 §8.4)', () => {
   it('replaces A → B by A → X → B', () => {
     const g = graph(['ab']);

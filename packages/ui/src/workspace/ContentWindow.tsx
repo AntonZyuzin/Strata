@@ -1,5 +1,5 @@
 import { type Locale, t } from '@strata/i18n';
-import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Glyph } from '../TabBar';
 import { CANVAS_MIN, dragged, EdgeGrip, type Frame, type Grab, WindowGrips } from './grips';
@@ -287,6 +287,8 @@ export function WindowTitle(props: {
   onClose: () => void;
   /** The plate pressed: a floating window moves with it (`useWindowFrame`). */
   onGrab?: ((e: ReactPointerEvent) => void) | undefined;
+  /** What the content adds before the window's own tools: «Поделиться» of a board. */
+  extra?: ReactNode;
 }) {
   const { locale, mode, onMode } = props;
   const tool = (label: string, glyph: Parameters<typeof Glyph>[0]['name'], run: () => void) => (
@@ -315,6 +317,7 @@ export function WindowTitle(props: {
     >
       <h2 title={props.title}>{props.title}</h2>
       <div className="window-tools">
+        {props.extra}
         {props.onLocate ? tool(t(locale, 'window.locate'), 'locate', props.onLocate) : null}
         {onMode
           ? tool(t(locale, mode === 'pinned' ? 'window.unpin' : 'window.pin'), 'dock', () =>

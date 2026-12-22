@@ -1,4 +1,4 @@
-import { newId } from '@strata/backend';
+import { atLeast, newId } from '@strata/backend';
 import {
   BOARD_COLORS,
   BOARD_TOOL_GROUPS,
@@ -18,6 +18,7 @@ import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { type CSSProperties, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
+import { useBoardRole, useServer } from '../server/context';
 import {
   DockEdge,
   dockRoom,
@@ -118,9 +119,22 @@ export function BoardWindow(props: {
   onEscape: () => void;
   onClose: () => void;
   onReady?: (handle: BoardHandle) => void;
+  /**
+   * The board is the whole screen (06 §16, ADR-0018), its name on the tab: a
+   * strip instead of the title plate, with the way to its workspace for one
+   * who is in it.
+   */
+  alone?: { onSpace?: (() => void) | undefined; refusal: string | null } | undefined;
+  /** The comment to open at once: named in the address (06 §20). */
+  thread?: string | undefined;
 }) {
-  const { locale } = props;
+  const { locale, alone } = props;
   const [tool, setTool] = useState<BoardTool>('selection');
+  // On a server a board has its owner, and one's role on it says what one may
+  // here (05 §16); a board of the device is one's own.
+  const server = useServer();
+  const role = useBoardRole(props.ids);
+  const viewOnly = !atLeast(role, 'editor');
   // Excalidraw's start as BoardCanvas sets it: paper text.
   const [ink, setInk] = useState<BoardColorName>('paper');
   const board = useRef<BoardHandle | null>(null);
@@ -141,7 +155,7 @@ export function BoardWindow(props: {
   useEffect(() => () => undo?.free(), [undo]);
   const ids = props.ids;
   const insert = (kind: WidgetKind, at?: PagePoint) => {
-    if (!ids) return;
+    if (!ids || viewOnly) return;
     const id = newId();
     board.current?.insertWidget(kind, id, widgetLink(ids.workspace, ids.board, id), at);
   };
@@ -186,10 +200,23 @@ export function BoardWindow(props: {
     pictureAt.current = at ?? null;
     picture.current?.click();
   };
+  const roleText = viewOnly
+    ? t(locale, role === 'commenter' ? 'role.onlyComment' : 'role.onlyLook')
+    : null;
+  const share =
+    server?.home.me && ids ? (
+      <button
+        type="button"
+        className="srv-share"
+        onClick={() => server.share(ids.workspace, ids.board)}
+      >
+        {t(locale, 'share.open')}
+      </button>
+    ) : null;
   return (
     <section
       ref={box}
-      className="window board-window"
+      className={alone ? 'window board-window is-alone' : 'window board-window'}
       {...modeProps(
         props.mode ?? 'float',
         props.dock ?? null,
@@ -207,7 +234,8 @@ export function BoardWindow(props: {
       onKeyDownCapture={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         const esc = e.key === 'Escape';
-        const leave = esc || (e.code === 'KeyU' && !e.shiftKey);
+        // Alone on the screen there is nowhere to leave to: `Esc` is the scene's.
+        const leave = !alone && (esc || (e.code === 'KeyU' && !e.shiftKey));
         // A text keeps its keys, a box or a radio all but `Esc` and `U`:
         // from a to-do's box `Tab` goes on, not to the board's menu.
         if (editable(e.target) && !(leave && toggle(e.target))) return;
@@ -224,7 +252,7 @@ export function BoardWindow(props: {
         const onBoard =
           e.target === box.current ||
           (e.target instanceof Node && stage.current?.contains(e.target) === true);
-        if (e.key === 'Tab' && !e.shiftKey && onBoard) {
+        if (e.key === 'Tab' && !e.shiftKey && onBoard && !viewOnly) {
           // On the board `Tab` puts something there, as on the canvas (06 §5.1);
           // on the toolbar it walks the buttons.
           e.preventDefault();
@@ -233,23 +261,46 @@ export function BoardWindow(props: {
           return;
         }
         const k = TOOL_BY_KEY.get(e.key.toUpperCase());
-        if (!k) return;
+        if (!k || viewOnly) return;
         // Excalidraw would refuse the switch itself: the tool is the host's.
         e.preventDefault();
         e.stopPropagation();
         setTool(k);
       }}
     >
-      <WindowTitle
-        locale={locale}
-        title={title}
-        mode={props.mode ?? 'float'}
-        onMode={props.onMode}
-        onLocate={props.onLocate}
-        closeLabel={t(locale, 'board.close')}
-        onClose={props.onClose}
-        onGrab={onTitleGrab}
-      />
+      {alone ? (
+        <header className="srv-strip">
+          {alone.onSpace ? (
+            <button type="button" onClick={alone.onSpace}>
+              {t(locale, 'boardTab.back')}
+            </button>
+          ) : null}
+          {roleText ? <span className="srv-role-note">{roleText}</span> : null}
+          <span className="srv-refusal" role="alert" title={alone.refusal ?? undefined}>
+            {alone.refusal}
+          </span>
+          {share}
+        </header>
+      ) : (
+        <WindowTitle
+          locale={locale}
+          title={title}
+          mode={props.mode ?? 'float'}
+          onMode={props.onMode}
+          onLocate={props.onLocate}
+          closeLabel={t(locale, 'board.close')}
+          onClose={props.onClose}
+          onGrab={onTitleGrab}
+          extra={
+            roleText || share ? (
+              <>
+                {roleText ? <span className="srv-role-note">{roleText}</span> : null}
+                {share}
+              </>
+            ) : null
+          }
+        />
+      )}
       {grips}
       {props.mode === 'pinned' && props.onDock ? (
         <DockEdge
@@ -260,76 +311,78 @@ export function BoardWindow(props: {
         />
       ) : null}
       <div className="board-main">
-        <fieldset className="board-tools">
-          <legend className="sr-only">{t(locale, 'board.tools')}</legend>
-          {BOARD_TOOL_GROUPS.map((group) => (
-            <div key={group[0]} className="board-tool-group">
-              {group.map((k) => {
-                const name = t(locale, `board.tool.${k}` as const);
-                return (
-                  <label
-                    key={k}
-                    className={tool === k ? 'board-tool is-active' : 'board-tool'}
-                    title={t(locale, 'board.toolKey', { name, key: BOARD_TOOL_KEYS[k] })}
-                  >
-                    <input
-                      type="radio"
-                      name="board-tool"
-                      value={k}
-                      aria-label={name}
-                      checked={tool === k}
-                      onChange={() => setTool(k)}
-                    />
-                    <span
-                      className="kind-icon"
-                      style={{ '--glyph': glyphUrl(TOOL_GLYPH[k]) } as CSSProperties}
-                      aria-hidden="true"
-                    />
-                  </label>
-                );
-              })}
-              {group.includes('text') ? (
-                <button
-                  type="button"
-                  className="board-tool board-picture"
-                  aria-label={t(locale, 'board.insertPicture')}
-                  title={t(locale, 'board.pictureHint')}
-                  onClick={() => choosePicture()}
-                >
-                  <span
-                    className="kind-icon"
-                    style={{ '--glyph': glyphUrl('picture') } as CSSProperties}
-                    aria-hidden="true"
-                  />
-                </button>
-              ) : null}
-            </div>
-          ))}
-          {ids ? (
-            <div className="board-tool-group">
-              {WIDGET_KINDS.map((kind) => {
-                const name = t(locale, `board.widget.${kind}` as const);
-                return (
+        {viewOnly ? null : (
+          <fieldset className="board-tools">
+            <legend className="sr-only">{t(locale, 'board.tools')}</legend>
+            {BOARD_TOOL_GROUPS.map((group) => (
+              <div key={group[0]} className="board-tool-group">
+                {group.map((k) => {
+                  const name = t(locale, `board.tool.${k}` as const);
+                  return (
+                    <label
+                      key={k}
+                      className={tool === k ? 'board-tool is-active' : 'board-tool'}
+                      title={t(locale, 'board.toolKey', { name, key: BOARD_TOOL_KEYS[k] })}
+                    >
+                      <input
+                        type="radio"
+                        name="board-tool"
+                        value={k}
+                        aria-label={name}
+                        checked={tool === k}
+                        onChange={() => setTool(k)}
+                      />
+                      <span
+                        className="kind-icon"
+                        style={{ '--glyph': glyphUrl(TOOL_GLYPH[k]) } as CSSProperties}
+                        aria-hidden="true"
+                      />
+                    </label>
+                  );
+                })}
+                {group.includes('text') ? (
                   <button
-                    key={kind}
                     type="button"
-                    className="board-tool board-widget-add"
-                    data-widget={kind}
-                    aria-label={name}
-                    title={t(locale, `board.widget.${kind}Hint` as const)}
-                    onClick={() => insert(kind)}
+                    className="board-tool board-picture"
+                    aria-label={t(locale, 'board.insertPicture')}
+                    title={t(locale, 'board.pictureHint')}
+                    onClick={() => choosePicture()}
                   >
                     <span
                       className="kind-icon"
-                      style={{ '--glyph': glyphUrl(WIDGET_GLYPH[kind]) } as CSSProperties}
+                      style={{ '--glyph': glyphUrl('picture') } as CSSProperties}
                       aria-hidden="true"
                     />
                   </button>
-                );
-              })}
-            </div>
-          ) : null}
-        </fieldset>
+                ) : null}
+              </div>
+            ))}
+            {ids ? (
+              <div className="board-tool-group">
+                {WIDGET_KINDS.map((kind) => {
+                  const name = t(locale, `board.widget.${kind}` as const);
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      className="board-tool board-widget-add"
+                      data-widget={kind}
+                      aria-label={name}
+                      title={t(locale, `board.widget.${kind}Hint` as const)}
+                      onClick={() => insert(kind)}
+                    >
+                      <span
+                        className="kind-icon"
+                        style={{ '--glyph': glyphUrl(WIDGET_GLYPH[kind]) } as CSSProperties}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </fieldset>
+        )}
         <div
           ref={stage}
           className="board-stage"
@@ -339,6 +392,11 @@ export function BoardWindow(props: {
           // A picture dragged out of a browser is a link, not a file: fetched
           // and put where it was let go (Excalidraw takes the files itself).
           onDropCapture={(e) => {
+            if (viewOnly) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
             if (e.dataTransfer.files.length > 0 || !props.onPictureLink) return;
             const link = pictureLink(e.dataTransfer);
             if (!link) return;
@@ -354,7 +412,8 @@ export function BoardWindow(props: {
             {doc && undo ? (
               <BoardCanvas
                 doc={doc}
-                tool={tool}
+                tool={viewOnly ? 'hand' : tool}
+                viewOnly={viewOnly}
                 onChange={props.onChange}
                 onReady={(h) => {
                   board.current = h;
@@ -372,7 +431,14 @@ export function BoardWindow(props: {
                   }
                 }}
                 renderWidget={(w) => (
-                  <BoardWidget locale={locale} doc={doc} id={w.id} kind={w.kind} undo={undo} />
+                  <BoardWidget
+                    locale={locale}
+                    doc={doc}
+                    id={w.id}
+                    kind={w.kind}
+                    undo={undo}
+                    viewOnly={viewOnly}
+                  />
                 )}
               />
             ) : null}
@@ -402,26 +468,28 @@ export function BoardWindow(props: {
           onClose={() => setInserting(null)}
         />
       ) : null}
-      <fieldset className="board-colors">
-        <legend className="sr-only">{t(locale, 'board.colors')}</legend>
-        {BOARD_COLORS.map((c) => (
-          <button
-            key={c.name}
-            type="button"
-            className={
-              c.name === ink ? 'ins-swatch board-swatch is-active' : 'ins-swatch board-swatch'
-            }
-            data-color={c.name}
-            style={{ background: c.color }}
-            aria-label={named(c.name)}
-            aria-pressed={c.name === ink}
-            title={t(locale, 'board.swatch', { name: named(c.name) })}
-            // The text being typed keeps its focus and takes the colour.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => paint(c.name)}
-          />
-        ))}
-      </fieldset>
+      {viewOnly ? null : (
+        <fieldset className="board-colors">
+          <legend className="sr-only">{t(locale, 'board.colors')}</legend>
+          {BOARD_COLORS.map((c) => (
+            <button
+              key={c.name}
+              type="button"
+              className={
+                c.name === ink ? 'ins-swatch board-swatch is-active' : 'ins-swatch board-swatch'
+              }
+              data-color={c.name}
+              style={{ background: c.color }}
+              aria-label={named(c.name)}
+              aria-pressed={c.name === ink}
+              title={t(locale, 'board.swatch', { name: named(c.name) })}
+              // The text being typed keeps its focus and takes the colour.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => paint(c.name)}
+            />
+          ))}
+        </fieldset>
+      )}
     </section>
   );
 }

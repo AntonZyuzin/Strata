@@ -37,12 +37,15 @@ fn the_server_comes_up_answers_and_stops_when_told() {
     assert!(!none.status.success() && said(&none).contains("нет данных сервера"));
     assert!(!data.exists());
 
-    let mut server = Running(
-        strata(&["serve", "--listen", "127.0.0.1:0", "--data", folder])
+    // `compose.yaml` gives the variable always: unset by the one who runs it, it is empty.
+    let serve = |behind: &str| {
+        let server = strata(&["serve", "--listen", "127.0.0.1:0", "--data", folder])
+            .env("STRATA_BEHIND_PROXY", behind)
             .stdout(Stdio::piped())
-            .spawn()
-            .expect("starts"),
-    );
+            .spawn();
+        Running(server.expect("starts"))
+    };
+    let mut server = serve("");
     let mut lines = BufReader::new(server.0.stdout.take().expect("its words")).lines();
     let up = lines.next().expect("a line").expect("text");
     let at = up.split("http://").nth(1).expect("an address").trim();
@@ -65,5 +68,17 @@ fn the_server_comes_up_answers_and_stops_when_told() {
     );
     assert!(server.0.wait().expect("ends").success());
     assert!(!strata(&health).status().expect("runs").success());
+
+    // Behind a proxy the way to it is the proxy's: nothing to warn of.
+    let mut server = serve("1");
+    let mut lines = BufReader::new(server.0.stdout.take().expect("its words")).lines();
+    let up = lines.next().expect("a line").expect("text");
+    assert!(up.contains("http://"), "{up}");
+    let _ = Command::new("kill").arg(server.0.id().to_string()).status();
+    let rest: Vec<String> = lines.map_while(Result::ok).collect();
+    assert!(
+        !rest.iter().any(|l| l.contains("не зашифровано")),
+        "{rest:?}"
+    );
     let _ = std::fs::remove_dir_all(&data);
 }

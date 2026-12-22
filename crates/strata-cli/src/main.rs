@@ -83,7 +83,13 @@ struct Serve {
     web: Option<PathBuf>,
     /// A reverse proxy stands in front: trust its X-Forwarded-For and
     /// X-Forwarded-Proto. Without a proxy anyone could write them.
-    #[arg(long, env = "STRATA_BEHIND_PROXY")]
+    // As a variable: empty, `0`, `no` or `false` — not behind one, `1` — behind.
+    #[arg(
+        long,
+        env = "STRATA_BEHIND_PROXY",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
     behind_proxy: bool,
 }
 

@@ -41,6 +41,9 @@ pub fn serve(lang: Lang, s: crate::Serve) -> ExitCode {
         let app = App::open(config)?;
         let listener = TcpListener::bind(s.listen).await?;
         println!("{}", words::serving(lang, listener.local_addr()?));
+        if !s.behind_proxy {
+            println!("{}", words::in_the_open(lang));
+        }
         strata_server::serve(app, listener, stopped()).await
     };
     match Runtime::new().and_then(|r| r.block_on(run)) {

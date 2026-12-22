@@ -1,0 +1,31 @@
+# Gexogon's server (11 §3.3).
+#
+#   docker compose up -d      then http://<this machine>:8080 — the first to
+#                             come, within half an hour, is its administrator
+#   docker compose exec server strata admin reset-password <login>
+#
+# Another port: GEXOGON_PORT=80 docker compose up -d
+# Behind a proxy with HTTPS: ports "127.0.0.1:8080:8080" and STRATA_BEHIND_PROXY=1.
+name: gexogon
+
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${GEXOGON_PORT:-8080}:8080"
+    environment:
+      STRATA_BEHIND_PROXY: "${STRATA_BEHIND_PROXY:-}"
+      # Its words in the log and in `strata admin` — in the language of this machine.
+      LANG: "${LANG:-}"
+    volumes:
+      # Accounts, workspaces, comments and their daily copies: all there is to keep.
+      - data:/var/lib/strata
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

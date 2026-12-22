@@ -16,7 +16,7 @@ path = "src/main.rs"
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-strata-core.workspace = true
+strata-core = { path = "../strata-core", default-features = false, features = ["sqlite"] }
 strata-model.workspace = true
 strata-server.workspace = true
 # The system's language for the messages (11 §4): Russian or English.

@@ -1,0 +1,21 @@
+# What the image is made of, and nothing else (Dockerfile).
+*
+!.cargo
+!Cargo.toml
+!Cargo.lock
+!crates
+!spikes
+!packages
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+**/node_modules
+**/dist
+**/pkg
+**/target
+**/gen
+**/test-results
+**/playwright-report
+**/.env*
+**/*.local.*

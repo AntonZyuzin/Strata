@@ -365,7 +365,7 @@ pub fn locked(lang: Lang, who: &str) -> String {
     )
 }
 
-/// The server is up: where to open it, and that nothing encrypts it (11 §3).
+/// The server is up: where to open it (11 §3).
 pub fn serving(lang: Lang, at: SocketAddr) -> String {
     let open = if at.ip().is_unspecified() {
         let port = at.port();
@@ -377,13 +377,15 @@ pub fn serving(lang: Lang, at: SocketAddr) -> String {
     } else {
         format!("http://{at}")
     };
-    format!(
-        "{} {open}\n{}",
-        lang.pick("Сервер Gexogon работает:", "The Gexogon server is up:"),
-        lang.pick(
-            "Соединение не зашифровано: для доступа из интернета поставьте перед сервером HTTPS-прокси.",
-            "The connection is not encrypted: put an HTTPS proxy in front before opening it to the internet."
-        )
+    let up = lang.pick("Сервер Gexogon работает:", "The Gexogon server is up:");
+    format!("{up} {open}")
+}
+
+/// Nothing encrypts the way to it: said when no proxy stands in front.
+pub fn in_the_open(lang: Lang) -> &'static str {
+    lang.pick(
+        "Соединение не зашифровано: для доступа из интернета поставьте перед сервером HTTPS-прокси.",
+        "The connection is not encrypted: put an HTTPS proxy in front before opening it to the internet.",
     )
 }
 

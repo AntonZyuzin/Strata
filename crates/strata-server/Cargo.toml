@@ -18,7 +18,8 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-strata-core.workspace = true
+# Without `net`: the server reads no pages of the web (11 §8), and needs no TLS of the system.
+strata-core = { path = "../strata-core", default-features = false, features = ["sqlite"] }
 strata-model.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

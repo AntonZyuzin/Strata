@@ -28,7 +28,7 @@ export function showable(
  * from; a click or `Enter` goes to that node (09 §3.4), its shortcut button
  * or `Alt+Enter` shows it here — an appearance beside the node (05 §5).
  * «Показать все здесь» asks first past ten nodes. Opens by the mark, kept
- * inside the canvas; the Tab menu's window, its width in `ch`.
+ * inside the canvas; the menus' window, its width in `ch`.
  */
 export function ExternalList(props: {
   locale: Locale;

@@ -1,58 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { loadSearch, rankByName } from '@strata/search';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  type AppActions,
-  available,
-  COMMANDS,
-  type CommandContext,
-  commandNames,
-  rankedCommands,
-  whyNot,
-} from './commands';
+import { commandContext as ctx } from './commandContext.fixture';
+import { type AppActions, available, COMMANDS, type CommandContext, whyNot } from './commands';
+import { smartCommandNames } from './smartSearch';
 
 beforeAll(async () => {
   const wasm = new URL('../../../search/pkg/strata_search_bg.wasm', import.meta.url);
   await loadSearch(readFileSync(wasm));
 });
 
-const ctx = (over: Partial<CommandContext> = {}): CommandContext => ({
-  view: '2d',
-  selected: 0,
-  current: null,
-  canUndo: false,
-  canRedo: false,
-  canBack: false,
-  canForward: false,
-  marks: [false, false, false, false, false],
-  clip: false,
-  act: () => undefined,
-  goTo: () => undefined,
-  find: () => undefined,
-  walk: () => undefined,
-  setMark: () => undefined,
-  goMark: () => undefined,
-  mapAct: () => undefined,
-  history: () => undefined,
-  trash: 0,
-  emptyTrash: () => undefined,
-  quality: 'auto',
-  setQuality: () => undefined,
-  help: () => undefined,
-  typePath: () => undefined,
-  nextArea: () => undefined,
-  copyPath: () => undefined,
-  copyLink: () => undefined,
-  toggleSplit: () => undefined,
-  ...over,
-});
-
+/** The commands a query finds by their titles and words, best first, each once. */
 const find = (q: string) => {
-  const { names, of } = commandNames();
-  return rankedCommands(rankByName(q, names, names.length), of).map((c) => c.id);
+  const { names, of } = smartCommandNames();
+  const ids = rankByName(q, names, names.length).map((r) => of[r.index]?.id);
+  return [...new Set(ids)];
 };
 
-describe('the command palette (09 §3.5)', () => {
+describe('the commands of the search window (09 §3.5)', () => {
   it('finds a command by its title in either language and by its aliases', () => {
     expect(find('разложить')[0]).toBe('canvas.layout');
     expect(find('layout')[0]).toBe('canvas.layout');
@@ -91,7 +56,7 @@ describe('the command palette (09 §3.5)', () => {
     expect(can('map.quality.auto', ctx())).toBe(false);
   });
 
-  it('says why a command cannot run now, for «Все команды»', () => {
+  it('says why a command cannot run now', () => {
     const why = (id: string, c: CommandContext) => {
       const command = COMMANDS.find((x) => x.id === id);
       if (!command) throw new Error(`no command ${id}`);
@@ -164,16 +129,6 @@ describe('the command palette (09 §3.5)', () => {
     expect(find('wrap in a folder')[0]).toBe('canvas.wrap');
     expect(find('появление')[0]).toBe('canvas.pasteAppearance');
     expect(find('вырезать')[0]).toBe('canvas.cut');
-  });
-
-  it('finds nothing for a node’s name, which `Enter` takes to the nodes (☑ Q-09-11)', () => {
-    // The names the e2e tests type into the palette for that.
-    expect(find('Мельница')).toEqual([]);
-    expect(find('Дневник')).toEqual([]);
-    // Only a command that cannot run now: the palette says so instead.
-    const matched = COMMANDS.filter((c) => find('удалить').includes(c.id));
-    expect(matched.length).toBeGreaterThan(0);
-    expect(matched.filter((c) => available(c, ctx()))).toEqual([]);
   });
 
   it('every command has words to be found by and an id of its own', () => {

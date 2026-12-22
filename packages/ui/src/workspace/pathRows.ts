@@ -3,11 +3,10 @@ import type { Locale } from '@strata/i18n';
 import { escapeSegment, pathLabel, segmentSpans } from './paths';
 
 /**
- * The path mode of the search windows (09 §2.1, §4.4): a query that starts
+ * The path mode of the search window (09 §2.1, §4.4): a query that starts
  * with `/`, `./` or `../` is a path; the core resolves it from the entry
  * path, and the rows are what it names, or the names nearest to the segment
- * that names nothing. `«Найти или создать»` (☑ Q-06-26) and the star map's
- * search share these.
+ * that names nothing.
  */
 
 /** A query in the path mode: it starts with `/`, `./`, `../`. */
@@ -45,13 +44,12 @@ export function pathInto(query: string, answer: Resolved | null): PathHit | null
     : null;
 }
 
-/** The rows of a path's answer, `limit` at most. */
+/** The rows of a path's answer. */
 export function pathRows(
   query: string,
   answer: Resolved | null,
   items: readonly TreeItem[],
   locale: Locale,
-  limit: number,
 ): PathRow[] {
   const into = pathInto(query, answer);
   if (into) {
@@ -59,12 +57,11 @@ export function pathRows(
     return items
       .filter((i) => i.parent === net || (i.appears ?? []).includes(net))
       .sort((a, b) => a.name.localeCompare(b.name, locale) || (a.id < b.id ? -1 : 1))
-      .slice(0, limit)
       .map((i) =>
         hitRow({ path: [...into.path, [i.id, i.name]], kind: i.kind, primary: i.parent === net }),
       );
   }
-  return (answer ? (answer.missing?.near ?? answer.found) : []).slice(0, limit).map(hitRow);
+  return (answer ? (answer.missing?.near ?? answer.found) : []).map(hitRow);
 }
 
 /** The segment of the query that named nothing, where a name offered goes. */

@@ -1,4 +1,4 @@
-import { type ImportItem } from '@strata/backend';
+import type { ImportItem } from '@strata/backend';
 import { describe, expect, it } from 'vitest';
 import { nextReportFocus } from './ImportReportWindow';
 import { keepsFocusFromCanvas, keepsOverlayKeys, overlayOpenOf } from './WorkspaceScreen';
@@ -34,14 +34,12 @@ function report(...items: ImportItem[]): readonly ImportItem[] {
 }
 
 const closedScreen: ScreenState = {
-  menu: null,
+  search: null,
   iconPick: null,
   colorPick: null,
   bgPick: null,
   help: false,
   name: null,
-  finder: null,
-  palette: false,
   modal: false,
   view3d: '2d',
   boardFocus: false,
@@ -56,8 +54,7 @@ const clearingScreen: Parameters<typeof keepsFocusFromCanvas>[0] = {
   colorPick: null,
   bgPick: null,
   help: false,
-  finder: null,
-  palette: false,
+  search: null,
   removal: null,
   emptying: null,
   interrupted: null,
@@ -115,8 +112,8 @@ describe('overlayOpenOf', () => {
     expect(overlayOpenOf({ ...closedScreen, modal: true })).toBe(true);
   });
 
-  it('is true for a menu', () => {
-    expect(overlayOpenOf({ ...closedScreen, menu: {} })).toBe(true);
+  it('is true for the search window', () => {
+    expect(overlayOpenOf({ ...closedScreen, search: {} })).toBe(true);
   });
 
   it('is true for the 3d view', () => {
@@ -150,6 +147,10 @@ describe('keepsFocusFromCanvas', () => {
 
   it('is true while the import report is open', () => {
     expect(keepsFocusFromCanvas({ ...clearingScreen, importReport: {} })).toBe(true);
+  });
+
+  it('is true while a search opened to find is there', () => {
+    expect(keepsFocusFromCanvas({ ...clearingScreen, search: {} })).toBe(true);
   });
 
   it('is true while the trash is being emptied', () => {

@@ -97,7 +97,7 @@ async function spaceShown(page: Page) {
   await expect(page.locator('.workspace')).toHaveAttribute('data-depth', '1', { timeout: 15_000 });
 }
 
-/** A folder from the `Tab` menu at a part of the canvas. */
+/** A folder from the search window `Tab` opens, at a part of the canvas. */
 async function folder(page: Page, fx: number, fy: number, name: string) {
   const c = await box(page, '.proto-canvas');
   await page.mouse.move(c.x + c.width * fx, c.y + c.height * fy);
@@ -105,6 +105,8 @@ async function folder(page: Page, fx: number, fy: number, name: string) {
   await expect(page.locator('.tab-menu')).toBeVisible();
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
+  // `Enter` waits for what is found (09 §3): till then `Esc` would close it empty.
+  await expect(page.locator('.tab-menu')).toHaveCount(0);
 }
 
 test('from the first start to a board shared and a password reset', async ({ browser, server }) => {

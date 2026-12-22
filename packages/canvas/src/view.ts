@@ -292,7 +292,7 @@ export class CanvasView {
 
   /**
    * Dims every node but `ids` to 25 % with the wires not between two of
-   * them (07 §4.5 «Приглушено линзой»; `Ctrl+F`, 09 §3.3); null — none dimmed.
+   * them (07 §4.5 «Приглушено линзой»; the search, 09 §3.3); null — none dimmed.
    */
   get lens(): ReadonlySet<string> | null {
     return this.lensIds;

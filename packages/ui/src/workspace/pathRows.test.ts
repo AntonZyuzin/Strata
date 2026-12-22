@@ -41,7 +41,7 @@ describe('the path mode of the search windows (09 §4.4, ☑ Q-06-26)', () => {
     expect(pathInto('/Игра/', answer)).toBe(answer.found[0]);
     // Without the slash the path names the network itself.
     expect(pathInto('/Игра', answer)).toBeNull();
-    const rows = pathRows('/Игра/', answer, tree, 'ru', 12);
+    const rows = pathRows('/Игра/', answer, tree, 'ru');
     expect(rows.map((r) => [r.name, r.path, r.hit.primary])).toEqual([
       ['Арт', 'Игра', true],
       ['Боёвка', 'Игра', true],
@@ -61,7 +61,7 @@ describe('the path mode of the search windows (09 §4.4, ☑ Q-06-26)', () => {
       'network',
     );
     const answer: Resolved = { found: [], missing: { at: 1, near: [near] } };
-    expect(pathRows('/Игра/Ауд', answer, [], 'ru', 12).map((r) => [r.name, r.path])).toEqual([
+    expect(pathRows('/Игра/Ауд', answer, [], 'ru').map((r) => [r.name, r.path])).toEqual([
       ['Аудио', 'Игра'],
     ]);
     expect(missingSpan('/Игра/Ауд', answer)).toEqual({ start: 6, end: 9 });

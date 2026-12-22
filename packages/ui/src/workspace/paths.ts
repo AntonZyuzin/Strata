@@ -4,8 +4,8 @@ import { hasCanvas, type TreeItem } from '@strata/backend';
 export type NamedPath = readonly (readonly [string, string])[];
 
 /**
- * A network's path as a row shows it: the names under the root, as
- * «Найти или создать» shows them (09 §3.4); the root by its own name.
+ * A network's path as a row shows it: the names under the root, as the
+ * search window shows them (09 §3.4); the root by its own name.
  */
 export function pathLabel(path: NamedPath): string {
   if (path.length <= 1) return path[0]?.[1] ?? '';

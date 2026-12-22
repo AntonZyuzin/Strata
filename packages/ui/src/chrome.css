@@ -922,6 +922,13 @@ button:focus-visible {
   flex-direction: column;
 }
 
+/* The window opened or worked in last is over the others, whatever its mode (06 §2.2). */
+.workspace[data-front="note"] .note-window,
+.workspace[data-front="board"] .board-window,
+.workspace[data-front="viewer"] .asset-window {
+  z-index: 7;
+}
+
 .board-main {
   flex: 1;
   min-height: 0;
@@ -1384,7 +1391,7 @@ button:focus-visible {
   inset: 0;
 }
 
-/* Tab menu (07 §8.2): a window without a title, prompt `>`, inverse current row. */
+/* A menu with a field (07 §8.2): a window without a title, inverse current row. */
 .tab-menu {
   width: 52ch;
   position: fixed;
@@ -1458,30 +1465,31 @@ button:focus-visible {
   color: var(--st-color-text-muted);
 }
 
+/* A node's path or a reason in the wide window: its own width, never half the row. */
+.search-window .tab-menu-detail {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+
 .tab-menu-row.is-current .tab-menu-detail {
   color: inherit;
 }
 
-/* A command that cannot run now, under «Все команды» (09 §3.5): grey as a
-   disabled menu row, the reason in its tooltip; current, it is framed, not
-   filled — the bar would say it runs. */
-.tab-menu-row.is-unavailable,
-.tab-menu-row.is-unavailable .tab-menu-detail {
+/* A command that cannot run now (09 §3.5): its name grey as a disabled menu
+   row's, the reason beside it in the grey one reads; current, it is framed,
+   not filled — the bar would say it runs. */
+.tab-menu-row.is-unavailable {
   color: var(--st-color-text-disabled);
   cursor: default;
+}
+
+.tab-menu-row.is-unavailable .tab-menu-detail {
+  color: var(--st-color-text-muted);
 }
 
 .tab-menu-row.is-current.is-unavailable {
   background: transparent;
   box-shadow: inset 0 0 0 var(--u) var(--st-color-frame);
-}
-
-/* «Все команды» at the prompt's end: its label stays whole in both languages. */
-.palette-all {
-  flex: none;
-  min-height: 0;
-  white-space: nowrap;
-  color: var(--st-color-text-muted);
 }
 
 .tab-menu-empty {
@@ -1492,7 +1500,8 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 
-/* The Tab menu on the star map (08 §6.4): where the node goes, one line. */
+/* Under the search window's field: what a choice is wired from (06 §5.3), on
+   the star map where it goes too (08 §6.4). One line. */
 .tab-menu-target {
   padding: calc(2 * var(--u)) calc(4 * var(--u)) 0;
   color: var(--st-color-text-muted);
@@ -1501,146 +1510,89 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 
-/* `Ctrl+F` (09 §3.3): a bar at the canvas's top middle, its width in the
-   UI font's `ch` whatever the language; the toggles stay pressed in. */
-.find-bar {
-  position: absolute;
-  z-index: 20;
-  top: calc(8 * var(--u));
-  left: calc(var(--layers-w) + (100% - var(--layers-w)) / 2);
-  translate: -50% 0;
-  width: 64ch;
-  padding: calc(3 * var(--u));
-  background: var(--st-color-surface-raised);
-  border: var(--u) solid var(--st-color-frame);
-  box-shadow: var(--st-shadow-menu);
+/* The search window (✅ owner 2026-12-22, 09 §3.1): one for the whole app, in
+   its middle, a fifth down — as Spotlight on a Mac — whatever opened it; its
+   list grows downwards and scrolls. The field is one and a half times the UI
+   face, as the title of «Ноды»: three device pixels a font pixel on DPR 2. */
+.search-window {
+  --search-w: min(80ch, calc(100vw - 32 * var(--u)));
+  --search-top: 18vh;
+  top: var(--search-top);
+  left: calc((100vw - var(--search-w)) / 2);
+  width: var(--search-w);
+  padding: calc(4 * var(--u));
+  box-shadow: var(--st-shadow-window);
 }
 
-.find-row {
-  display: flex;
-  align-items: center;
-  gap: calc(3 * var(--u));
+/* Whole pixels: a pixel font between two of them is a blur. */
+@supports (top: round(1px, 1px)) {
+  .search-window {
+    top: round(var(--search-top), var(--u));
+    left: round(calc((100vw - var(--search-w)) / 2), var(--u));
+  }
 }
 
-.find-row .tab-menu-prompt {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.find-toggle[aria-pressed="true"] {
-  background: var(--st-color-surface-sunken);
-  box-shadow: var(--st-bevel-sunken);
-}
-
-.find-count {
-  flex: none;
-  width: 10ch;
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
+.search-window .tab-menu-prompt {
+  --glyph-size: calc(24 * var(--u));
+  gap: calc(8 * var(--u));
+  min-height: calc(1.5 * var(--st-font-ui-line) + 12 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  font: calc(1.5 * var(--st-font-ui-size)) / calc(1.5 * var(--st-font-ui-line)) var(--st-font-ui);
   color: var(--st-color-text-muted);
 }
 
-.find-fuzzy {
-  padding: calc(2 * var(--u)) calc(4 * var(--u)) 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--st-color-text-muted);
-}
-
-/* The windows centred over the canvas: the command palette and the star
-   map's search. */
-.node-search {
-  translate: -50% 0;
-}
-
-/* There and in «Найти или создать» (☑ Q-06-26) a network's path or a key in
-   the detail column takes more room than a kind. */
-.node-search .tab-menu-row .tab-menu-detail,
-.find-menu .tab-menu-row .tab-menu-detail {
-  max-width: 22ch;
-}
-
-/* The command palette (09 §3.5): the Tab menu's window; its list scrolls past
-   fourteen rows, the keys right in each row. */
-.command-palette .tab-menu-list {
-  max-height: calc(14 * var(--st-size-row));
-  overflow-y: auto;
-}
-
-/* Gecko smart launcher (`Ctrl+F` and clicking the companion): fixed ch width
-   whatever the language, centered top on `Ctrl+F` or anchored above Gecko. */
-.gecko-launcher {
-  width: 60ch;
-  max-width: calc(100% - 16 * var(--u));
-}
-
-.gecko-launcher.is-top {
-  top: calc(8 * var(--u));
-  left: calc(var(--layers-w) + (100% - var(--layers-w)) / 2);
-  translate: -50% 0;
-}
-
-.gecko-launcher .tab-menu-list {
-  max-height: calc(12 * var(--st-size-row));
-  overflow-y: auto;
-}
-
-.gecko-row-where {
-  flex: 0 1 18ch;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--st-color-text-muted);
-  text-align: right;
-}
-
-.gecko-row.is-current .gecko-row-where {
-  color: var(--st-color-selection-fg);
-}
-
-.gecko-row-actions {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: calc(2 * var(--u));
-  margin-left: calc(2 * var(--u));
-}
-
-.gecko-quick-act {
-  display: inline-grid;
-  place-items: center;
-  width: var(--st-size-control);
-  min-width: var(--st-size-control);
-  min-height: var(--st-size-control);
-  padding: 0;
-  border-color: transparent;
+/* The one field of its window, the caret in it: no ring inside its frame. */
+.search-window .tab-menu-prompt > input:focus-visible {
   box-shadow: none;
-  background: transparent;
+}
+
+.search-window .tab-menu-prompt > input::placeholder {
   color: var(--st-color-text-muted);
 }
 
-.gecko-quick-act:hover:not(:disabled) {
-  background: var(--st-color-surface-raised);
-  border-color: var(--st-color-frame);
-  color: var(--st-color-text);
+.search-window .tab-menu-list {
+  max-height: min(calc(16 * var(--st-size-row)), calc(76vh - 64 * var(--u)));
+  overflow-y: auto;
 }
 
-.gecko-row.is-current .gecko-quick-act {
-  color: var(--st-color-selection-fg);
+/* The field alone until something is found: no empty strip under it. */
+.search-window .tab-menu-list:not(:empty) {
+  margin-top: calc(4 * var(--u));
 }
 
-.gecko-row.is-current .gecko-quick-act:hover:not(:disabled) {
-  background: var(--st-color-surface);
-  border-color: var(--st-color-frame);
-  color: var(--st-color-text);
+.search-window .tab-menu-header {
+  padding-top: calc(4 * var(--u));
 }
 
-/* The list behind «↗N» (06 §14): the Tab menu's window, its width in `ch`
+.search-window .tab-menu-row {
+  gap: calc(6 * var(--u));
+}
+
+.search-mark {
+  flex: none;
+  width: calc(16 * var(--u));
+  text-align: center;
+  color: var(--st-color-text-muted);
+}
+
+.search-tail {
+  flex: none;
+  color: var(--st-color-text-muted);
+}
+
+.tab-menu-row.is-current:not(.is-unavailable) :is(.search-mark, .search-tail) {
+  color: inherit;
+}
+
+/* «Открыть», «Связать» of the current row: what its keys do, for the mouse. */
+.search-act {
+  flex: none;
+  min-height: calc(var(--st-size-row) - 4 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  white-space: nowrap;
+}
+
+/* The list behind «↗N» (06 §14): the menus' window, its width in `ch`
    whatever the language; the path and the origin in fixed columns for the
    longest language, each line on one row with an ellipsis. */
 .ext-list {
@@ -1668,7 +1620,7 @@ button:focus-visible {
   max-width: 10ch;
 }
 
-/* The icon palette `Z` (07 §6.3, ☑ Q-07-21): the Tab menu's window, a grid
+/* The icon palette `Z` (07 §6.3, ☑ Q-07-21): the menus' window, a grid
    of presets as they look on a bubble — ink on paper — eight to a row; the
    one under the keys framed in the accent, the node's own pressed in. The
    workspace's own icons come first, «Свои» (07 §6.5): then each group has
@@ -2039,8 +1991,8 @@ button:focus-visible {
 /* Kind glyphs: 16u pixel marks (07 §6.2); the Scene draws the same bitmaps. */
 .kind-icon {
   flex: none;
-  width: calc(16 * var(--u));
-  height: calc(16 * var(--u));
+  width: var(--glyph-size, calc(16 * var(--u)));
+  height: var(--glyph-size, calc(16 * var(--u)));
   background: currentColor;
   -webkit-mask: var(--glyph) center / 100% 100% no-repeat;
   mask: var(--glyph) center / 100% 100% no-repeat;
@@ -2926,7 +2878,7 @@ button.is-danger {
 }
 
 /* «Восстановить из копии» (10 §3.5): the copies in a sunken list, a row
-   each, the chosen one inverse as in the Tab menu; eight rows high before
+   each, the chosen one inverse as in the menus; eight rows high before
    they load and after, then it scrolls; what failed on one line under it. */
 .restore-dialog {
   display: flex;
@@ -2987,7 +2939,7 @@ button.is-danger {
 }
 
 /* «История изменений» (06 §1.2): rows of when, who and what in a sunken
-   list of a fixed height, the chosen one inverse as in the Tab menu, a
+   list of a fixed height, the chosen one inverse as in the menus, a
    changeset taken back grey; what «Откатить» came to on one line under it.
    The columns in ch, wide enough for either language's dates. */
 .history-window {
@@ -3425,7 +3377,7 @@ button.is-danger {
   inset: 0 0 0 var(--layers-w);
 }
 
-/* Context menu (07 §8.2): the Tab menu's rows, a key on the right. */
+/* Context menu (07 §8.2): the menus' rows, a key on the right. */
 .context-menu {
   position: fixed;
   z-index: 30;
@@ -4116,7 +4068,7 @@ button.ws-path-canonical:hover:not(:disabled) {
   border-style: dashed;
 }
 
-/* `▾`'s list and the typed path's answers: the Tab menu's window over the
+/* `▾`'s list and the typed path's answers: the menus' window over the
    path, 40ch whatever the language; thirty rows at most, the rest scrolled. */
 .path-menu {
   position: absolute;
@@ -4287,19 +4239,24 @@ button.ws-path-step:active:not(:disabled) {
    triangles' column, the nodes' icons stand right of it; one and a half
    times the UI face (owner, 2026-10-24: twice was too big): three device
    pixels a font pixel on DPR 2, softer on DPR 1. */
-/* The filter (09 §2): the Tab menu's prompt, under the title. */
-/* 16u on both sides (owner: the sides are 16u): a field shows its edge,
-   the title's 8u on the right is only room for its text. */
-.layers-filter {
-  flex: none;
-  margin: 0 calc(16 * var(--u)) calc(6 * var(--u));
-}
-
 .layers-title {
   flex: none;
   margin: 0;
   padding: calc(14 * var(--u)) calc(8 * var(--u)) calc(8 * var(--u)) calc(16 * var(--u));
   font: calc(1.5 * var(--st-font-ui-size)) / calc(1.5 * var(--st-font-ui-line)) var(--st-font-ui);
+  color: var(--st-color-text);
+}
+
+/* The way into the search window (09 §3.1), drawn as its field. 16u on both
+   sides (owner: the sides are 16u): a field shows its edge, the title's 8u on
+   the right is only room for its text. */
+.layers-search {
+  flex: none;
+  margin: 0 calc(16 * var(--u)) calc(6 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+.layers-search:hover {
   color: var(--st-color-text);
 }
 
@@ -4422,10 +4379,6 @@ button.ws-path-step:active:not(:disabled) {
 .layer-name.is-done .layer-label {
   text-decoration: line-through;
   opacity: 0.6;
-}
-
-.layer-row.is-way .layer-name {
-  color: var(--st-color-text-muted);
 }
 
 /* Rows dragged onto a folder or project (05 §5 «Перенести»): the network

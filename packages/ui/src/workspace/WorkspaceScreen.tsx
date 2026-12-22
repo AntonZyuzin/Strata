@@ -54,17 +54,18 @@ import {
   type IconAuthor,
   type IconPreset,
   iconPresets,
+  type MenuChoice,
   type MenuTarget,
   type OpenAs,
   type Pixels,
   processBackdrop,
+  type SearchLead,
   type StyleParams,
   WIRE_SHAPES,
 } from '@strata/canvas';
 import { noteText } from '@strata/editor';
 import { GeckoCompanion, type GeckoHandle, type GeckoNode, type GeckoRope } from '@strata/gecko';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
-import type { SearchContext } from '@strata/search';
 import { type Quality, qualityOf } from '@strata/view3d/map';
 import type { LoroDoc } from 'loro-crdt';
 import {
@@ -83,6 +84,7 @@ import { flushSync } from 'react-dom';
 import { isTauri, linkPreview, pictureOf } from '../backend';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { copyText } from '../clipboard';
+import { typesInto } from '../dropGuard';
 import { iconSrc, nodeIcon, nodeIconFile, nodeIconImages } from '../icons/Icon';
 import { loadSizes, type Prefs, reading, saveSizes } from '../prefs';
 import { BoardWindow } from '../proto/BoardWindow';
@@ -95,16 +97,8 @@ import {
   mapQuality,
   setMapQuality,
 } from '../proto/map3d';
-import {
-  type FindRows,
-  type MenuGhost,
-  type MenuItem,
-  type MenuNode,
-  remember,
-} from '../proto/menu';
 import { NameInput } from '../proto/NameInput';
 import { NoteWindow } from '../proto/NoteWindow';
-import { type MenuHow, menuOpening, TabMenu } from '../proto/TabMenu';
 import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
 import { followOthers, viewerLock } from '../server/follow';
@@ -124,7 +118,6 @@ import {
   plainBackdrop,
 } from './backgrounds';
 import { ColorPalette } from './ColorPalette';
-import { CommandPalette } from './CommandPalette';
 import {
   loadDock,
   type Moded,
@@ -142,11 +135,11 @@ import { EmptyTrashDialog } from './EmptyTrashDialog';
 import { ExternalList } from './ExternalList';
 import { assetName, embedLink, freeName, NoteResolver, nameKey } from './embeds';
 import { drawEmoji } from './emoji';
-import { GeckoLauncher } from './GeckoLauncher';
 import { geckoEvents } from './gecko';
 import { EdgeGrip, LAYERS_CH, PANEL_CH, roomMax } from './grips';
 import { HelpWindow } from './HelpWindow';
 import { HistoryWindow, type RevertResult } from './HistoryWindow';
+import { onMac } from './help';
 import { IconPalette } from './IconPalette';
 import { ImportReportWindow, type ReportActions } from './ImportReportWindow';
 import { ImportStatus } from './ImportStatus';
@@ -156,7 +149,6 @@ import { InterruptedDialog } from './InterruptedDialog';
 import { fixedLines, fixLine, freshReport, jobOf, reportOf, reportShown } from './imports';
 import { Layers } from './Layers';
 import { mapItems, pathTo, placeIn, removeOps } from './mapSteps';
-import { NodeSearch } from './NodeSearch';
 import { loadMarks, markOf, type NavEntry, NavHistory } from './nav';
 import { OwnIconDialog } from './OwnIconDialog';
 import {
@@ -195,8 +187,18 @@ import {
   pathText,
   samePath,
 } from './paths';
+import { SearchWindow, searchOpening } from './SearchWindow';
 import { SplitBar } from './SplitBar';
-import type { SmartNode } from './smartSearch';
+import {
+  choiceOf,
+  type NodeAct,
+  type NodeActs,
+  type SmartAsk,
+  type SmartGhost,
+  type SmartNode,
+  type SmartRow,
+  wiredFrom,
+} from './smartSearch';
 import { WindowGuard, windowFaults } from './WindowGuard';
 
 /**
@@ -244,6 +246,11 @@ const WINDOW_CLASS: Record<WindowKind, string> = {
   board: '.board-window',
   viewer: '.asset-window',
 };
+/** The content window `at` is in, if any. */
+function windowAt(at: EventTarget | null): WindowKind | null {
+  if (!(at instanceof Element)) return null;
+  return WINDOW_KINDS.find((k) => at.closest(WINDOW_CLASS[k]) !== null) ?? null;
+}
 /** Opens a window; the node's window open already takes the keys. */
 type OpenWindow = <K extends WindowKind>(kind: K, w: NonNullable<WindowState[K]>) => void;
 
@@ -270,14 +277,13 @@ interface Clip {
 interface MapTarget {
   net: string;
   from: string | null;
-  /** The Tab menu's header: `→ path · от «P»`. */
+  /** The search window's line for it: `→ path · от «P»`. */
   target: string;
 }
 
 /** The star map's steps that this screen writes through the core (08 §6). */
 type MapCalls = Pick<MapNav, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'open'>;
 
-const RECENT_KEY = 'strata.tabmenu.recent';
 const TOAST_MS = 6_000;
 const TOAST_UNDO_MS = 10_000;
 /**
@@ -285,15 +291,6 @@ const TOAST_UNDO_MS = 10_000;
  * `Ctrl+\`, the longest item of either language (B6.1, 07 §8).
  */
 const EMPTY_MENU_CH = 36;
-
-function loadRecent(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 const pair = (a: string, b: string) => `${a}\u0000${b}`;
 
@@ -397,20 +394,18 @@ const GESTURE_HINTS: ReadonlySet<HintKey> = new Set<HintKey>([
 ]);
 
 /**
- * Anything that holds the keys over the canvas (Д3): a menu, a pick, a
+ * Anything that holds the keys over the canvas (Д3): the search, a pick, a
  * dialog, the star map, a board's focus. The values arrive as the screen
- * holds them — `null` for a closed menu or pick, a boolean for a switch —
+ * holds them — `null` for a closed search or pick, a boolean for a switch —
  * so the rule reads as the component reads it.
  */
 export function overlayOpenOf(state: {
-  menu: unknown;
+  search: unknown;
   iconPick: unknown;
   colorPick: unknown;
   bgPick: unknown;
   help: boolean;
   name: unknown;
-  finder: unknown;
-  palette: boolean;
   modal: boolean;
   view3d: string;
   boardFocus: boolean;
@@ -419,14 +414,12 @@ export function overlayOpenOf(state: {
   covered: boolean;
 }): boolean {
   return (
-    state.menu !== null ||
+    state.search !== null ||
     state.iconPick !== null ||
     state.colorPick !== null ||
     state.bgPick !== null ||
     state.help ||
     state.name !== null ||
-    state.finder !== null ||
-    state.palette ||
     state.modal ||
     state.view3d !== '2d' ||
     state.boardFocus ||
@@ -446,18 +439,18 @@ export function keepsOverlayKeys(active: boolean, overlay: boolean): boolean {
 }
 
 /**
- * The overlays a shown network does NOT close (Д3): `showIn` clears the menu,
- * the name, the external list and the star map of the active canvas, but a
- * pick, a dialog or a board's focus stays over it. While one is open the
- * canvas must not take the focus.
+ * The overlays a shown network does NOT close (Д3): `showIn` clears the
+ * search opened to make a node there, the name, the external list and the
+ * star map of the active canvas, but one opened to find (`search`), a pick, a
+ * dialog or a board's focus stays over it. While one is open the canvas must
+ * not take the focus.
  */
 export function keepsFocusFromCanvas(state: {
   iconPick: unknown;
   colorPick: unknown;
   bgPick: unknown;
   help: boolean;
-  finder: unknown;
-  palette: boolean;
+  search: unknown;
   removal: unknown;
   emptying: unknown;
   interrupted: unknown;
@@ -473,8 +466,7 @@ export function keepsFocusFromCanvas(state: {
     state.colorPick !== null ||
     state.bgPick !== null ||
     state.help ||
-    state.finder !== null ||
-    state.palette ||
+    state.search !== null ||
     state.removal !== null ||
     state.emptying !== null ||
     state.interrupted !== null ||
@@ -495,7 +487,7 @@ export function WorkspaceScreen(props: {
   prefs: Prefs;
   /** «Настройки» are in front: the canvas leaves the keys alone. */
   covered: boolean;
-  /** The tab bar's steps for the palette (09 §3.5); none in the bench's host. */
+  /** The tab bar's steps for the commands (09 §3.5); none in the bench's host. */
   app?: AppActions | undefined;
   bridge: MutableRefObject<WorkspaceBridge | null>;
   onUndoState: (s: UndoState) => void;
@@ -587,17 +579,21 @@ export function WorkspaceScreen(props: {
     authors: Record<string, IconAuthor>;
     icons: IconPreset[];
   } | null>(null);
-  const [menu, setMenu] = useState<{
-    sx: number;
-    sy: number;
+  /**
+   * The search window (✅ owner 2026-12-22, 09 §3), one for every key that
+   * looks for something or makes a node. `from`, `beside` — the nodes one
+   * chosen in it is wired from, as the editor says.
+   */
+  const [searching, setSearching] = useState<{
+    lead: SearchLead;
     query: string;
+    from: readonly string[];
+    beside: readonly string[];
     named?: string;
-    /** Each opening is a menu of its own (see `menuOpening`). */
+    /** Each opening is a window of its own (see `searchOpening`). */
     seq: number;
-    /** Opened on the star map (08 §6.4): where the node goes, and the header saying so. */
+    /** Opened on the star map to make a node (08 §6.4): where it goes, and the line saying so. */
     map?: MapTarget;
-    /** Opened by `Ctrl+O`: «Найти или создать», the nodes first (☑ Q-06-26). */
-    find?: boolean;
   } | null>(null);
   const [name, setName] = useState<{
     id: string;
@@ -730,8 +726,26 @@ export function WorkspaceScreen(props: {
       />
     );
   };
-  /** The window opened or brought forward last: `Ctrl+W` closes it when the focus is on the canvas. */
-  const lastWindow = useRef<WindowKind | null>(null);
+  /**
+   * The window opened or worked in last: it is over the others (06 §2.2), and
+   * `Ctrl+W` closes it when the focus is on the canvas.
+   */
+  const [front, setFront] = useState<WindowKind | null>(null);
+  const frontRef = useRef(front);
+  frontRef.current = front;
+  useEffect(() => {
+    // A press too: WebKit on a Mac gives a pressed button no focus.
+    const raise = (e: Event) => {
+      const kind = windowAt(e.target);
+      if (kind) setFront(kind);
+    };
+    window.addEventListener('pointerdown', raise, true);
+    window.addEventListener('focusin', raise);
+    return () => {
+      window.removeEventListener('pointerdown', raise, true);
+      window.removeEventListener('focusin', raise);
+    };
+  }, []);
   /** Opens a content window, for the canvas's events made with the canvas. */
   const openWindowRef = useRef<OpenWindow>(() => undefined);
   /** A list opened: its items are in the panel, the keyboard goes there once. */
@@ -741,19 +755,6 @@ export function WorkspaceScreen(props: {
   const [boardFocus, setBoardFocus] = useState(false);
   const [viewerFocus, setViewerFocus] = useState(false);
   const [view3d, setView3d] = useState<MapState>('2d');
-  /**
-   * The star map's search (08 §6.1, §10), with the path the palette began;
-   * on the canvas `Ctrl+O` opens «Найти или создать» (☑ Q-06-26).
-   */
-  const [finder, setFinder] = useState<{ query?: string } | null>(null);
-  /**
-   * Unified Gecko smart search & actions (`Ctrl+F` centered top, or clicking
-   * Gecko anchored above it), carrying any query handed over from `Ctrl+O`.
-   */
-  const [finding, setFinding] = useState<{
-    query: string;
-    anchor?: { x: number; y: number } | undefined;
-  } | null>(null);
   /** The report of the import that made this workspace (13 §3.6, S1 step 7). */
   const [importReport, setImportReport] = useState<ImportReport | null>(
     () => freshReport(opened.workspace.id) ?? null,
@@ -783,8 +784,6 @@ export function WorkspaceScreen(props: {
   const [emptying, setEmptying] = useState<{ count: number; back?: HTMLElement } | null>(null);
   /** Who hears «the cluster in focus or the selected star changed» on the map. */
   const mapChanged = useRef(new Set<() => void>());
-  /** The command palette, `Ctrl+P` (09 §3.5). */
-  const [palette, setPalette] = useState(false);
   /** «Клавиши» (06 §17), `?`. */
   const [help, setHelp] = useState(false);
   /** «История изменений» (06 §1.2). */
@@ -802,7 +801,6 @@ export function WorkspaceScreen(props: {
   const [trash, setTrash] = useState<TrashItem[] | null>(null);
   /** The core's undo and redo: the session's, across networks (05 §11). */
   const [history, setHistory] = useState<History>({ undo: null, redo: null });
-  const [recent, setRecent] = useState<string[]>(loadRecent);
   const [, setVersion] = useState(0);
   /**
    * What network `net` may take of `ids` (05 §5 rules 3–4), from the core
@@ -1108,7 +1106,7 @@ export function WorkspaceScreen(props: {
      */
     const eventsFor = (pane: Pane, hostEl: HTMLDivElement): EditorEvents => ({
       // The editor speaks in points of the canvas, which sits right of «Слои»:
-      // the Tab menu is fixed to the page, the name field lies in this screen.
+      // a palette is fixed to the page, the name field lies in this screen.
       // `Z` (07 §6.3): the palette at the cursor; the presets load once.
       icons: (e) => {
         const r = hostEl.getBoundingClientRect();
@@ -1138,13 +1136,7 @@ export function WorkspaceScreen(props: {
         };
         setInfo((i) => (i?.kept && !card.kept ? i : card));
       },
-      tabMenu: (e) => {
-        const r = hostEl.getBoundingClientRect();
-        // The menu ranks the canvas's nodes as they are now (09 §2.7).
-        const g = graph.current;
-        if (g) searchClient().set('net', netItems(g.nodes.values(), netRef.current));
-        setMenu({ ...e, sx: e.sx + r.left, sy: e.sy + r.top, seq: menuOpening() });
-      },
+      search: (e) => setSearching({ ...e, seq: searchOpening() }),
       // A node chosen with nothing to wire it from (☑ Q-06-26).
       go: (id, way) => goToRef.current(id, false, way),
       nameInput: (e) =>
@@ -1666,7 +1658,7 @@ export function WorkspaceScreen(props: {
       ed.minimap.open = minimapRef.current;
       // The keys are the active canvas's (ADR-0015); an overlay open when it
       // arrives keeps its keys until it goes (Д3). A shown active canvas has
-      // its menu, name, external list and star map cleared below, so only the
+      // its name, external list and star map cleared below, so only the
       // overlays it keeps can hold the keys; a quiet pane keeps them all.
       if (keepsOverlayKeys(active, quiet ? overlayOpenRef.current : keepFocusRef.current))
         ed.setOverlayOpen(true);
@@ -1703,7 +1695,9 @@ export function WorkspaceScreen(props: {
         setNet(nv);
       }
       if (active && !quiet) {
-        setMenu(null);
+        // A search opened to make a node here goes with the network; one
+        // opened to find stays, over what the canvas shows now (Д3).
+        setSearching((s) => (s && s.lead !== 'create' ? { ...s } : null));
         setName(null);
         setExternal(null);
         setInfo(null);
@@ -1722,7 +1716,7 @@ export function WorkspaceScreen(props: {
       if (kept.length > 0) ed.selectNodes(kept);
       if (active && !quiet) {
         // Focus stays on the open overlay's control, never on a canvas it
-        // covers (Д3). The menu, name, external list and star map are cleared
+        // covers (Д3). The name, external list and star map are cleared
         // above, so only an overlay a shown network keeps can hold the focus.
         if (!keepFocusRef.current) v.canvas.focus();
         setDetails(null);
@@ -2475,14 +2469,12 @@ export function WorkspaceScreen(props: {
   const noteWaits = note !== null && note.doc === null;
   /** Anything that holds the keys over the canvas (Д3). */
   const overlayOpen = overlayOpenOf({
-    menu,
+    search: searching,
     iconPick,
     colorPick,
     bgPick,
     help,
     name,
-    finder: finder ?? finding,
-    palette,
     modal,
     view3d,
     boardFocus,
@@ -2501,8 +2493,7 @@ export function WorkspaceScreen(props: {
     colorPick,
     bgPick,
     help,
-    finder: finder ?? finding,
-    palette,
+    search: searching?.lead === 'create' ? null : searching,
     removal,
     emptying,
     interrupted,
@@ -2566,20 +2557,24 @@ export function WorkspaceScreen(props: {
   // The search knows the workspace's names (09 §2.7): the core's tree, as it changes.
   useEffect(() => searchClient().set('space', tree), [tree]);
 
-  /** `Ctrl+O` on the canvas (☑ Q-06-26): «Найти или создать», with a query brought to it. */
-  const openFind = useCallback((query = '') => {
-    setFinding(null);
-    editor.current?.openFind(query);
-  }, []);
-
   /**
-   * «Найти в сети», `Ctrl+F` (09 §3.3), with the query `Ctrl+F` in `Ctrl+O`'s
-   * window brought (☑ Q-09-11); a bar open already stays as it is.
+   * `Ctrl+F`, `Ctrl+O`, `Ctrl+P`, the gecko and «Ноды» (09 §3.1): the search
+   * window. On the canvas the editor opens it, for it knows where a node made
+   * in it goes; on the star map it looks through the workspace.
    */
-  const findInNet = useCallback((query = '') => {
-    setFinder(null);
-    setFinding((f) => f ?? { query });
-  }, []);
+  const openSearch = useCallback(
+    (lead: Exclude<SearchLead, 'create'> = 'nodes') => {
+      if (view3d === '2d' && editor.current) editor.current.openFind('', lead);
+      else setSearching({ lead, query: '', from: [], beside: [], seq: searchOpening() });
+    },
+    [view3d],
+  );
+  // The window ranks the canvas's nodes as they are now (09 §2.7): set as it
+  // opens and as the canvas under it is read again, before it asks.
+  useLayoutEffect(() => {
+    const now = graph.current;
+    if (searching && now) searchClient().set('net', netItems(now.nodes.values(), netRef.current));
+  }, [searching]);
 
   const focusCanvas = useCallback(() => viewRef.current?.canvas.focus(), []);
 
@@ -2660,24 +2655,12 @@ export function WorkspaceScreen(props: {
   useLayoutEffect(() => {
     // Mid-bridge (08 §7) neither view takes keys.
     if (view3d === 'to3d' || view3d === 'to2d') return;
-    // A search window, the palette and a modal list take their own keys while open.
-    if (finder || finding || palette || covered || help || modal) return;
+    // The search window and a modal list take their own keys while open.
+    if (searching || covered || help || modal) return;
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      // `Ctrl+P` — the palette, on the canvas and on the star map (09 §3.5).
-      if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyP') {
-        const t = e.target as HTMLElement | null;
-        const typing =
-          t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-        if (typing || menu || name) return;
-        e.preventDefault();
-        setFinding(null);
-        setPalette(true);
-        return;
-      }
-      const search = mod && !e.altKey && !e.shiftKey && (e.code === 'KeyO' || e.code === 'KeyF');
-      // A note's or a list's own search keeps its keys; so does any field,
-      // and a window over the star map (08 §5.4) — `Esc` gives the keys back.
+      // A field keeps its keys, and so does a window over the star map
+      // (08 §5.4) — `Esc` gives them back.
       const target = e.target as HTMLElement | null;
       const typing =
         target &&
@@ -2688,7 +2671,7 @@ export function WorkspaceScreen(props: {
       // `?` — the keys (06 §17), on the canvas and on the star map; by the
       // key's place, and by the sign where a layout puts it elsewhere.
       if (((e.code === 'Slash' && e.shiftKey) || e.key === '?') && !mod && !e.altKey) {
-        if (typing || menu || name) return;
+        if (typing || name) return;
         e.preventDefault();
         setHelp(true);
         return;
@@ -2696,28 +2679,14 @@ export function WorkspaceScreen(props: {
       if (view3d === '2d') {
         // `Ctrl+\`: the second canvas, or one again (ADR-0015).
         if (mod && !e.altKey && !e.shiftKey && e.code === 'Backslash') {
-          if (typing || menu || name) return;
+          if (typing || name) return;
           e.preventDefault();
           toggleSplit();
           return;
         }
-        if (!search || typing || menu || name) return;
-        e.preventDefault();
-        if (e.code === 'KeyO') openFind();
-        else findInNet();
         return;
       }
-      if (typing || menu || name || mapCtx || removal) return;
-      if (search) {
-        e.preventDefault();
-        if (e.code === 'KeyF') {
-          findInNet();
-        } else {
-          setFinding(null);
-          setFinder({});
-        }
-        return;
-      }
+      if (typing || name || mapCtx || removal) return;
       if (e.code === 'KeyM' && !mod && !e.altKey) {
         map3d.current?.toggle();
         return;
@@ -2726,22 +2695,28 @@ export function WorkspaceScreen(props: {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [
-    view3d,
-    finder,
-    finding,
-    palette,
-    covered,
-    help,
-    modal,
-    menu,
-    name,
-    mapCtx,
-    removal,
-    openFind,
-    findInNet,
-    toggleSplit,
-  ]);
+  }, [view3d, searching, covered, help, modal, name, mapCtx, removal, toggleSplit]);
+
+  // `Ctrl+F`, `Ctrl+O`, `Ctrl+P` (09 §3.1): the search window, on the canvas
+  // and on the star map, from a text and a window's content too (06 §1.1) —
+  // caught before the note's editor and Excalidraw, whose «open» asks for a file.
+  useLayoutEffect(() => {
+    if (view3d === 'to3d' || view3d === 'to2d') return;
+    if (searching || covered || help || modal || name || mapCtx) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
+      if (e.code !== 'KeyF' && e.code !== 'KeyO' && e.code !== 'KeyP') return;
+      // The field of a menu or a palette keeps them; and on a Mac any text keeps
+      // `Ctrl+F`, `Ctrl+O`, `Ctrl+P`, which move the caret: the search's are `Cmd`.
+      const inMenu = e.target instanceof Element && e.target.closest('[role="dialog"]') !== null;
+      if (typesInto(e.target) && (inMenu || (!e.metaKey && onMac()))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openSearch(e.code === 'KeyP' ? 'commands' : 'nodes');
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [view3d, searching, covered, help, modal, name, mapCtx, openSearch]);
 
   // A window opened over the star map belongs to it (08 §6.3): back in 2D it
   // stays only for a node of the canvas's network.
@@ -2810,9 +2785,10 @@ export function WorkspaceScreen(props: {
 
   // A search of one view closes with it (2D ↔ 3D) — in the commit that
   // changes the view: after paint it would close a `Ctrl+F` typed at once.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on the view's change only
   useLayoutEffect(() => {
-    if (view3d !== '3d') setFinder(null);
-    setFinding(null);
+    setSearching(null);
+    editor.current?.menuCancel();
   }, [view3d]);
 
   // The history's place in 2D, once the star map has gone (09 §6.1); its
@@ -2874,13 +2850,13 @@ export function WorkspaceScreen(props: {
   // The history's and the marks' keys (06 §10.3), on the canvas and the star
   // map; a layout effect for the same reason as the view's keys above.
   useLayoutEffect(() => {
-    if (view3d === 'to3d' || view3d === 'to2d' || finder || palette || covered || modal) return;
+    if (view3d === 'to3d' || view3d === 'to2d' || searching || covered || modal) return;
     // A digit held: its timer, or -1 once the mark is set.
     const held = new Map<string, number>();
     const down = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (menu || name || e.isComposing) return;
+      if (name || e.isComposing) return;
       const mod = e.metaKey || e.ctrlKey;
       if (e.altKey && !mod && !e.shiftKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
         e.preventDefault();
@@ -2925,78 +2901,24 @@ export function WorkspaceScreen(props: {
       window.removeEventListener('keyup', up);
       for (const timer of held.values()) if (timer >= 0) window.clearTimeout(timer);
     };
-  }, [view3d, finder, palette, covered, modal, menu, name, walk, setMark, goMark]);
+  }, [view3d, searching, covered, modal, name, walk, setMark, goMark]);
 
-  /** The active canvas's element (ADR-0015): the windows of its keys stand over it. */
-  const activeHost = (): HTMLDivElement | null => activePane(panes.current).host;
   /** The canvas one sees, page px: the properties panel covers its right (review 2026-10-24). */
   const seenBounds = (): DOMRect | undefined => {
-    const r = activeHost()?.getBoundingClientRect();
+    const r = activePane(panes.current).host?.getBoundingClientRect();
     if (!r) return undefined;
     const covered = editor.current?.coveredRight() ?? 0;
     return new DOMRect(r.left, r.top, Math.max(0, r.width - covered), r.height);
   };
-  /** Where «Найти или создать» from `Ctrl+O` opens (☑ Q-06-26): over the canvas one sees, centred. */
-  const findAnchor = (): { x: number; y: number } => {
-    const r = seenBounds();
-    return { x: (r?.left ?? 0) + (r?.width ?? 0) / 2, y: (r?.top ?? 0) + 48 };
-  };
-  /** The active canvas's middle in this screen's points: a bar over it centres there. */
-  const activeMiddle = (): number | undefined => {
-    const el = activeHost();
-    return el ? el.offsetLeft + el.offsetWidth / 2 : undefined;
-  };
-  /**
-   * `Ctrl+O`'s window with a query: «Найти или создать» on the canvas
-   * (☑ Q-06-26), the star map's search on the map — for a path the palette
-   * began or a name no command has, and for `Ctrl+O` in «Найти в сети»
-   * (☑ Q-09-11).
-   */
-  const findNode = (query = '') => {
-    if (view3d === '2d') {
-      openFind(query);
-      return;
-    }
-    setFinding(null);
-    setFinder({ query });
-  };
 
-  const mapChooseRef = useRef<(item: MenuItem, m: MapTarget) => void>(() => undefined);
-  /** «Найти или создать» goes to a node (☑ Q-06-26); `open` — `Shift+Enter`. Set below. */
+  /** A choice of the search window opened on the star map to make a node (08 §6.4). Set below. */
+  const mapChooseRef = useRef<(choice: MenuChoice, m: MapTarget) => void>(() => undefined);
+  /** The search window goes to a node (☑ Q-06-26); `open` — `Shift+Enter`. Set below. */
   const goToRef = useRef<(id: string, open: boolean, way?: readonly string[]) => void>(
     () => undefined,
   );
-  /** «В корзине» of «Найти или создать» (09 §3.4): the node back, then gone to. Set below. */
+  /** «В корзине» of the search window (09 §3.4): the node back, then gone to. Set below. */
   const backToRef = useRef<(id: string) => void>(() => undefined);
-  const choose = useCallback(
-    (item: MenuItem, how: MenuHow) => {
-      const m = menu?.map;
-      const pick = item.choice;
-      setMenu(null);
-      if (m) {
-        mapChooseRef.current(item, m);
-      } else if (pick.t === 'restore') {
-        editor.current?.menuCancel();
-        backToRef.current(pick.id);
-      } else if (pick.t === 'existing' && how.open) {
-        // A node opened is gone to first, whatever is selected (☑ Q-06-26).
-        editor.current?.menuCancel();
-        goToRef.current(pick.id, true, pick.way);
-      } else {
-        editor.current?.setOverlayOpen(false);
-        editor.current?.menuChoose(pick.t === 'existing' ? { ...pick, place: how.place } : pick);
-      }
-      const next = remember(recent, item);
-      setRecent(next);
-      try {
-        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-      } catch {
-        // Recent choices are a convenience; private windows may refuse storage.
-      }
-      focusCanvas();
-    },
-    [recent, focusCanvas, menu?.map],
-  );
 
   /** Back to the home screen: everything written, a picture for the card. */
   // The tabs ask this screen to write everything before they switch away.
@@ -4094,7 +4016,7 @@ export function WorkspaceScreen(props: {
     } else {
       setViewer(null);
       setViewerFocus(false);
-      if (lastWindow.current === 'viewer') lastWindow.current = null;
+      setFront((f) => (f === 'viewer' ? null : f));
     }
   }, [treeById]);
 
@@ -4158,12 +4080,12 @@ export function WorkspaceScreen(props: {
     if (windowsNow[kind]?.id === w.id) {
       if (w.mode !== 'float') setWindowMode(kind, w.mode);
       focusWindow(kind);
-      lastWindow.current = kind;
+      setFront(kind);
       return;
     }
     (setters[kind] as Dispatch<SetStateAction<typeof w | null>>)(w);
     yieldTo(kind, w.mode);
-    lastWindow.current = kind;
+    setFront(kind);
   };
   openWindowRef.current = openWindow;
   /**
@@ -4220,7 +4142,7 @@ export function WorkspaceScreen(props: {
     if (!now) return;
     (setters[kind] as Dispatch<SetStateAction<Moded | null>>)((w) => (w ? stepMode(w, step) : w));
     yieldTo(kind, stepMode(now, step).mode);
-    lastWindow.current = kind;
+    setFront(kind);
   };
   /** × or `Ctrl+W`: the window goes, what it wrote is kept, the keys go back to the canvas. */
   const closeWindow = (kind: WindowKind) => {
@@ -4228,7 +4150,7 @@ export function WorkspaceScreen(props: {
     (setters[kind] as Dispatch<SetStateAction<Moded | null>>)(null);
     if (kind === 'board') setBoardFocus(false);
     if (kind === 'viewer') setViewerFocus(false);
-    if (lastWindow.current === kind) lastWindow.current = null;
+    setFront((f) => (f === kind ? null : f));
     focusCanvas();
   };
   const closeWindowRef = useRef(closeWindow);
@@ -4237,6 +4159,11 @@ export function WorkspaceScreen(props: {
   const locateWindow = (kind: WindowKind, id: string) => {
     if (windowsNow[kind]?.mode === 'full') setWindowMode(kind, 'back');
     void goNode(id, false);
+  };
+  /** The window over the whole canvas steps back: where the search goes is seen (09 §3.2). */
+  const uncover = () => {
+    for (const kind of WINDOW_KINDS)
+      if (windowsNow[kind]?.mode === 'full') setWindowMode(kind, 'back');
   };
   /**
    * `Esc` its editor has no use for (06 §13.1, ☑ 2026-11-27): a floating
@@ -4290,16 +4217,7 @@ export function WorkspaceScreen(props: {
     if (!isTauri()) return;
     const close = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== 'KeyW') return;
-      const inside = (document.activeElement as Element | null)?.closest(
-        '.note-window, .board-window, .asset-window',
-      );
-      const kind: WindowKind | null = inside?.classList.contains('note-window')
-        ? 'note'
-        : inside?.classList.contains('board-window')
-          ? 'board'
-          : inside?.classList.contains('asset-window')
-            ? 'viewer'
-            : lastWindow.current;
+      const kind = windowAt(document.activeElement) ?? frontRef.current;
       if (!kind) return;
       e.preventDefault();
       closeWindowRef.current(kind);
@@ -4316,8 +4234,8 @@ export function WorkspaceScreen(props: {
   /**
    * A node a typed path named (09 §4.4), by the way the path went. `into` —
    * the path field: a network is entered, any other node chosen in its
-   * network; `go` — `Enter` of `Ctrl+O`: the node chosen in its network, a
-   * network too; `open` — `Shift+Enter`: into a network, a node's content open.
+   * network; `go` — `Enter` of the search window: the node chosen in its
+   * network, a network too; `open` — `Shift+Enter`: into a network, a node's content open.
    */
   const goHit = (hit: PathHit, how: 'into' | 'go' | 'open') =>
     goWay(
@@ -4349,7 +4267,7 @@ export function WorkspaceScreen(props: {
     });
   };
   /**
-   * A node chosen in «Найти или создать» (☑ Q-06-26), a visit (09 §2.5): by
+   * A node chosen in the search window (☑ Q-06-26), a visit (09 §2.5): by
    * the way a typed path went (09 §4.4); on this canvas — a flight to it;
    * else the network of its primary placement (09 §3.4). `open` —
    * `Shift+Enter`: into a network, a node's content open.
@@ -4375,15 +4293,6 @@ export function WorkspaceScreen(props: {
     const item = trash?.find((x) => x.id === id);
     if (item) void restore(item).then(() => goToRef.current(id, false));
   };
-  /** Search ranking context captured when the Gecko smart launcher opens. */
-  const smartSearchContext = useMemo((): SearchContext => {
-    if (!finding) return {};
-    return {
-      here: netRef.current,
-      visits: visits(openedRef.current.workspace.id),
-      now: Date.now(),
-    };
-  }, [finding]);
   const field = (key: AttrKey) => t(locale, `ins.${key}` as MessageKey);
   const actions: InspectorActions | null =
     details && g
@@ -4646,13 +4555,12 @@ export function WorkspaceScreen(props: {
   };
 
   /**
-   * A choice of the Tab menu opened on the map (08 §6.4): the node goes into
+   * A choice of the search window opened on the map (08 §6.4): the node goes into
    * the target network where autoPlace puts it, wired from the selected
    * star; one step of undo; its star is born by its source and selected.
    */
-  const mapChoose = async (item: MenuItem, m: MapTarget) => {
+  const mapChoose = async (c: MenuChoice, m: MapTarget) => {
     await sync.current?.settled();
-    const c = item.choice;
     const view = await core.view(m.net);
     const from = m.from && view.nodes.some((n) => n.id === m.from) ? m.from : null;
     const inputs = m.from ? [m.from] : [];
@@ -4729,15 +4637,22 @@ export function WorkspaceScreen(props: {
     if (now === 'off' && map?.state === '3d') map.toggle();
   };
 
-  mapChooseRef.current = (item, m) => void mapChoose(item, m).catch(failed);
+  mapChooseRef.current = (choice, m) => void mapChoose(choice, m).catch(failed);
   mapCalls.current = {
-    create: ({ x, y, net, from }) => {
+    create: ({ net, from }) => {
       const path = pathLabel(pathTo(treeRef.current, net));
       const source = from ? (treeRef.current.find((i) => i.id === from)?.name ?? '') : '';
       const target = from
         ? t(locale, 'map.menu.targetFrom', { path, name: source })
         : t(locale, 'map.menu.target', { path });
-      setMenu({ sx: x, sy: y, query: '', seq: menuOpening(), map: { net, from, target } });
+      setSearching({
+        lead: 'create',
+        query: '',
+        from: from ? [from] : [],
+        beside: [],
+        seq: searchOpening(),
+        map: { net, from, target },
+      });
     },
     flag: (ids, flag) => {
       const items = treeRef.current;
@@ -5034,22 +4949,7 @@ export function WorkspaceScreen(props: {
     return items;
   };
 
-  // What the star map's search ranks with, taken when it opens.
-  const finderVisits = useMemo(
-    () => (finder ? visits(openedRef.current.workspace.id) : {}),
-    [finder],
-  );
-  // What «Найти или создать» ranks with and shows first (☑ Q-06-26), taken when it opens.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taken once per opening
-  const menuContext = useMemo((): SearchContext | undefined => {
-    if (!menu || menu.map) return undefined;
-    return {
-      here: netRef.current,
-      visits: visits(openedRef.current.workspace.id),
-      now: Date.now(),
-    };
-  }, [menu?.seq]);
-  // Templates of the whole workspace for the Tab menu (06 §5.2); what this
+  // Templates of the whole workspace for the search window (06 §5.2); what this
   // screen has not written yet is in the tree after its next refresh.
   const templates = useMemo(
     () =>
@@ -5058,9 +4958,9 @@ export function WorkspaceScreen(props: {
         .map((i) => ({ id: i.id, name: i.name, kind: i.kind })),
     [tree],
   );
-  // The workspace's nodes for «Ноды» (05 §5, ☑ Q-06-26): each by the path of
-  // the network it lies in, as `pathLabel` writes it (09 §3.4).
-  const space = useMemo((): MenuNode[] => {
+  // The workspace's nodes for the search window (05 §5, ☑ Q-06-26): each by the
+  // path of the network it lies in, as `pathLabel` writes it (09 §3.4).
+  const space = useMemo((): SmartNode[] => {
     const byId = new Map(tree.map((i) => [i.id, i]));
     /** The names under the root down to a network, `/` between them. */
     const under = new Map<string, string>();
@@ -5076,63 +4976,144 @@ export function WorkspaceScreen(props: {
     // The root by its own name.
     const where = (net: string) => below(net) || (byId.get(net)?.name ?? '');
     return tree.flatMap((i) =>
-      i.parent ? [{ id: i.id, name: i.name, kind: i.kind, where: where(i.parent) }] : [],
+      i.parent
+        ? [
+            {
+              id: i.id,
+              name: i.name,
+              kind: i.kind,
+              where: where(i.parent),
+              icon: nodeIcon(i.kind, i),
+            },
+          ]
+        : [],
     );
   }, [tree]);
-  // «Найти или создать» from `Ctrl+O` (☑ Q-06-26): the nodes visited last, the trash.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taken once per opening
-  const findRows = useMemo((): FindRows | undefined => {
-    if (!menu?.find) return undefined;
-    const byId = new Map(space.map((n) => [n.id, n]));
-    return {
-      visited: Object.entries(menuContext?.visits ?? {})
-        .sort(([, a], [, b]) => b.at - a.at)
-        .flatMap(([id]) => byId.get(id) ?? []),
-      trash: (trash ?? []).map((x) => ({ id: x.id, name: x.name, kind: x.kind })),
-    };
-  }, [menu?.seq]);
-  const nodes: MenuNode[] = g
-    ? [...g.nodes.values()]
-        .filter((n) => !n.ghostOf)
-        .map((n) => ({ id: n.id, name: n.name, kind: n.kind }))
-    : [];
-  // This network's ghosts as the menu opens: the engine ranks them once per query.
-  const ghosts = useMemo((): MenuGhost[] => {
-    const now = graph.current;
-    if (!menu || !now) return [];
-    return [...now.nodes.values()].flatMap((n) =>
-      n.ghostOf ? [{ id: n.id, name: n.name, from: now.nodes.get(n.ghostOf)?.name ?? '' }] : [],
-    );
-  }, [menu]);
-  const smartNodes = useMemo((): ReadonlyMap<string, SmartNode> => {
-    if (!finding) return new Map();
-    const map = new Map<string, SmartNode>();
-    const now = graph.current;
-    const onCanvasIds = new Set(
-      now ? [...now.nodes.values()].filter((n) => !n.ghostOf).map((n) => n.id) : [],
-    );
-    for (const item of space) {
-      map.set(item.id, { ...item, onCanvas: onCanvasIds.has(item.id) });
-    }
-    if (now) {
-      for (const n of now.nodes.values()) {
-        if (!n.ghostOf && !map.has(n.id)) {
-          map.set(n.id, { id: n.id, name: n.name, kind: n.kind, onCanvas: true });
-        }
+  /** What the search window looks through: the canvas under it, or on the star map the workspace. */
+  const searchAsk = useMemo((): SmartAsk | null => {
+    if (!searching) return null;
+    const now = view3d === '2d' ? graph.current : null;
+    const nodes = new Map(space.map((n) => [n.id, n]));
+    // The workspace itself is a star too; on the canvas it is the board, not a node.
+    const root = now || searching.map ? undefined : tree.find((i) => !i.parent);
+    if (root) nodes.set(root.id, { id: root.id, name: root.name, kind: root.kind });
+    const ghosts: SmartGhost[] = [];
+    for (const n of now?.nodes.values() ?? []) {
+      if (n.ghostOf) {
+        ghosts.push({ id: n.id, name: n.name, from: now?.nodes.get(n.ghostOf)?.name ?? '' });
+      } else {
+        // As the canvas has it: its last steps are not in the tree yet.
+        const known = nodes.get(n.id) ?? { icon: nodeIcon(n.kind, n.attrs) };
+        nodes.set(n.id, { ...known, id: n.id, name: n.name, kind: n.kind, here: true });
       }
     }
-    return map;
-  }, [finding, space]);
-  const smartVisited = useMemo((): readonly SmartNode[] => {
-    if (!finding) return [];
-    const byId = new Map(space.map((n) => [n.id, n]));
-    return Object.entries(smartSearchContext.visits ?? {})
+    return {
+      lead: searching.lead,
+      nodes,
+      templates,
+      ghosts,
+      // A node back from the trash is gone to on the canvas.
+      trash: now ? (trash ?? []).map((x) => ({ id: x.id, name: x.name, kind: x.kind })) : [],
+      commands: true,
+      canvas: now !== null,
+      context: {
+        // On the star map the cluster in focus is where one is.
+        here: (now ? null : mapFocus) ?? netRef.current,
+        visits: visits(openedRef.current.workspace.id),
+        now: Date.now(),
+      },
+      light: searching.map ? null : now ? 'net' : 'space',
+    };
+  }, [searching, view3d, tree, space, templates, trash, mapFocus]);
+  // The nodes visited last (09 §3.4); on the canvas without the one chosen and
+  // the network it shows: one is there.
+  const searchVisited = useMemo((): readonly SmartNode[] => {
+    if (!searchAsk) return [];
+    const there = searchAsk.canvas ? [searchAsk.context.here, editor.current?.chosen] : [];
+    return Object.entries(searchAsk.context.visits ?? {})
       .sort(([, a], [, b]) => b.at - a.at)
-      .flatMap(([id]) => byId.get(id) ?? []);
-  }, [finding, space, smartSearchContext]);
+      .flatMap(([id]) => (there.includes(id) ? [] : (searchAsk.nodes.get(id) ?? [])));
+  }, [searchAsk]);
+  /** On the star map: what lies already in the network a choice goes to (08 §6.4). */
+  const searchLying = useMemo((): ReadonlySet<string> => {
+    const net = searching?.map?.net;
+    if (net === undefined) return new Set();
+    return new Set(
+      tree.flatMap((i) => (i.parent === net || i.appears?.includes(net) ? [i.id] : [])),
+    );
+  }, [searching, tree]);
+  /** The line under the window's field: what a choice is wired from (06 §5.3), on the star map where it goes too. */
+  const searchTarget = (): string | undefined => {
+    if (!searching) return undefined;
+    if (searching.map) return searching.map.target;
+    const ids = searching.from.length > 0 ? searching.from : searching.beside;
+    const names = ids.flatMap((id) => g?.nodes.get(id)?.name ?? []);
+    return names.length > 0 ? wiredFrom(locale, names) : undefined;
+  };
+  /** What `Enter`, `Shift+Enter` and `Alt+Enter` do to a node in the search window (09 §3.2). */
+  const searchActs = (n: SmartNode): NodeActs => {
+    const other = (ids: Iterable<string>) => [...ids].some((id) => id !== n.id);
+    const from = searching?.from ?? [];
+    // On the star map: wired from its star or placed in its network (08 §6.4), else flown to.
+    if (searching?.map) {
+      const enter = other(from) ? 'link' : searchLying.has(n.id) ? 'go' : 'place';
+      return { enter, shift: null, alt: null };
+    }
+    if (view3d !== '2d') return { enter: 'go', shift: 'open', alt: null };
+    if (other(from) || (searching && searching.beside.length > 0 && !n.here)) {
+      return { enter: 'link', shift: 'open', alt: null };
+    }
+    const alt = other(ed?.selection ?? []) ? 'link' : n.here ? null : 'place';
+    return { enter: 'go', shift: 'open', alt };
+  };
+  /** A row chosen in the search window: the canvas's, the star map's, or a command. */
+  const pickFound = (row: SmartRow, act: NodeAct) => {
+    if (!searching) return;
+    const { lead, map } = searching;
+    setSearching(null);
+    if (lead !== 'create') gecko.current?.react('search-found');
+    if (row.t === 'command') {
+      ed?.menuCancel();
+      focusCanvas();
+      row.command.run(commandContext);
+      return;
+    }
+    uncover();
+    const choice = choiceOf(row, act);
+    if (map) {
+      if (choice) mapChooseRef.current(choice, map);
+    } else if (view3d !== '2d') {
+      if (row.t === 'node') {
+        // The star chosen is the visit (09 §2.5).
+        visited(openedRef.current.workspace.id, row.node.id);
+        if (act === 'open') map3d.current?.act('open', row.node.id);
+        else map3d.current?.flyTo(row.node.id);
+      }
+    } else if (row.t === 'all') {
+      ed?.menuCancel();
+      ed?.selectNodes([...row.ids]);
+    } else if (row.t === 'trash') {
+      ed?.menuCancel();
+      backToRef.current(row.node.id);
+    } else if (row.t === 'node' && act === 'open') {
+      // A node opened is gone to first, whatever is selected (☑ Q-06-26).
+      ed?.menuCancel();
+      goToRef.current(row.node.id, true, row.way);
+    } else if (choice) {
+      ed?.setOverlayOpen(false);
+      ed?.menuChoose(choice);
+    }
+    focusCanvas();
+  };
+  /** What the search finds stays bright where one sees it, the rest dims (07 §4.5). */
+  const lightFound = (ids: readonly string[] | null) => {
+    // Dark again in both views: the one it was lit in may have gone.
+    if (!ids || view3d === '2d') viewRef.current?.setLens(ids && new Set(ids));
+    if (!ids || view3d !== '2d') map3d.current?.lens(ids);
+  };
   const canUndo = Boolean(g?.canUndo || history.undo);
   const canRedo = Boolean(g?.canRedo || history.redo);
-  /** What the palette's commands may do here (09 §3.5). */
+  /** What the commands may do here (09 §3.5). */
   const commandContext: CommandContext = {
     view: view3d === '2d' ? '2d' : '3d',
     selected: ed?.selection.size ?? 0,
@@ -5145,8 +5126,6 @@ export function WorkspaceScreen(props: {
     clip: clipped,
     act: (action) => editor.current?.act(action),
     toggleSplit,
-    goTo: () => findNode(),
-    find: () => findInNet(),
     walk,
     setMark,
     goMark,
@@ -5179,7 +5158,7 @@ export function WorkspaceScreen(props: {
       if (name !== undefined) copy(`[[${name}]]`);
     },
     app: props.app,
-    // At the canvas's middle, as the palette has no cursor to open at.
+    // At the canvas's middle, as the search window has no cursor to open at.
     background: () => {
       const r = viewRef.current?.canvas.getBoundingClientRect();
       setBgPick({
@@ -5262,10 +5241,11 @@ export function WorkspaceScreen(props: {
       className="proto workspace"
       data-net={net?.net ?? ''}
       data-depth={path.length}
-      data-nodes={nodes.length}
+      data-nodes={[...(g?.nodes.values() ?? [])].filter((n) => !n.ghostOf).length}
       data-wires={g?.edges().length ?? 0}
       data-view={view3d}
       data-panel={details ? 'open' : 'closed'}
+      data-front={front ?? undefined}
       data-minimap={minimap ? 'open' : 'closed'}
       data-background={shownBackground?.source ?? 'preset:fog'}
       data-split={split ? 'on' : 'off'}
@@ -5360,7 +5340,7 @@ export function WorkspaceScreen(props: {
                 pathTo(tree, id).map(([pid]) => pid),
               ),
           }}
-          onFiltered={(id) => void selectLayer(id).then(focusCanvas)}
+          onSearch={() => openSearch()}
           onRename={renameNode}
           onColor={(id, x, y) =>
             setColorPick({
@@ -5378,7 +5358,6 @@ export function WorkspaceScreen(props: {
           }
           onMove={(ids, to) => moves.current.layers(ids, to)}
           placeable={(to, ids) => placeableRef.current(to, ids)}
-          search={searchClient()}
         />
       ) : null}
       {net && (view3d === '2d' || view3d === '3d') ? (
@@ -5420,13 +5399,7 @@ export function WorkspaceScreen(props: {
           paused={covered}
           // A dweller of the canvas: away while the star map is shown.
           hidden={view3d !== '2d'}
-          onLaunch={(pt) => {
-            const rect = geckoHost.current?.getBoundingClientRect();
-            const anchor = rect ? { x: rect.left + pt.x, y: rect.top + pt.y } : undefined;
-            setFinder(null);
-            setPalette(false);
-            setFinding({ query: '', anchor });
-          }}
+          onLaunch={() => openSearch()}
           label={t(locale, 'gecko.label')}
           hint={t(locale, 'gecko.hint')}
         />
@@ -5532,36 +5505,6 @@ export function WorkspaceScreen(props: {
           />
         ) : null}
       </ul>
-      {finder && view3d === '3d' ? (
-        <NodeSearch
-          locale={locale}
-          search={searchClient()}
-          items={tree}
-          visits={finderVisits}
-          resolve={resolvePath}
-          onHit={(hit) => {
-            setFinder(null);
-            focusCanvas();
-            goHit(hit, 'go');
-          }}
-          initial={finder.query}
-          onFindInNet={findInNet}
-          left={
-            (host.current?.getBoundingClientRect().left ?? 0) + (host.current?.clientWidth ?? 0) / 2
-          }
-          top={(host.current?.getBoundingClientRect().top ?? 0) + 48}
-          onChoose={(id) => {
-            setFinder(null);
-            // The star chosen is the visit (09 §2.5).
-            visited(openedRef.current.workspace.id, id);
-            map3d.current?.flyTo(id);
-          }}
-          onClose={() => {
-            setFinder(null);
-            focusCanvas();
-          }}
-        />
-      ) : null}
       {external && view3d === '2d' ? (
         <ExternalList
           locale={locale}
@@ -5646,154 +5589,6 @@ export function WorkspaceScreen(props: {
             setEmptying(null);
             if (emptying.back?.isConnected) emptying.back.focus();
             else focusCanvas();
-          }}
-        />
-      ) : null}
-      {palette ? (
-        <CommandPalette
-          locale={locale}
-          search={searchClient()}
-          context={commandContext}
-          // Over the active canvas (ADR-0015), as the palette has no cursor to open at.
-          left={
-            (activeHost()?.getBoundingClientRect().left ?? 0) + (activeHost()?.clientWidth ?? 0) / 2
-          }
-          top={(activeHost()?.getBoundingClientRect().top ?? 0) + 48}
-          onRun={(command) => {
-            setPalette(false);
-            focusCanvas();
-            command.run(commandContext);
-          }}
-          // A path (09 §3.5) or a name no command has (☑ Q-09-11): `Ctrl+O`'s window takes it on.
-          onFind={(query) => {
-            setPalette(false);
-            findNode(query);
-          }}
-          onHelp={() => {
-            setPalette(false);
-            setHelp(true);
-          }}
-          onClose={() => {
-            setPalette(false);
-            focusCanvas();
-          }}
-        />
-      ) : null}
-      {finding ? (
-        <GeckoLauncher
-          locale={locale}
-          search={searchClient()}
-          context={commandContext}
-          searchContext={smartSearchContext}
-          nodes={smartNodes}
-          visited={smartVisited}
-          selectedId={ed?.chosen ?? null}
-          initial={finding.query}
-          allowCreate={view3d === '2d'}
-          anchor={finding.anchor}
-          bounds={seenBounds()}
-          // Over the canvas it searches when there are two (ADR-0015).
-          left={finding.anchor === undefined && split ? activeMiddle() : undefined}
-          onRunCommand={(command) => {
-            setFinding(null);
-            if (view3d === '2d') focusCanvas();
-            gecko.current?.react('search-found');
-            command.run(commandContext);
-          }}
-          onNodeAction={(node, action) => {
-            setFinding(null);
-            gecko.current?.react('search-found');
-            if (view3d === '3d') {
-              visited(openedRef.current.workspace.id, node.id);
-              map3d.current?.flyTo(node.id);
-              return;
-            }
-            const chosenId = ed?.chosen ?? null;
-            if (action === 'go') {
-              goToRef.current(node.id, false);
-              focusCanvas();
-              return;
-            }
-            if (action === 'open') {
-              goToRef.current(node.id, true);
-              return;
-            }
-            if (action === 'link' && chosenId && chosenId !== node.id && g) {
-              if (g.nodes.has(node.id)) {
-                g.transaction(
-                  {
-                    key: 'change.link',
-                    params: { from: g.nodes.get(chosenId)?.name ?? '', to: node.name },
-                  },
-                  (tx) => tx.connect(chosenId, node.id),
-                );
-              } else {
-                const v = viewRef.current;
-                const src = g.nodes.get(chosenId);
-                const pos = src
-                  ? { x: src.x + 180, y: src.y }
-                  : v
-                    ? v.camera.toWorld(v.width / 2, v.height / 2)
-                    : { x: 0, y: 0 };
-                void coreStep(
-                  [
-                    { op: 'place', id: node.id, net: netRef.current, x: pos.x, y: pos.y },
-                    { op: 'connect', from: chosenId, to: node.id },
-                  ],
-                  'ws.change.place',
-                  { name: node.name },
-                ).catch(failed);
-              }
-              focusCanvas();
-              return;
-            }
-            if (action === 'place' && g && !g.nodes.has(node.id)) {
-              const v = viewRef.current;
-              const center = v ? v.camera.toWorld(v.width / 2, v.height / 2) : { x: 0, y: 0 };
-              void coreStep(
-                [{ op: 'place', id: node.id, net: netRef.current, x: center.x, y: center.y }],
-                'ws.change.place',
-                { name: node.name },
-              ).catch(failed);
-              focusCanvas();
-              return;
-            }
-            goToRef.current(node.id, false);
-            focusCanvas();
-          }}
-          onCreate={(kind, nodeName, rename) => {
-            setFinding(null);
-            gecko.current?.react('search-found');
-            const v = viewRef.current;
-            if (!g || !v) return;
-            const id = newId();
-            const center = v.camera.toWorld(v.width / 2, v.height / 2);
-            g.transaction({ key: 'proto.change.create', params: { name: nodeName } }, (tx) =>
-              tx.add(
-                newNode({
-                  id,
-                  name: nodeName,
-                  kind,
-                  icon: v.iconFor(kind),
-                  x: center.x,
-                  y: center.y,
-                }),
-              ),
-            );
-            ed?.selectNodes([id]);
-            if (rename) {
-              const pt = screenPoint(v.camera.toScreen(center.x, center.y));
-              setName({ id, sx: pt.x, sy: pt.y, name: '' });
-            } else {
-              focusCanvas();
-            }
-          }}
-          onFindNode={findNode}
-          onThinking={() => gecko.current?.react('search-thinking')}
-          onEmpty={() => gecko.current?.react('search-empty')}
-          onClose={() => {
-            setFinding(null);
-            if (view3d === '2d') focusCanvas();
           }}
         />
       ) : null}
@@ -5998,38 +5793,36 @@ export function WorkspaceScreen(props: {
           }}
         />
       ) : null}
-      {menu ? (
-        <TabMenu
-          key={menu.seq}
+      {searching && searchAsk ? (
+        <SearchWindow
+          key={searching.seq}
           locale={locale}
-          // `Ctrl+O` opens it over the top of the canvas one sees, centred (☑ Q-06-26).
-          x={menu.find ? findAnchor().x : menu.sx}
-          y={menu.find ? findAnchor().y : menu.sy}
-          centred={menu.find}
-          bounds={activeHost()?.getBoundingClientRect()}
-          initialQuery={menu.query}
-          named={menu.named}
-          nodes={menu.map ? [] : nodes}
-          ghosts={menu.map ? [] : ghosts}
-          target={menu.map?.target}
-          recent={recent}
-          templates={templates}
-          space={space}
-          search={searchClient()}
-          find={findRows}
-          context={menuContext}
-          resolve={menu.map ? undefined : resolvePath}
+          engine={searchClient()}
+          ask={searchAsk}
+          visited={searchVisited}
+          initial={searching.query}
+          named={searching.named}
+          target={searchTarget()}
+          context={commandContext}
+          acts={searchActs}
+          // On the star map only where the map said a node goes (08 §6.4).
+          creates={view3d === '2d' || searching.map !== undefined}
+          resolve={searching.map ? undefined : resolvePath}
           tree={tree}
-          onChoose={choose}
-          onFindInNet={(query) => {
-            setMenu(null);
-            if (!menu.map) ed?.menuCancel();
-            findInNet(query);
+          onPick={pickFound}
+          onHelp={() => {
+            setSearching(null);
+            ed?.menuCancel();
+            setHelp(true);
           }}
-          onCancel={() => {
-            setMenu(null);
-            if (!menu.map) ed?.menuCancel();
-            focusCanvas();
+          onLight={lightFound}
+          onThinking={() => gecko.current?.react('search-thinking')}
+          onEmpty={() => gecko.current?.react('search-empty')}
+          onClose={(back) => {
+            setSearching(null);
+            ed?.menuCancel();
+            if (back) back.focus();
+            else focusCanvas();
           }}
         />
       ) : null}
@@ -6181,17 +5974,20 @@ export function WorkspaceScreen(props: {
               ed?.nameToMenu(text);
               return;
             }
-            // `Tab` in the field: the menu again with the text as its query.
+            // `Tab` in the field: the search window again with the text as its query.
             setName(null);
             void (async () => {
               await sync.current?.settled();
               setHistory(await core.cancel());
               await afterMapStep();
-              const el = host.current;
-              const r = el?.getBoundingClientRect();
-              const sx = name.sx - (el?.offsetLeft ?? 0) + (r?.left ?? 0);
-              const sy = name.sy - (el?.offsetTop ?? 0) + (r?.top ?? 0);
-              setMenu({ sx, sy, query: text, seq: menuOpening(), map: m });
+              setSearching({
+                lead: 'create',
+                query: text,
+                from: m.from ? [m.from] : [],
+                beside: [],
+                seq: searchOpening(),
+                map: m,
+              });
             })().catch(failed);
           }}
         />

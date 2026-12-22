@@ -18,6 +18,7 @@ import {
   PRESETS,
   type PresetId,
   processBackdrop,
+  type SearchLead,
   sceneContrast,
   type WheelMode,
   WIRE_END_STYLES,
@@ -25,17 +26,17 @@ import {
 } from '@strata/canvas';
 import { formatNumber, type Locale, type MessageKey, t } from '@strata/i18n';
 import type { NetLayout } from '@strata/layout';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocaleSwitch } from '../LocaleSwitch';
 import { netItems, searchClient } from '../search';
+import { SearchWindow, searchOpening } from '../workspace/SearchWindow';
+import { choiceOf, type SmartAsk, type SmartNode, wiredFrom } from '../workspace/smartSearch';
 import { BoardWindow } from './BoardWindow';
 import { Layouter } from './layouter';
 import { Map3D, type MapState } from './map3d';
-import { type MenuItem, type MenuNode, remember } from './menu';
 import { NameInput } from './NameInput';
 import { NoteWindow } from './NoteWindow';
 import { NoteStore } from './notes';
-import { menuOpening, TabMenu } from './TabMenu';
 
 /**
  * Clickable canvas prototype (16 §3.2, step 0.3): about 200 bubbles to check
@@ -50,7 +51,6 @@ interface Toast {
   undo: boolean;
 }
 
-const RECENT_KEY = 'strata.tabmenu.recent';
 /** The wire end style under comparison (Q-07-20), kept between reloads. */
 const ENDS_KEY = 'strata.proto.ends';
 /** Procedural presets are blurred anyway: half the photo size looks the same (07 §7.1). */
@@ -148,15 +148,6 @@ function loadEnds(): WireEndStyle {
   }
 }
 
-function loadRecent(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
 export function Prototype(props: {
   locale: Locale;
   onLocale: (l: Locale) => void;
@@ -179,11 +170,12 @@ export function Prototype(props: {
   const [backdrop, setBackdrop] = useState<Backdrop>('fog');
   const [p95, setP95] = useState<number | null>(null);
   const graph = useRef<Graph | null>(null);
-  const [menu, setMenu] = useState<{
-    sx: number;
-    sy: number;
+  const [searching, setSearching] = useState<{
+    lead: SearchLead;
     query: string;
-    /** Each opening is a menu of its own (see `menuOpening`). */
+    from: readonly string[];
+    beside: readonly string[];
+    /** Each opening is a window of its own (see `searchOpening`). */
     seq: number;
   } | null>(null);
   const [name, setName] = useState<{ id: string; sx: number; sy: number; name: string } | null>(
@@ -201,7 +193,6 @@ export function Prototype(props: {
   const layouter = useRef<Layouter | null>(null);
   /** The gallery of looks stays put when `L` lays out the whole network. */
   const gallery = useRef(new Set<string>());
-  const [recent, setRecent] = useState<string[]>(loadRecent);
   const [, setVersion] = useState(0);
   const toastId = useRef(0);
 
@@ -217,11 +208,11 @@ export function Prototype(props: {
     let cancelled = false;
     let view: CanvasView | null = null;
     const events: EditorEvents = {
-      tabMenu: (e) => {
-        // The menu ranks the canvas's nodes as they are now (09 §2.7).
+      search: (e) => {
+        // The window ranks the canvas's nodes as they are now (09 §2.7).
         const g = graph.current;
         if (g) searchClient().set('net', netItems(g.nodes.values(), 'proto'));
-        setMenu({ ...e, seq: menuOpening() });
+        setSearching({ ...e, seq: searchOpening() });
       },
       nameInput: (e) => setName(e),
       toast: (e) => {
@@ -384,8 +375,10 @@ export function Prototype(props: {
 
   useEffect(() => {
     // In 3D the canvas's keys are off; `M` comes back here (08 §5.2).
-    editor.current?.setOverlayOpen(menu !== null || name !== null || view3d !== '2d' || boardFocus);
-  }, [menu, name, view3d, boardFocus]);
+    editor.current?.setOverlayOpen(
+      searching !== null || name !== null || view3d !== '2d' || boardFocus,
+    );
+  }, [searching, name, view3d, boardFocus]);
 
   useEffect(() => {
     if (view3d !== '3d') return;
@@ -396,22 +389,28 @@ export function Prototype(props: {
     return () => window.removeEventListener('keydown', key);
   }, [view3d]);
 
-  const choose = useCallback(
-    (item: MenuItem) => {
-      setMenu(null);
-      editor.current?.setOverlayOpen(false);
-      // The prototype's menu has no trash: every row is the canvas's choice.
-      if (item.choice.t !== 'restore') editor.current?.menuChoose(item.choice);
-      const next = remember(recent, item);
-      setRecent(next);
-      try {
-        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-      } catch {
-        // Recent choices are a convenience; private windows may refuse storage.
-      }
-      editor.current && host.current?.querySelector('canvas')?.focus();
-    },
-    [recent],
+  /** The canvas's nodes and nothing else: the prototype has no workspace and no commands. */
+  const ask = useMemo((): SmartAsk | null => {
+    if (!searching) return null;
+    const nodes = [...(graph.current?.nodes.values() ?? [])];
+    return {
+      lead: searching.lead,
+      nodes: new Map(
+        nodes.map((n) => [n.id, { id: n.id, name: n.name, kind: n.kind, here: true }]),
+      ),
+      templates: [],
+      ghosts: [],
+      trash: [],
+      commands: false,
+      canvas: true,
+      context: {},
+      light: null,
+    };
+  }, [searching]);
+  const wired = (n: SmartNode) => searching?.from.some((id) => id !== n.id) ?? false;
+  /** A new node's parents: the selection's, a sibling's (06 §5.3). */
+  const parents = (searching?.from.length ? searching.from : (searching?.beside ?? [])).flatMap(
+    (id) => graph.current?.nodes.get(id)?.name ?? [],
   );
 
   const showBackdrop = (id: Backdrop, bg: { px: Pixels }) => {
@@ -438,9 +437,6 @@ export function Prototype(props: {
   };
 
   const g = graph.current;
-  const nodes: MenuNode[] = g
-    ? [...g.nodes.values()].map((n) => ({ id: n.id, name: n.name, kind: n.kind }))
-    : [];
   const ed = editor.current;
   const lastStep = g?.canUndo
     ? t(locale, 'proto.lastStep', { label: label(g.undoLabel) })
@@ -708,22 +704,28 @@ export function Prototype(props: {
           </li>
         ))}
       </ul>
-      {menu ? (
-        <TabMenu
-          key={menu.seq}
+      {searching && ask ? (
+        <SearchWindow
+          key={searching.seq}
           locale={locale}
-          x={menu.sx}
-          y={menu.sy}
-          bounds={host.current?.getBoundingClientRect()}
-          initialQuery={menu.query}
-          nodes={nodes}
-          recent={recent}
-          search={searchClient()}
-          onChoose={choose}
-          onCancel={() => {
-            setMenu(null);
-            ed?.menuCancel();
+          engine={searchClient()}
+          ask={ask}
+          visited={[]}
+          initial={searching.query}
+          target={parents.length > 0 ? wiredFrom(locale, parents) : undefined}
+          acts={(n) => ({ enter: wired(n) ? 'link' : 'go', shift: null, alt: null })}
+          creates
+          onPick={(row, act) => {
+            setSearching(null);
+            const choice = choiceOf(row, act);
+            ed?.setOverlayOpen(false);
+            if (choice) ed?.menuChoose(choice);
             host.current?.querySelector('canvas')?.focus();
+          }}
+          onClose={(back) => {
+            setSearching(null);
+            ed?.menuCancel();
+            (back ?? host.current?.querySelector('canvas'))?.focus();
           }}
         />
       ) : null}

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 /**
  * Inline name of a node over its label slot (06 §5.5, 07 §4.1: ≤ 160 px).
  * Enter commits, Esc cancels; Tab — or «/» as the first character — turns it
- * into the Tab menu with the typed text as the query.
+ * into the search window with the typed text as the query.
  *
  * The field is as wide as its text, between 12ch and 24ch, centred under the
  * bubble on whole device pixels, and the text starts on one too: a pixel font

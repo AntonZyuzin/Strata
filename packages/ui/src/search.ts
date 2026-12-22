@@ -20,7 +20,7 @@ export function searchClient(): SearchClient {
 export function netItems(nodes: Iterable<GraphNode>, net: string): SearchItem[] {
   const out: SearchItem[] = [];
   for (const n of nodes) {
-    // A ghost is not a node (05 §8.5): the Tab menu offers it on its own.
+    // A ghost is not a node (05 §8.5): the search window offers it on its own.
     if (n.ghostOf) continue;
     out.push({
       id: n.id,

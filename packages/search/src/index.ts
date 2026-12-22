@@ -2,9 +2,9 @@ import init, { Names, norm, rankNames } from '../pkg/strata_search.js';
 
 /**
  * The name search of `crates/strata-search` as WASM (09 §2.7): one engine
- * for the Tab menu, `Ctrl+O`, `Ctrl+F`, the «Ноды» filter and the star map's
- * search. It runs in the UI's search worker (`worker.ts`, asked through
- * `SearchClient`); tests load it in Node. The module is built by
+ * for the search window (09 §3) and the icon palette's words. It runs in the
+ * UI's search worker (`worker.ts`, asked through `SearchClient`); tests load
+ * it in Node. The module is built by
  * `pnpm --filter @strata/search build` (wasm-pack) into `pkg/`, which is not
  * committed.
  */
@@ -43,7 +43,7 @@ export interface SearchContext {
   now?: number | undefined;
 }
 
-/** `Ctrl+F`'s answer (09 §3.3). */
+/** A filter's answer (09 §3.3). */
 export interface Found {
   ids: string[];
   /** Filters it does not know (`@` of a person until 1.4): left out. */
@@ -82,7 +82,7 @@ export class NameIndex {
     return [...this.names.query(q, JSON.stringify(ctx))].map((n) => this.ids[n] ?? '');
   }
 
-  /** `Ctrl+F` (09 §3.3): the nodes in `scope` the query matches, in the items' order. */
+  /** A filter (09 §3.3): the nodes in `scope` the query matches, in the items' order. */
   find(q: string, caseSensitive: boolean, scope: Scope): Found {
     const r = JSON.parse(this.names.find(q, caseSensitive, JSON.stringify(scope))) as {
       nodes: number[];
@@ -103,7 +103,7 @@ export interface Ranked {
   score: number;
 }
 
-/** A short list by name only (the Tab menu's kinds and templates), best first. */
+/** A short list by name only (commands, kinds, templates), best first. */
 export function rankByName(q: string, names: readonly string[], limit: number): Ranked[] {
   const flat = rankNames(q, [...names], limit);
   const out: Ranked[] = [];

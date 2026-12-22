@@ -3,7 +3,7 @@ import type { Locale } from './index';
 /**
  * Words of the icon presets (07 §6.3, ☑ Q-07-21): per game-icons id, the
  * name shown in each language, then the words the palette `Z` also finds it
- * by. The search looks in both languages at once, as the Tab menu's kinds do.
+ * by. The search looks in both languages at once, as the search window's kinds do.
  * Every preset the atlas ships has its words (packages/ui, iconWords.test.ts).
  */
 export const ICON_WORDS: Record<string, Record<Locale, readonly string[]>> = {

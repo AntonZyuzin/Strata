@@ -61,7 +61,7 @@ import type { WireStyle } from './wires';
 /**
  * Input layer and gestures of the canvas (06 §1–§6, 15 §4.1 rule 5): pointer,
  * wheel and keys go through our hit test, not Pixi's event system. Each
- * gesture is one changeset and one undo step (06 §1.2). The Chrome (Tab menu,
+ * gesture is one changeset and one undo step (06 §1.2). The Chrome (the search,
  * name input, toasts, hints) is React; the editor asks for it through events.
  */
 
@@ -169,14 +169,28 @@ export type HintKey =
 /** Where a node's content opens (06 §2.2): beside it, docked right, over the canvas. */
 export type OpenAs = 'float' | 'pinned' | 'full';
 
+/**
+ * What the key that opened the search window asked for (09 §3.1): its rows
+ * go first — a node to go to, a command to run, a node to make.
+ */
+export type SearchLead = 'nodes' | 'commands' | 'create';
+
 export interface EditorEvents {
   /**
-   * Open the Tab menu at a screen point; `query` pre-fills it (06 §5.5).
-   * `named` — the menu offers the kinds for a node of this name: a ghost
-   * clicked with Shift (06 §14). `find` — opened by `Ctrl+O`: «Найти или
-   * создать», the nodes first (☑ Q-06-26).
+   * Open the search window (09 §3); `query` pre-fills it (06 §5.5), `lead` —
+   * what goes first in it. `from` — the nodes one chosen there is wired
+   * from: the selection's, the wire's in hand; `beside` — a sibling's
+   * parents (`Shift+Tab`): a new node and another network's are wired from
+   * them, one on this canvas is gone to. `named` — the window offers the
+   * kinds for a node of this name: a ghost clicked with Shift (06 §14).
    */
-  tabMenu(e: { sx: number; sy: number; query: string; named?: string; find?: boolean }): void;
+  search(e: {
+    lead: SearchLead;
+    query: string;
+    from: readonly string[];
+    beside: readonly string[];
+    named?: string;
+  }): void;
   /**
    * A click on a ghost named like a file (13 §2.5, 06 §14): node `from`
    * embeds or links `name`, which the space has no asset for. The Chrome
@@ -228,7 +242,7 @@ export interface EditorEvents {
    */
   contextMenu?(e: { sx: number; sy: number; at: MenuTarget }): void;
   /**
-   * A template chosen in the Tab menu (05 §7): its copy goes at (x, y), the
+   * A template chosen in the search window (05 §7): its copy goes at (x, y), the
    * `inputs` wired into it. The copy is the core's: everything inside comes too.
    */
   template?(e: { id: string; name: string; x: number; y: number; inputs: string[] }): void;
@@ -249,7 +263,7 @@ export interface EditorEvents {
    */
   deleting?(e: { ids: string[]; everywhere: boolean }): boolean;
   /**
-   * An existing node of another network chosen in the Tab menu (05 §5
+   * An existing node of another network chosen in the search window (05 §5
    * «Разместить здесь»): its appearance goes at (x, y), wired from `inputs`.
    * The core places it; the graph has no such node yet.
    */
@@ -378,10 +392,19 @@ export type MenuChoice =
    * An existing node: wired from the selection or the wire drawn — on this
    * canvas, or as its appearance here (05 §5); nothing to wire it from —
    * gone to (☑ Q-06-26). `place` — `Alt+Enter`: another network's node
-   * appears here whatever else (06 §5.3). `way` — the networks a typed path
-   * went through to it (09 §4.4), for the Chrome to go by.
+   * appears here whatever else (06 §5.3). `link` — wired from the nodes
+   * chosen on the canvas though the window opened to find (09 §3.2). `way` —
+   * the networks a typed path went through to it (09 §4.4), for the Chrome
+   * to go by.
    */
-  | { t: 'existing'; id: string; kind: NodeKind; place?: boolean; way?: readonly string[] }
+  | {
+      t: 'existing';
+      id: string;
+      kind: NodeKind;
+      place?: boolean;
+      link?: boolean;
+      way?: readonly string[];
+    }
   /** A node with the flag «Шаблон»: its copy (05 §7). */
   | { t: 'template'; id: string; kind: NodeKind; name: string }
   /** A ghost of this network: a note with its name, which resolves it (05 §8.5). */
@@ -596,8 +619,6 @@ type Mode =
       ghost?: string;
       /** A branch's dot (06 §6.5 «б»): the new node is wired through it. */
       via?: Via | null;
-      /** Opened by `Ctrl+O`: «Найти или создать», the nodes first (☑ Q-06-26). */
-      find?: boolean;
     }
   | { t: 'name'; id: string; created: boolean };
 
@@ -780,11 +801,11 @@ export class Editor {
     if (!this.graph.redo()) this.events.historyEmpty?.('redo');
   }
 
-  /** «Создать…» of the right-button menu: the Tab menu at that screen point (06 §5). */
+  /** «Создать…» of the right-button menu: the search window, a node made there at that point (06 §5). */
   createAt(sx: number, sy: number): void {
     if (this.mode.t !== 'idle') return;
     const w = this.view.camera.toWorld(sx, sy);
-    this.openMenu(sx, sy, { ax: w.x, ay: w.y, sources: [], sibling: null, atAnchor: true });
+    this.openMenu({ ax: w.x, ay: w.y, sources: [], sibling: null, atAnchor: true });
   }
 
   /** The menu's «Переименовать» (F2). */
@@ -798,17 +819,16 @@ export class Editor {
   }
 
   /**
-   * «Ветка…» of a dot's menu (06 §6.6): «Найти или создать» at the dot, what
-   * is chosen there wired from the dot's source through it, as `Shift` and a
+   * «Ветка…» of a dot's menu (06 §6.6): the search window, what is chosen
+   * there wired from the dot's source through it, as `Shift` and a
    * drag from the dot do; a new node goes below the dot.
    */
   branchFrom(id: string): void {
     const branch = this.mode.t === 'idle' ? this.dotBranch(id) : null;
     const at = this.view.dotAt(id);
     if (!branch || !at) return;
-    const s = this.view.camera.toScreen(at.x, at.y);
     const spot = this.freeSpot(at.x, at.y + PLACE_DOWN, radiusOf({ kind: 'note', key: false }));
-    this.openMenu(s.x, s.y, {
+    this.openMenu({
       ax: spot.x,
       ay: spot.y,
       sources: [branch.source],
@@ -836,11 +856,8 @@ export class Editor {
     this.view.invalidate();
   }
 
-  /**
-   * Flies to nodes and selects them (09 §3.4: `Ctrl+O`; §3.3: the next
-   * match of `Ctrl+F`): the camera ends framing them as `G` does.
-   */
-  flyTo(ids: string[], select = true): void {
+  /** Flies to nodes and selects them (09 §3.4): the camera ends framing them as `G` does. */
+  flyTo(ids: string[]): void {
     const box = this.boxOf(ids.filter((id) => this.graph.nodes.has(id)));
     if (!box) return;
     const pad = 120;
@@ -851,15 +868,15 @@ export class Editor {
       this.view.height,
     );
     this.view.flyTo({ x: c.x, y: c.y, zoom: c.zoom });
-    if (select) this.select(ids);
+    this.select(ids);
   }
 
-  /** Selects nodes, as a search chose them: `Enter` of `Ctrl+F` (09 §3.3). */
+  /** Selects nodes, as a search chose them: «Выделить на холсте» (09 §3.3). */
   selectNodes(ids: string[]): void {
     this.select(ids.filter((id) => this.graph.nodes.has(id)));
   }
 
-  /** The selection, for a search to give back on `Esc` (09 §3.3). */
+  /** The nodes selected. */
   get selected(): string[] {
     return [...this.selection];
   }
@@ -1072,31 +1089,40 @@ export class Editor {
     this.view.invalidate();
   }
 
-  // ── Tab menu (06 §5) ──────────────────────────────────────────────
+  // ── The search window (06 §5, 09 §3) ──────────────────────────────
 
-  /** A choice in the Tab menu; `alt` and `shift` are the modifiers of Enter (06 §5.3). */
+  /** A row chosen in the search window (06 §5.3): what the canvas does with it. */
   menuChoose(choice: MenuChoice): void {
-    const m = this.mode;
+    // A network read again under the window made this editor anew (Д3): it
+    // chooses as one opened to find here.
+    const m = this.mode.t === 'idle' ? this.finding() : this.mode;
     if (m.t !== 'menu') return;
     this.mode = { t: 'idle' };
     if (choice.t === 'existing') {
       const node = this.graph.nodes.get(choice.id);
+      // «Связать с выбранной» of a window opened to find (09 §3.2): from the
+      // selection, which it does not wire by itself.
+      const chosen = choice.link && m.sources.length === 0 && !m.sibling;
+      const wired = chosen ? [...this.selection] : m.sources;
       // On this canvas a node is wired from the selection; another network's
       // also from a sibling's parents, as a new node would be (06 §5.4).
       const sources = node
-        ? m.sources.filter((s) => s !== choice.id)
+        ? wired.filter((s) => s !== choice.id)
         : m.sibling
           ? this.graph.inputs(m.sibling)
-          : m.sources;
-      // Nothing to wire it from: the Chrome goes to it, as `Ctrl+O` does
-      // (☑ Q-06-26); `Alt+Enter` places another network's node all the same.
+          : wired;
+      // Nothing to wire it from: the Chrome goes to it (☑ Q-06-26);
+      // `Alt+Enter` places another network's node all the same.
       if (sources.length === 0 && !(choice.place && !node) && this.events.go) {
         this.events.go(choice.id, choice.way);
         return;
       }
       if (!node) {
         // Another network's node: «Разместить здесь» (05 §5), where a new one would go.
-        const place = this.placeNew(m, radiusOf({ kind: choice.kind, key: false }));
+        const place = this.placeNew(
+          chosen ? { ...m, sources: wired, atAnchor: false } : m,
+          radiusOf({ kind: choice.kind, key: false }),
+        );
         this.events.place?.({ id: choice.id, x: place.x, y: place.y, inputs: [...sources] });
         return;
       }
@@ -1112,7 +1138,7 @@ export class Editor {
     }
     const ghost = choice.t === 'ghost' ? this.graph.nodes.get(choice.id) : undefined;
     if (choice.t === 'ghost' && !ghost?.ghostOf) return;
-    // A file's ghost in «Найти или создать» is picked, as a click on it is
+    // A file's ghost in the search window is picked, as a click on it is
     // (13 §2.5): one ghost, one meaning.
     if (ghost && this.askFile(ghost)) return;
     const kind = choice.t === 'ghost' ? 'note' : choice.kind;
@@ -1193,20 +1219,16 @@ export class Editor {
 
   /**
    * A ghost clicked (06 §14): a note with its name in its place — for a
-   * file's name, the file picked (13 §2.5); with `named`, the Tab menu
+   * file's name, the file picked (13 §2.5); with `named`, the search window
    * first, to choose the kind.
    */
   private resolveGhost(id: string, named: boolean): void {
     const g = this.graph.nodes.get(id);
     if (!g?.ghostOf) return;
     if (named) {
-      const s = this.view.camera.toScreen(g.x, g.y);
       this.openMenu(
-        s.x,
-        s.y,
         { ax: g.x, ay: g.y, sources: [], sibling: null, atAnchor: true, ghost: id },
-        '',
-        g.name,
+        { named: g.name },
       );
       return;
     }
@@ -1264,7 +1286,7 @@ export class Editor {
     if (m.created) this.graph.revertLast();
   }
 
-  /** `Tab` or `/` in the name input turns it into the Tab menu with the text as the query. */
+  /** `Tab` or `/` in the name input turns it into the search window with the text as the query. */
   nameToMenu(text: string): void {
     const m = this.mode;
     if (m.t !== 'name' || !m.created) return;
@@ -1273,12 +1295,9 @@ export class Editor {
     this.events.nameInput(null);
     this.graph.revertLast();
     if (!node) return;
-    const s = this.view.camera.toScreen(node.x, node.y);
     this.openMenu(
-      s.x,
-      s.y,
       { ax: node.x, ay: node.y, sources, sibling: null, atAnchor: true },
-      text,
+      { query: text },
     );
   }
 
@@ -1595,7 +1614,7 @@ export class Editor {
     // A label is drawn over what lies under it (06 §17): a click on it is its
     // node's — it selects, a double click renames; only the bubble itself
     // goes before it. Before, the click fell through to the empty canvas, and
-    // a double click there opened the Tab menu.
+    // a double click there opened the search window.
     if (hit.t !== 'node' && hit.t !== 'ghost') {
       const id = this.view.labelAt(sx, sy);
       const node = id ? this.graph.nodes.get(id) : undefined;
@@ -1699,7 +1718,7 @@ export class Editor {
     this.view.invalidate();
     if (double) {
       const w = this.view.camera.toWorld(sx, sy);
-      this.openMenu(sx, sy, { ax: w.x, ay: w.y, sources: [], sibling: null, atAnchor: true });
+      this.openMenu({ ax: w.x, ay: w.y, sources: [], sibling: null, atAnchor: true });
     }
   }
 
@@ -2704,7 +2723,7 @@ export class Editor {
         }
         return;
       case 'KeyP':
-        // `P` — the panel of the current node; `Ctrl+P` is the command palette's.
+        // `P` — the panel of the current node; `Ctrl+P` is the search's.
         if (mod || e.altKey || e.shiftKey) return;
         e.preventDefault();
         this.act('panel');
@@ -2865,29 +2884,28 @@ export class Editor {
   }
 
   /**
-   * `Ctrl+O` (☑ Q-06-26): «Найти или создать» — the Tab menu with the nodes
-   * first and nothing wired from the selection; a node made from it goes to
-   * the middle of the canvas in sight.
+   * `Ctrl+F`, `Ctrl+O`, `Ctrl+P` (09 §3.1): the search window with nothing
+   * wired from the selection; a node made in it goes to the middle of the
+   * canvas in sight, beside a node that is there.
    */
-  openFind(query = ''): void {
-    if (this.mode.t !== 'idle') return;
-    const sx = this.seen() / 2;
-    const sy = this.view.height / 2;
-    const w = this.view.camera.toWorld(sx, sy);
-    this.openMenu(
-      sx,
-      sy,
-      { ax: w.x, ay: w.y, sources: [], sibling: null, atAnchor: true, find: true },
-      query,
-    );
+  openFind(query = '', lead: Exclude<SearchLead, 'create'> = 'nodes'): void {
+    if (this.mode.t === 'idle') this.openMenu(this.finding(), { lead, query });
   }
 
-  /** `Tab` (06 §5.1): at the free end of a wire being drawn, else at the cursor; `Shift+Tab` — a sibling. */
+  /** The window opened to find: nothing to wire from, a new node in the middle in sight. */
+  private finding(): Extract<Mode, { t: 'menu' }> {
+    const at = this.middle();
+    return { t: 'menu', ax: at.x, ay: at.y, sources: [], sibling: null, atAnchor: false };
+  }
+
+  /**
+   * `Tab` (06 §5.1): the search window to make a node — at the free end of a
+   * wire being drawn, else at the cursor; `Shift+Tab` — a sibling.
+   */
   private tabKey(shift: boolean) {
     const m = this.mode;
     if (m.t === 'wire') {
-      const s = this.view.camera.toScreen(m.ex, m.ey);
-      this.openMenu(s.x, s.y, {
+      this.openMenu({
         ax: m.ex,
         ay: m.ey,
         sources: m.sources,
@@ -2901,7 +2919,7 @@ export class Editor {
     const { sx, sy } = this.anchorScreen();
     const w = this.view.camera.toWorld(sx, sy);
     if (shift && this.current && this.selection.size === 1) {
-      this.openMenu(sx, sy, {
+      this.openMenu({
         ax: w.x,
         ay: w.y,
         sources: [],
@@ -2910,7 +2928,7 @@ export class Editor {
       });
       return;
     }
-    this.openMenu(sx, sy, {
+    this.openMenu({
       ax: w.x,
       ay: w.y,
       sources: [...this.selection],
@@ -2938,19 +2956,17 @@ export class Editor {
   }
 
   private openMenu(
-    sx: number,
-    sy: number,
     m: Omit<Extract<Mode, { t: 'menu' }>, 't'>,
-    query = '',
-    named?: string,
+    ask: { lead?: SearchLead; query?: string; named?: string } = {},
   ) {
-    this.mode = { t: 'menu', ...m };
-    this.events.tabMenu({
-      sx,
-      sy,
-      query,
-      ...(named === undefined ? {} : { named }),
-      ...(m.find ? { find: true } : {}),
+    this.mode = { ...m, t: 'menu' };
+    const beside = m.sibling === null ? [] : this.graph.inputs(m.sibling);
+    this.events.search({
+      lead: 'create',
+      query: '',
+      ...ask,
+      from: [...m.sources],
+      beside,
     });
     this.view.invalidate();
   }
@@ -3242,7 +3258,7 @@ export class Editor {
 
   // ── Placement and camera ──────────────────────────────────────────
 
-  /** Where a node made from the Tab menu goes (06 §5.4). */
+  /** Where a node made in the search window goes (06 §5.4). */
   private placeNew(m: Extract<Mode, { t: 'menu' }>, r: number): { x: number; y: number } {
     if (m.atAnchor) return { x: m.ax, y: m.ay };
     if (m.sibling) {

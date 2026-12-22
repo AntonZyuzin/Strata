@@ -1,20 +1,20 @@
 import type { CanvasAction } from '@strata/canvas';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
-import type { Ranked } from '@strata/search';
 import type { Quality } from '@strata/view3d/map';
 import type { MapAction } from '../proto/map3d';
 
 /**
- * The palette's commands (09 §3.5): every action of the canvas and of the
- * star map has one (06 §1 rule 6), and so has every step of the tab bar. A
- * command is found by its title in both languages and by its aliases, shows
- * the title in the UI's language and its key; one that cannot run now is not
- * shown, or shown grey with the reason under «Показать все».
+ * The commands of the search window (09 §3.5): every action of the canvas
+ * and of the star map has one (06 §1 rule 6), and so has every step of the
+ * tab bar. A command is found by its title in both languages and by its
+ * aliases (`smartSearch.ts`), shows the title in the UI's language and its
+ * key; one that cannot run now shows only where nothing else has the query,
+ * grey, with the reason.
  */
 
 export type CommandGroup = 'canvas' | 'node' | 'nav' | 'app';
 
-/** What the tab bar does (06 §2.1), for the palette: the shell gives it. */
+/** What the tab bar does (06 §2.1), for its commands: the shell gives it. */
 export interface AppActions {
   /** The workspace to a `.strata.zip`; none while nothing is open. */
   save?: (() => void) | undefined;
@@ -45,8 +45,6 @@ export interface CommandContext {
   /** Nodes cut or copied wait for `Ctrl+V` (06 §12.1). */
   clip: boolean;
   act(action: CanvasAction): void;
-  goTo(): void;
-  find(): void;
   walk(how: 'back' | 'forward' | 'previous'): void;
   setMark(slot: number): void;
   goMark(slot: number): void;
@@ -86,9 +84,9 @@ export interface Command {
   /** More words to find it by, in both languages. */
   aliases: readonly string[];
   group: CommandGroup;
-  /** Its key, as the palette shows it (06 §1). */
+  /** Its key, as its row shows it (06 §1). */
   key?: string;
-  /** Why it cannot run now, shown under «Показать все»; null — it can. */
+  /** Why it cannot run now, said beside it in a grey row (09 §3.5); null — it can. */
   why?(ctx: CommandContext): MessageKey | null;
   run(ctx: CommandContext): void;
 }
@@ -319,22 +317,6 @@ export const COMMANDS: readonly Command[] = [
     key: '?',
     run: (c) => c.help(),
   },
-  {
-    id: 'nav.goTo',
-    title: 'cmd.nav.goTo',
-    aliases: ['перейти', 'найти', 'нода', 'go', 'jump', 'open'],
-    group: 'nav',
-    key: 'Ctrl+O',
-    run: (c) => c.goTo(),
-  },
-  {
-    id: 'nav.find',
-    title: 'cmd.nav.find',
-    aliases: ['найти', 'поиск', 'find', 'search'],
-    group: 'nav',
-    key: 'Ctrl+F',
-    run: (c) => c.find(),
-  },
   canvas('up', 'up', 'U', ['вверх', 'наверх', 'выйти', 'up', 'parent'], flat, 'nav'),
   {
     id: 'nav.nextArea',
@@ -534,40 +516,6 @@ export const COMMANDS: readonly Command[] = [
     },
   ]),
 ];
-
-/** The words a command is found by, as one list, and the command of each. */
-export function commandNames(commands: readonly Command[] = COMMANDS): {
-  names: string[];
-  of: number[];
-} {
-  const names: string[] = [];
-  const of: number[] = [];
-  commands.forEach((c, i) => {
-    for (const word of [t('ru', c.title), t('en', c.title), ...c.aliases]) {
-      names.push(word);
-      of.push(i);
-    }
-  });
-  return { names, of };
-}
-
-/** The engine's rows of `names` as commands, best first, each once. */
-export function rankedCommands(
-  ranked: readonly Ranked[],
-  of: readonly number[],
-  commands: readonly Command[] = COMMANDS,
-): Command[] {
-  const seen = new Set<number>();
-  const out: Command[] = [];
-  for (const r of ranked) {
-    const i = of[r.index];
-    if (i === undefined || seen.has(i)) continue;
-    seen.add(i);
-    const c = commands[i];
-    if (c) out.push(c);
-  }
-  return out;
-}
 
 /** Why command `c` cannot run now, or null when it can. */
 export function whyNot(c: Command, ctx: CommandContext): MessageKey | null {

@@ -2,15 +2,12 @@ import { hasCanvas, isFinal, type Placeable, type TrashItem, type TreeItem } fro
 import type { OpenAs } from '@strata/canvas';
 import { people } from '@strata/design-tokens';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
-import type { SearchClient } from '@strata/search';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu } from '../ContextMenu';
 import { Icon, nodeIcon } from '../icons/Icon';
 import { Glyph, IconButton } from '../TabBar';
 import { dueWord, nearDue } from './due';
 
-/** The filter's matches at most. */
-const FILTERED = 100;
 /** A press moves this far before it is a drag of rows, CSS px (06 §1.3). */
 const DRAG_PX = 4;
 
@@ -33,12 +30,10 @@ interface RowDrag {
  * the node on the canvas (going into its network when needed), a double
  * click on its name renames it there, as in Figma (owner 2026-11-15), one
  * on its icon opens it; the triangle folds a branch. A row's own keys (06
- * §17): `Enter` opens as on the canvas, `F2` renames, `C` colours. The
- * filter on top keeps the nodes whose names match, by the search engine
- * (09 §2: typos and the other layout too), with the way to each; `Enter`
- * goes to the first, `Esc` clears it. The trash is the panel's foot:
- * «Корзина (N)» folds its rows, «Очистить корзину» stands on its line (06
- * §12.4).
+ * §17): `Enter` opens as on the canvas, `F2` renames, `C` colours. «Поиск»
+ * on top opens the app's one search window (09 §3.1), its way in for the
+ * mouse. The trash is the panel's foot: «Корзина (N)» folds its rows,
+ * «Очистить корзину» stands on its line (06 §12.4).
  */
 export function Layers(props: {
   locale: Locale;
@@ -55,8 +50,8 @@ export function Layers(props: {
    * item as the canvases are now, and the opening, the way by the tree.
    */
   beside: { label: MessageKey; open: (id: string) => void };
-  /** `Enter` in the filter chose a node: the keys go to the canvas, to work with it there. */
-  onFiltered: (id: string) => void;
+  /** «Поиск» on top: the search window (09 §3.1). */
+  onSearch: () => void;
   /** A name typed in the row: the node's new name, one step (05 §4.1). */
   onRename: (id: string, name: string) => void;
   /** «Цвет…» of a row, or `C` on it: the colour palette at (x, y), page px (06 §17). */
@@ -71,12 +66,10 @@ export function Layers(props: {
   onMove: (ids: string[], to: string) => void;
   /** What a network may take (05 §5 rules 3–4); null until the core answers. */
   placeable: (net: string, ids: readonly string[]) => Placeable | null;
-  /** The search engine; the workspace's names are its collection `space`. */
-  search: SearchClient;
   /** Its inner edge, which sizes it (06 §2.1, 07 §8.2). */
   edge?: ReactNode;
 }) {
-  const { locale, items, current, selected, search } = props;
+  const { locale, items, current, selected } = props;
   const [drag, setDrag] = useState<RowDrag | null>(null);
   /** The row whose name is being typed (a double click on it). */
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -92,23 +85,6 @@ export function Layers(props: {
   /** A drag just ended on its own row: the click that follows is not a choice. */
   const dragged = useRef(false);
   const label = useRef<HTMLDivElement>(null);
-  const [filter, setFilter] = useState('');
-  /** The matches of the filter, best first; null — no filter. */
-  const [matches, setMatches] = useState<string[] | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `items` — the tree changed, so may the names
-  useEffect(() => {
-    if (filter.trim() === '') {
-      setMatches(null);
-      return;
-    }
-    let live = true;
-    void search.query('space', filter, { limit: FILTERED }).then((ids) => {
-      if (live) setMatches(ids);
-    });
-    return () => {
-      live = false;
-    };
-  }, [search, filter, items]);
   const children = useMemo(() => {
     const m = new Map<string, TreeItem[]>();
     for (const it of items) {
@@ -192,17 +168,6 @@ export function Layers(props: {
     window.addEventListener('keydown', key, true);
   };
   const dropVerdict = drag ? verdict(drag) : 'none';
-  // Filtered: the matches and the networks on the way to them, unfolded.
-  const shown = useMemo(() => {
-    if (!matches) return null;
-    const parentOf = new Map(items.map((i) => [i.id, i.parent]));
-    const out = new Set<string>();
-    for (const id of matches) {
-      for (let at: string | undefined = id; at && !out.has(at); at = parentOf.get(at)) out.add(at);
-    }
-    return out;
-  }, [matches, items]);
-
   // The way to the network on the canvas stays open.
   useEffect(() => {
     const parentOf = new Map(items.map((i) => [i.id, i.parent ?? null]));
@@ -222,143 +187,132 @@ export function Layers(props: {
     });
 
   const branch = (parent: string, depth: number) =>
-    (children.get(parent) ?? [])
-      .filter((it) => !shown || shown.has(it.id))
-      .map((it) => {
-        const kids = children.has(it.id);
-        const unfolded = shown ? true : open.has(it.id);
-        const due = isFinal(it.status) ? null : nearDue(it.deadline);
-        const cls = ['layer-row'];
-        if (selected.has(it.id)) cls.push('is-selected');
-        if (it.id === current) cls.push('is-here');
-        // On the way to a match, not one itself.
-        if (shown && !matches?.includes(it.id)) cls.push('is-way');
-        // The network a drag would go into (05 §5): the accent, or «⊘».
-        if (drag?.to === it.id && dropVerdict !== 'none') {
-          cls.push(dropVerdict === 'refused' ? 'is-refused' : 'is-drop');
-        }
-        if (drag?.ids.includes(it.id)) cls.push('is-dragged');
-        return (
-          <li key={it.id}>
-            <div
-              className={cls.join(' ')}
-              data-layer={it.id}
-              // Like Figma's: a level is 16u, a child's triangle under its parent's icon.
-              style={{ paddingLeft: `calc(${10 + depth * 16} * var(--u))` }}
-            >
-              {kids ? (
-                <button
-                  type="button"
-                  className="layer-fold"
-                  aria-label={it.name}
-                  aria-expanded={unfolded}
-                  tabIndex={-1}
-                  onClick={() => toggle(it.id)}
-                >
-                  <Glyph name={unfolded ? 'unfolded' : 'folded'} />
-                </button>
-              ) : (
-                <span className="layer-fold" aria-hidden="true" />
-              )}
-              {renaming === it.id ? (
-                <div className="layer-name">
-                  <LayerIcon item={it} open={kids && unfolded} />
-                  <RowName
-                    initial={it.name}
-                    label={t(locale, 'proto.name.placeholder')}
-                    onDone={(name) => {
-                      setRenaming(null);
-                      const typed = name?.trim();
-                      if (typed && typed !== it.name) props.onRename(it.id, typed);
-                    }}
+    (children.get(parent) ?? []).map((it) => {
+      const kids = children.has(it.id);
+      const unfolded = open.has(it.id);
+      const due = isFinal(it.status) ? null : nearDue(it.deadline);
+      const cls = ['layer-row'];
+      if (selected.has(it.id)) cls.push('is-selected');
+      if (it.id === current) cls.push('is-here');
+      // The network a drag would go into (05 §5): the accent, or «⊘».
+      if (drag?.to === it.id && dropVerdict !== 'none') {
+        cls.push(dropVerdict === 'refused' ? 'is-refused' : 'is-drop');
+      }
+      if (drag?.ids.includes(it.id)) cls.push('is-dragged');
+      return (
+        <li key={it.id}>
+          <div
+            className={cls.join(' ')}
+            data-layer={it.id}
+            // Like Figma's: a level is 16u, a child's triangle under its parent's icon.
+            style={{ paddingLeft: `calc(${10 + depth * 16} * var(--u))` }}
+          >
+            {kids ? (
+              <button
+                type="button"
+                className="layer-fold"
+                aria-label={it.name}
+                aria-expanded={unfolded}
+                tabIndex={-1}
+                onClick={() => toggle(it.id)}
+              >
+                <Glyph name={unfolded ? 'unfolded' : 'folded'} />
+              </button>
+            ) : (
+              <span className="layer-fold" aria-hidden="true" />
+            )}
+            {renaming === it.id ? (
+              <div className="layer-name">
+                <LayerIcon item={it} open={kids && unfolded} />
+                <RowName
+                  initial={it.name}
+                  label={t(locale, 'proto.name.placeholder')}
+                  onDone={(name) => {
+                    setRenaming(null);
+                    const typed = name?.trim();
+                    if (typed && typed !== it.name) props.onRename(it.id, typed);
+                  }}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={isFinal(it.status) ? 'layer-name is-done' : 'layer-name'}
+                aria-current={it.id === current ? 'location' : undefined}
+                onPointerDown={(e) => press(e, it)}
+                onClick={() => {
+                  if (!dragged.current) props.onSelect(it.id);
+                }}
+                // On the name — renames it in place; elsewhere on the row — opens.
+                onDoubleClick={(e) => {
+                  const onName = (e.target as Element).closest('.layer-label') !== null;
+                  if (onName) setRenaming(it.id);
+                  else props.onOpen(it.id, 'float');
+                }}
+                // The canvas leaves plain `F2` and `C` to the row (`takenByFocus`);
+                // `Enter` is a button's.
+                data-keys="F2 KeyC"
+                onKeyDown={(e) => {
+                  const mod = e.ctrlKey || e.metaKey;
+                  const plain = !mod && !e.altKey && !e.shiftKey;
+                  if (e.key === 'Enter' && !e.altKey) {
+                    // As on the canvas (06 §13.1): `Shift` — over it, `Ctrl` — docked right.
+                    props.onOpen(it.id, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
+                  } else if (e.key === 'F2' && plain) setRenaming(it.id);
+                  else if (e.code === 'KeyC' && plain) {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    props.onColor(it.id, r.left + r.width / 2, r.bottom);
+                  } else return;
+                  e.preventDefault();
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ id: it.id, x: e.clientX, y: e.clientY });
+                }}
+              >
+                <LayerIcon item={it} open={kids && unfolded} />
+                {/* A cut name shows whole in its tooltip. */}
+                <span className="layer-label" title={it.name || t(locale, 'note.untitled')}>
+                  {it.name || t(locale, 'note.untitled')}
+                </span>
+                {/* A near or past deadline's state (Q-07-22), its word in the tooltip. */}
+                {due ? (
+                  <span
+                    className="layer-due"
+                    data-due={due}
+                    role="img"
+                    aria-label={dueWord(it.deadline, locale) ?? ''}
+                    title={dueWord(it.deadline, locale) ?? ''}
                   />
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className={isFinal(it.status) ? 'layer-name is-done' : 'layer-name'}
-                  aria-current={it.id === current ? 'location' : undefined}
-                  onPointerDown={(e) => press(e, it)}
-                  onClick={() => {
-                    if (!dragged.current) props.onSelect(it.id);
-                  }}
-                  // On the name — renames it in place; elsewhere on the row — opens.
-                  onDoubleClick={(e) => {
-                    const onName = (e.target as Element).closest('.layer-label') !== null;
-                    if (onName) setRenaming(it.id);
-                    else props.onOpen(it.id, 'float');
-                  }}
-                  // The canvas leaves plain `F2` and `C` to the row (`takenByFocus`);
-                  // `Enter` is a button's.
-                  data-keys="F2 KeyC"
-                  onKeyDown={(e) => {
-                    const mod = e.ctrlKey || e.metaKey;
-                    const plain = !mod && !e.altKey && !e.shiftKey;
-                    if (e.key === 'Enter' && !e.altKey) {
-                      // As on the canvas (06 §13.1): `Shift` — over it, `Ctrl` — docked right.
-                      props.onOpen(it.id, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
-                    } else if (e.key === 'F2' && plain) setRenaming(it.id);
-                    else if (e.code === 'KeyC' && plain) {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      props.onColor(it.id, r.left + r.width / 2, r.bottom);
-                    } else return;
-                    e.preventDefault();
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMenu({ id: it.id, x: e.clientX, y: e.clientY });
-                  }}
-                >
-                  <LayerIcon item={it} open={kids && unfolded} />
-                  {/* A cut name shows whole in its tooltip. */}
-                  <span className="layer-label" title={it.name || t(locale, 'note.untitled')}>
-                    {it.name || t(locale, 'note.untitled')}
+                ) : null}
+                {drag?.to === it.id && dropVerdict === 'refused' ? (
+                  <span className="layer-forbid">
+                    <Glyph name="forbid" />
                   </span>
-                  {/* A near or past deadline's state (Q-07-22), its word in the tooltip. */}
-                  {due ? (
-                    <span
-                      className="layer-due"
-                      data-due={due}
-                      role="img"
-                      aria-label={dueWord(it.deadline, locale) ?? ''}
-                      title={dueWord(it.deadline, locale) ?? ''}
-                    />
-                  ) : null}
-                  {drag?.to === it.id && dropVerdict === 'refused' ? (
-                    <span className="layer-forbid">
-                      <Glyph name="forbid" />
-                    </span>
-                  ) : null}
-                </button>
-              )}
-            </div>
-            {kids && unfolded ? <ul>{branch(it.id, depth + 1)}</ul> : null}
-          </li>
-        );
-      });
+                ) : null}
+              </button>
+            )}
+          </div>
+          {kids && unfolded ? <ul>{branch(it.id, depth + 1)}</ul> : null}
+        </li>
+      );
+    });
 
   return (
     <nav className={drag ? 'ws-layers is-dragging' : 'ws-layers'} aria-labelledby="layers-title">
       <h2 className="layers-title" id="layers-title">
         {t(locale, 'tree.label')}
       </h2>
-      <div className="tab-menu-prompt layers-filter">
-        <span aria-hidden="true">&gt;</span>
-        <input
-          value={filter}
-          aria-label={t(locale, 'tree.filter')}
-          title={t(locale, 'tree.filter')}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => setFilter(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setFilter('');
-            else if (e.key === 'Enter' && matches?.[0]) props.onFiltered(matches[0]);
-            else return;
-            e.preventDefault();
-          }}
-        />
-      </div>
+      {/* Drawn as the field it opens, as a sidebar's search on a Mac. */}
+      <button
+        type="button"
+        className="tab-menu-prompt layers-search"
+        title={`${t(locale, 'search.title')} · Ctrl+F`}
+        onClick={props.onSearch}
+      >
+        <Glyph name="search" />
+        {t(locale, 'search.title')}
+      </button>
       <ul
         className={
           drag?.to && drag.to === root?.id && dropVerdict === 'ok'

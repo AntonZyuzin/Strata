@@ -2,18 +2,21 @@ import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { type SpaceModel, spaceExtract, syntheticExtract } from '@strata/view3d/pixel';
 import { vsynthVault } from '../../../../editor/src/vsynth-vault';
 import { mapItems } from '../../workspace/mapSteps';
+import { type About, demoSpace } from './demo';
 
 /**
- * Data of the 3D view prototype (S12 §6): a synthetic space of `n` nodes,
- * V-synth or V-10k (14 §1.3) imported into the browser's core in memory —
+ * Data of the 3D view prototype (S12 §6): a made-up space with human names
+ * (`demo.ts`), a synthetic one of `n` nodes, V-synth or V-10k (14 §1.3) imported into the browser's core in memory —
  * the same tree and wires the workspace gives the star map (`core.tree`,
  * `core.wires`).
  */
-export type DataId = 'synth' | 'vsynth' | 'v10k';
+export type DataId = 'demo' | 'synth' | 'vsynth' | 'v10k';
 
 export interface LoadedModel extends SpaceModel {
   /** The data's name in the status line. */
   label: string;
+  /** What cards tell of nodes themselves: the made-up space only. */
+  about?: About;
 }
 
 const KIND_KEY: readonly MessageKey[] = [
@@ -31,6 +34,10 @@ export function kindKey(kind: number): MessageKey {
 }
 
 export async function loadModel(data: DataId, n: number, locale: Locale): Promise<LoadedModel> {
+  if (data === 'demo') {
+    const label = t(locale, 'view3d.data.demo');
+    return { ...demoSpace(label), label };
+  }
   if (data === 'synth') {
     const x = syntheticExtract({ nodes: n, edges: Math.round(n * 1.4), seed: 7 });
     const seen = new Uint32Array(KIND_KEY.length);

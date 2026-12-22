@@ -1847,7 +1847,11 @@ for (const deviceScaleFactor of [1, 2]) {
       await page.keyboard.press('Control+f');
       const bar = page.locator('.gecko-launcher');
       await bar.locator('input').fill('мельнциа');
-      await expect(bar.locator('.gecko-row').first()).toBeVisible();
+      await expect(
+        bar.locator('.gecko-row .tab-menu-label', {
+          hasText: 'Мельница за туманным лесом у самой реки',
+        }),
+      ).toBeVisible();
       expect(await overflowing(page, '.gecko-launcher'), `${locale} the bar must fit`).toEqual([]);
       const bar2d = await box(page, '.gecko-launcher');
       const input2d = await box(page, '.gecko-launcher input');
@@ -1861,7 +1865,11 @@ for (const deviceScaleFactor of [1, 2]) {
       });
       await page.keyboard.press('Control+f');
       await bar.locator('input').fill('мельнциа');
-      await expect(bar.locator('.gecko-row').first()).toBeVisible();
+      await expect(
+        bar.locator('.gecko-row .tab-menu-label', {
+          hasText: 'Мельница за туманным лесом у самой реки',
+        }),
+      ).toBeVisible();
       expect(
         await overflowing(page, '.gecko-launcher'),
         `${locale} the map's bar must fit`,

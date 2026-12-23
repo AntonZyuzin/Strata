@@ -54,7 +54,7 @@ struct Carried {
     tags: Vec<String>,
     aliases: Vec<String>,
     props: Vec<Prop>,
-    /// Its document as a Loro snapshot, the history with it.
+    /// Its document as its history alone, each picture in it once.
     drawing: Vec<u8>,
 }
 

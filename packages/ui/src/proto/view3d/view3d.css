@@ -1,0 +1,724 @@
+/* Spike S12: «Стан», the space in 3D (`?proto&view3d=`), outside the product.
+   The canvas is the scene's low-res target scaled by whole pixels (S12 §2);
+   the Chrome over it is the app's own (07 §8): frames and bevels in units,
+   one-line values, no explaining lines. */
+
+.v3 {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--st-color-bg);
+}
+
+.v3-surface {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.v3-surface.is-dragging {
+  cursor: grabbing;
+}
+
+.v3-surface:focus-visible {
+  outline-offset: calc(-2 * var(--u));
+}
+
+/* What is chosen is outlined itself. */
+.v3-surface.has-choice:focus-visible {
+  outline: none;
+}
+
+.v3-surface > canvas {
+  position: absolute;
+  inset: 0;
+  image-rendering: pixelated;
+}
+
+/* Names over the picture. They are pressed as what they name. */
+.v3-names {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.v3-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--st-color-text);
+}
+
+.v3-name[hidden] {
+  display: none;
+}
+
+/* A sign before the name takes two letters. */
+.v3-name > i {
+  display: inline-block;
+  width: 2ch;
+  height: calc(8 * var(--u));
+  background: currentColor;
+  mask: var(--sign) 0 50% / calc(8 * var(--u)) no-repeat;
+}
+
+.v3-name > .is-bang {
+  --sign: var(--v3-bang);
+}
+
+.v3-name > .is-check {
+  --sign: var(--v3-check);
+}
+
+.v3-name > .is-pause {
+  --sign: var(--v3-pause);
+}
+
+.v3-name > .is-star {
+  --sign: var(--v3-star);
+}
+
+.v3-name[data-body] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.v3-surface.is-dragging .v3-name {
+  cursor: grabbing;
+}
+
+/* A bookcase's name stands over its roof on an inverse plate (07 §8.1, a window's title). */
+.v3-name.is-roof {
+  background: var(--st-color-title-bg);
+  color: var(--st-color-title-fg);
+}
+
+.v3-name.is-roof.is-out {
+  background: var(--st-color-bg);
+  color: var(--st-color-text-muted);
+}
+
+/* On a shelf's edge: a folder's plate, a node's tag. */
+.v3-name.is-folder {
+  background: #d9c3ae;
+  color: var(--st-color-title-fg);
+}
+
+.v3-name.is-leaf {
+  background: var(--st-color-bg);
+}
+
+.v3-name.is-count {
+  background: var(--st-color-bg);
+  color: var(--st-color-text-muted);
+}
+
+.v3-name.is-aim {
+  z-index: 1;
+  background: var(--st-color-title-bg);
+  color: var(--st-color-title-fg);
+}
+
+.v3-name.is-chosen {
+  z-index: 2;
+  background: var(--st-color-accent);
+  color: var(--st-color-title-fg);
+}
+
+/* The pointer's corners: they jump to what a press will take. */
+.v3-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transition:
+    transform 90ms ease-out,
+    width 90ms ease-out,
+    height 90ms ease-out;
+}
+
+.v3-mark.is-live,
+.v3-mark[hidden] {
+  transition: none;
+}
+
+.v3-mark[hidden] {
+  display: none;
+}
+
+.v3-mark > i {
+  position: absolute;
+  width: calc(6 * var(--u));
+  height: calc(6 * var(--u));
+  border: 0 solid var(--st-color-title-bg);
+}
+
+.v3-mark > i:nth-child(1) {
+  top: 0;
+  left: 0;
+  border-width: calc(2 * var(--u)) 0 0 calc(2 * var(--u));
+}
+
+.v3-mark > i:nth-child(2) {
+  top: 0;
+  right: 0;
+  border-width: calc(2 * var(--u)) calc(2 * var(--u)) 0 0;
+}
+
+.v3-mark > i:nth-child(3) {
+  right: 0;
+  bottom: 0;
+  border-width: 0 calc(2 * var(--u)) calc(2 * var(--u)) 0;
+}
+
+.v3-mark > i:nth-child(4) {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 calc(2 * var(--u)) calc(2 * var(--u));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-mark {
+    transition: none;
+  }
+}
+
+/* The path: from the space down to what is chosen. */
+.v3-path {
+  position: absolute;
+  z-index: 5;
+  top: calc(8 * var(--u));
+  left: calc(8 * var(--u));
+  display: flex;
+  max-width: calc(100% - 44ch - 32 * var(--u));
+  background: var(--st-color-surface);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-window);
+}
+
+.v3-path button {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  min-width: 6ch;
+  min-height: calc(24 * var(--u));
+  padding: 0 calc(6 * var(--u));
+  overflow: hidden;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--st-color-text-muted);
+}
+
+.v3-path button:first-child {
+  flex: none;
+}
+
+.v3-path button > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.v3-path button:hover,
+.v3-path button[aria-current] {
+  color: var(--st-color-text);
+}
+
+.v3-path button:hover {
+  background: var(--st-color-surface-raised);
+}
+
+.v3-path button:active {
+  background: var(--st-color-surface-sunken);
+}
+
+.v3-path button:focus-visible {
+  outline-offset: calc(-2 * var(--u));
+}
+
+/* The right column: the search, what is found or chosen, the camera's buttons. */
+.v3-side {
+  position: absolute;
+  z-index: 5;
+  top: calc(8 * var(--u));
+  right: calc(8 * var(--u));
+  bottom: calc(8 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+  width: 42ch;
+  pointer-events: none;
+}
+
+.v3-side > * {
+  pointer-events: auto;
+}
+
+.v3-find {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: calc(2 * var(--u));
+  background: var(--st-color-surface);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-window);
+}
+
+.v3-find input {
+  flex: 1;
+  min-width: 0;
+  height: calc(24 * var(--u));
+  padding: 0 calc(6 * var(--u));
+  font: inherit;
+  color: var(--st-color-text);
+  background: var(--st-color-surface-sunken);
+  border: 0;
+  outline: none;
+  box-shadow: var(--st-bevel-sunken);
+}
+
+.v3-find input::placeholder {
+  color: var(--st-color-text-muted);
+}
+
+.v3-find:has(input:focus-visible) {
+  outline: calc(2 * var(--u)) solid var(--st-color-focus);
+}
+
+.v3 .v3-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(24 * var(--u));
+  min-height: calc(24 * var(--u));
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.v3 .v3-icon:hover {
+  background: var(--st-color-surface-raised);
+}
+
+.v3-found,
+.v3-card {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--st-color-surface-raised);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-menu);
+}
+
+.v3-count {
+  flex: none;
+  margin: 0;
+  padding: calc(3 * var(--u)) calc(8 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+.v3-rows {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.v3-rows > div {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-height: calc(26 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v3-rows > div[aria-selected="true"] {
+  background: var(--st-color-selection-bg);
+  color: var(--st-color-selection-fg);
+}
+
+.v3-found-name {
+  flex: 0 1 auto;
+  min-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3-found-path {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  color: var(--st-color-text-muted);
+}
+
+.v3-rows > div[aria-selected="true"] .v3-found-path {
+  color: inherit;
+}
+
+/* Under the names, past the icon. */
+.v3-rows > div.is-more {
+  padding-left: calc(30 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+.v3-rows > div.is-more[aria-selected="true"] {
+  color: var(--st-color-selection-fg);
+}
+
+.v3-card header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-height: calc(28 * var(--u));
+  padding: 0 calc(2 * var(--u)) 0 calc(8 * var(--u));
+  background: var(--st-color-title-bg);
+  color: var(--st-color-title-fg);
+}
+
+.v3-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.v3-card-kind {
+  flex: none;
+  opacity: 0.7;
+}
+
+.v3-card .v3-icon:hover {
+  background: rgb(0 0 0 / 12%);
+}
+
+/* What the node itself says: the beginning of a note, a deadline, a file. */
+.v3-about {
+  flex: none;
+  margin: 0;
+  padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(4 * var(--u));
+}
+
+.v3-items {
+  flex: 0 1 auto;
+  min-height: calc(24 * var(--u));
+  margin: 0;
+  padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(2 * var(--u));
+  overflow-y: auto;
+  list-style: none;
+}
+
+.v3-items li {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-height: calc(20 * var(--u));
+}
+
+.v3-items .is-done {
+  color: var(--st-color-text-muted);
+}
+
+.v3-box {
+  flex: none;
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+  background: var(--st-color-surface-sunken);
+  box-shadow: var(--st-bevel-sunken);
+}
+
+.is-done > .v3-box::after {
+  display: block;
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
+  margin: calc(2 * var(--u));
+  content: "";
+  background: var(--st-color-text);
+  mask: var(--st-check) 0 0 / 100% no-repeat;
+}
+
+.v3-card dl {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: calc(6 * var(--u)) calc(8 * var(--u));
+  overflow-y: auto;
+}
+
+.v3-card dl > div {
+  display: grid;
+  grid-template-columns: 11ch minmax(0, 1fr);
+  gap: calc(6 * var(--u));
+  padding: calc(2 * var(--u)) 0;
+}
+
+.v3-card dt {
+  color: var(--st-color-text-muted);
+  line-height: calc(20 * var(--u));
+}
+
+.v3-card dd {
+  min-width: 0;
+  margin: 0;
+  line-height: calc(20 * var(--u));
+}
+
+.v3-states,
+.v3-inside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(2 * var(--u)) calc(6 * var(--u));
+}
+
+.v3-state {
+  padding: 0 calc(4 * var(--u));
+  background: var(--st-color-surface-sunken);
+}
+
+.v3-state.is-overdue {
+  background: var(--st-color-overdue-strong);
+  color: var(--st-color-overdue-on);
+}
+
+.v3-state.is-today,
+.v3-state.is-soon {
+  background: var(--st-color-attention);
+  color: var(--st-color-attention-on);
+}
+
+.v3-inside > span {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+}
+
+.v3-progress {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+}
+
+.v3-bar {
+  flex: 1;
+  height: calc(6 * var(--u));
+  background:
+    linear-gradient(var(--st-color-accent) 0 0) 0 0 / calc(100% * var(--done)) 100% no-repeat,
+    var(--st-color-surface-sunken);
+}
+
+.v3-links {
+  display: flex;
+  flex-direction: column;
+}
+
+.v3-acts {
+  display: flex;
+  flex: none;
+  gap: calc(8 * var(--u));
+  padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(8 * var(--u));
+}
+
+/* As wide as the longest of their names in either language. */
+.v3-acts button {
+  width: 14ch;
+  min-height: calc(26 * var(--u));
+  padding-inline: 0;
+}
+
+.v3-controls {
+  display: flex;
+  flex: none;
+  align-self: flex-end;
+  gap: calc(2 * var(--u));
+  margin-top: auto;
+  padding: calc(2 * var(--u));
+  background: var(--st-color-surface);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-window);
+}
+
+.v3-controls button {
+  display: grid;
+  place-items: center;
+  width: calc(32 * var(--u));
+  min-height: calc(28 * var(--u));
+  padding: 0;
+}
+
+/* The legend: a kind's icon, its name, how many there are. */
+.v3-legend {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(8 * var(--u));
+  left: calc(8 * var(--u));
+  display: flex;
+  min-width: 0;
+  max-width: calc(100% - 44ch - 32 * var(--u));
+  margin: 0;
+  padding: calc(2 * var(--u));
+  background: var(--st-color-surface);
+  border: var(--u) solid var(--st-color-frame);
+  box-shadow: var(--st-shadow-window);
+}
+
+.v3-legend button {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  min-width: 0;
+  min-height: calc(28 * var(--u));
+  padding: 0 calc(6 * var(--u));
+  white-space: nowrap;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.v3-legend button:hover {
+  background: var(--st-color-surface-raised);
+}
+
+.v3-legend button:active {
+  background: var(--st-color-surface-sunken);
+}
+
+.v3-legend button[aria-pressed="true"] {
+  background: var(--st-color-selection-bg);
+  color: var(--st-color-selection-fg);
+}
+
+.v3-legend-text {
+  width: calc((8 + var(--n)) * 1ch);
+  text-align: left;
+}
+
+.v3-legend-n {
+  color: var(--st-color-text-muted);
+}
+
+.v3-legend button[aria-pressed="true"] .v3-legend-n {
+  color: inherit;
+}
+
+/* What a card leads to. */
+.v3 .v3-links button {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-width: 0;
+  min-height: calc(24 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  text-align: left;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.v3 .v3-links button:hover {
+  background: #303035;
+}
+
+.v3 .v3-links button:active {
+  background: var(--st-color-surface-sunken);
+}
+
+.v3 .v3-links button > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.v3 .v3-links .is-more {
+  padding-left: calc(26 * var(--u));
+  color: var(--st-color-text-muted);
+}
+
+/* Where the row is too long, icons and counts are left; names are in the hints. */
+@media (max-width: 1240px) {
+  .v3-legend-text {
+    width: auto;
+  }
+
+  .v3-legend-name {
+    display: none;
+  }
+}
+
+/* A narrow window: the path goes down beside the camera's buttons, the legend over both. */
+@media (max-width: 690px) {
+  .v3-path {
+    top: auto;
+    bottom: calc(8 * var(--u));
+    max-width: calc(100% - 232 * var(--u));
+  }
+
+  .v3-path:has(button + button) button:first-child > span:last-child {
+    display: none;
+  }
+
+  .v3-path button:first-child {
+    min-width: 0;
+  }
+
+  .v3-legend {
+    bottom: calc(48 * var(--u));
+    max-width: calc(100% - 16 * var(--u));
+  }
+
+  .v3-legend button {
+    padding: 0 calc(4 * var(--u));
+  }
+
+  .v3-card,
+  .v3-found {
+    margin-bottom: calc(40 * var(--u));
+  }
+}
+
+/* Narrower than its counts: icons alone, the counts are in the hints. */
+@media (max-width: 440px) {
+  .v3-legend-n {
+    display: none;
+  }
+}
+
+.v3-said,
+.v3-stats {
+  position: absolute;
+  z-index: 5;
+  left: calc(8 * var(--u));
+  margin: 0;
+  white-space: nowrap;
+  color: var(--st-color-text-muted);
+  pointer-events: none;
+}
+
+.v3-said {
+  top: calc(12 * var(--u));
+}
+
+.v3-stats {
+  top: calc(44 * var(--u));
+}
+
+.v3 .v3-toast {
+  position: absolute;
+  z-index: 6;
+  bottom: calc(52 * var(--u));
+  left: 50%;
+  width: 48ch;
+  translate: -50% 0;
+}

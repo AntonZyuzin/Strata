@@ -238,6 +238,7 @@ export function ThreadCard(props: {
                 : t(locale, 'cmt.deleteText')
             }
             action={t(locale, 'cmt.deleteDo')}
+            deletes
             error={refused}
             busy={busy}
             onConfirm={() => void remove(asking)}

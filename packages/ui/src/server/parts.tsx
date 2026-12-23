@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { keepTab } from '../focusTrap';
+import { Icon } from '../icons/Icon';
 import { Glyph } from '../TabBar';
 
 /**
@@ -99,12 +100,14 @@ export function Modal(props: {
   );
 }
 
-/** A question before what cannot be taken back: «Отмена» has the focus. */
+/** A question before what is not taken back lightly (07 §8.2): «Отмена» is the default, with the focus. */
 export function Confirm(props: {
   locale: Locale;
   title: string;
   text: string;
   action: string;
+  /** The action deletes: its button has the trash before the verb. */
+  deletes?: boolean | undefined;
   /** What it came to when it failed: the question stays. */
   error?: string | null | undefined;
   busy?: boolean | undefined;
@@ -118,16 +121,17 @@ export function Confirm(props: {
         <p className="srv-text">{props.text}</p>
         <Failure text={props.error ?? null} />
         <div className="dialog-actions">
-          <button type="button" data-first onClick={props.onCancel}>
+          <button type="button" className="is-default" data-first onClick={props.onCancel}>
             {t(locale, 'home.cancel')}
           </button>
           <button
             type="button"
-            className="is-default"
+            className={props.deletes ? 'is-danger' : undefined}
             disabled={props.busy}
             onClick={props.onConfirm}
           >
-            {props.action}
+            {props.deletes ? <Icon name="trash" /> : null}
+            <span>{props.action}</span>
           </button>
         </div>
       </div>

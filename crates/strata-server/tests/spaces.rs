@@ -291,7 +291,7 @@ async fn the_web_client_is_one_page_for_every_address_of_its() {
 }
 
 #[tokio::test]
-async fn the_log_names_whom_one_let_out_by_login() {
+async fn the_log_names_people_by_login_and_a_workspace_by_name() {
     let s = Server::start().await;
     let root = s.admin("root").await;
     let ann = s.register("ann").await;
@@ -319,4 +319,11 @@ async fn the_log_names_whom_one_let_out_by_login() {
     // The latest first.
     let told = |event: &str| (json!(event), json!("bob"));
     assert_eq!(out, [told("removed"), told("board-unshared")]);
+
+    root.done(&s, "DELETE", &format!("/admin/spaces/{space}"), None)
+        .await;
+    let log = root.get(&s, "/admin/audit").await;
+    let last = &log["rows"][0];
+    assert_eq!(last["event"], "space-deleted");
+    assert_eq!(last["detail"], "Дело");
 }

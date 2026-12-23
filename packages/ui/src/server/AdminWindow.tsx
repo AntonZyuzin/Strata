@@ -79,10 +79,13 @@ export function AdminWindow(props: {
   /** From a dialog: it goes once done, and stays with what went wrong. */
   const settle = (f: () => Promise<unknown>, done?: string) =>
     void run(f, done).then((ok) => ok && setAsk((a) => (a?.t === 'password' ? a : null)));
-  const cancel = () => {
-    setAsk(null);
+  /** A window asks: what failed before is not its own. */
+  const open = (a: Ask | null) => {
     setFailed(null);
+    setSaid(null);
+    setAsk(a);
   };
+  const cancel = () => open(null);
   const error = failed === null ? null : serverErrorText(locale, failed);
 
   return (
@@ -140,7 +143,7 @@ export function AdminWindow(props: {
               api={api}
               me={me}
               round={round}
-              onAsk={setAsk}
+              onAsk={open}
               onFailed={setFailed}
               onChange={(a, change) => void run(() => api.setAccount(a.id, change))}
             />
@@ -149,7 +152,7 @@ export function AdminWindow(props: {
               locale={locale}
               api={api}
               round={round}
-              onAsk={setAsk}
+              onAsk={open}
               onFailed={setFailed}
               onRestore={(s) => void run(() => api.adminRestoreSpace(s.id))}
             />
@@ -212,6 +215,7 @@ export function AdminWindow(props: {
           title={t(locale, 'home.removeAsk', { name: ask.space.name })}
           text={t(locale, 'server.removeText')}
           action={t(locale, 'home.remove')}
+          deletes
           busy={busy}
           error={error}
           onCancel={cancel}
@@ -709,8 +713,15 @@ function logged(locale: Locale, detail: string | null): string {
   return detail.split(', ').map(word).join(', ');
 }
 
-/** Events whose detail is a name one gave, not the log's own word. */
-const NAMED = new Set(['space-created', 'space-deleted', 'account-made', 'handed-over']);
+/** Events whose detail is in the log's own words; in the others it is a name or a login, shown as it is. */
+const WORDED = new Set([
+  'settings',
+  'role',
+  'everyone',
+  'board-shared',
+  'board-everyone',
+  'board-link',
+]);
 
 function Log(props: { prefs: Prefs; api: ServerApi; onFailed: (e: unknown) => void }) {
   const { api, onFailed, prefs } = props;
@@ -758,7 +769,7 @@ function Log(props: { prefs: Prefs; api: ServerApi; onFailed: (e: unknown) => vo
       <ul className="srv-log" aria-label={t(locale, 'admin.tab.log')}>
         {rows?.map((r) => {
           const what = t(locale, `audit.${r.event}` as MessageKey);
-          const detail = NAMED.has(r.event) ? r.detail : logged(locale, r.detail);
+          const detail = WORDED.has(r.event) ? logged(locale, r.detail) : r.detail;
           const about = [...new Set([nameOf(r.subject), detail])].filter(Boolean).join(' · ');
           return (
             <li key={r.id} className="srv-log-row">

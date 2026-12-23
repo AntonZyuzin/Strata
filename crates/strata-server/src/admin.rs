@@ -388,9 +388,10 @@ async fn delete_space(
     Path(id): Path<String>,
 ) -> Answer<Json<Value>> {
     blocking(&app, move |app| {
+        let name = app.db.space(&id)?.map(|s| s.name);
         app.hub.delete(&id)?;
         app.db
-            .log(Some(&me.id), "space-deleted", Some(&id), Some("admin"));
+            .log(Some(&me.id), "space-deleted", Some(&id), name.as_deref());
         Ok(Json(json!({})))
     })
     .await

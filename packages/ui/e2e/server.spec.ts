@@ -372,6 +372,68 @@ test('a server gone and back: what was drawn meanwhile arrives', async ({ browse
   await expect.poll(() => texts(bob.page), { timeout: 20_000 }).toEqual(['Осень']);
 });
 
+test('`Tab` goes round inside a window of a server, `Esc` gives the focus back', async ({
+  browser,
+  server,
+}) => {
+  const { page } = await join(browser, server, 'Анна', 'anna');
+  await page.goto(server.url);
+  const account = page.locator('.srv-account');
+  await account.click();
+  await page.getByRole('menuitem').first().click();
+  const profile = page.getByRole('dialog', { name: 'Профиль' });
+  const stops = profile.locator('button:enabled, input:enabled:not([tabindex="-1"])');
+  await expect(profile.getByLabel('Имя')).toBeFocused();
+  const n = await stops.count();
+  // The plate's ×, three fields, two eyes, «Выйти на всех устройствах».
+  expect(n).toBe(7);
+  // From the name, the second stop: on to the last, then from the first.
+  for (let i = 2; i < n + 2; i++) {
+    await page.keyboard.press('Tab');
+    await expect(stops.nth(i % n)).toBeFocused();
+  }
+  for (let i = n; i >= 0; i--) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(stops.nth(i % n)).toBeFocused();
+  }
+  // A click on what is no control leaves the keys to the window.
+  await profile.locator('.window-title h2').click();
+  await page.keyboard.press('Escape');
+  await expect(profile).toHaveCount(0);
+  await expect(account).toBeFocused();
+});
+
+test('what a window could not do is said in it, and not there the next time', async ({
+  browser,
+  server,
+}) => {
+  const { page } = await join(browser, server, 'Анна', 'anna');
+  await page.goto(server.url);
+  const lists = '**/api/v1/spaces';
+  await page.route(lists, (route) =>
+    route.request().method() === 'POST' ? route.abort() : route.continue(),
+  );
+  const make = page.locator('.srv-new-space');
+  await make.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Новое пространство' });
+  await expect(dialog.getByLabel('Название')).toBeFocused();
+  await page.keyboard.type('Дело');
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('alert')).toContainText('Нет связи');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(make).toBeFocused();
+  await expect(page.locator('.srv-home-error')).toHaveCount(0);
+  await page.unroute(lists);
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('alert')).toBeEmpty();
+  await page.keyboard.type('Дело');
+  await page.keyboard.press('Enter');
+  await spaceShown(page);
+  await expect(page.getByRole('tab', { name: 'Дело' })).toBeVisible();
+});
+
 // A window has the same frame in both languages, nothing in it is cut or
 // sticks out, and it fits the smallest window of the app (07 §8, NFR-118).
 for (const { viewport, deviceScaleFactor } of LAYOUTS.filter((l) => l.deviceScaleFactor !== 1.5)) {
@@ -423,6 +485,22 @@ for (const { viewport, deviceScaleFactor } of LAYOUTS.filter((l) => l.deviceScal
       await page.goto(server.url);
       await page.locator('.srv-board').nth(1).waitFor();
       await see(page, locale, 'home', '.srv-home', false);
+      for (const what of ['space', 'board']) {
+        await page.locator(`.srv-new-${what}`).click();
+        await see(page, locale, `new ${what}`, '.dialog');
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.dialog')).toHaveCount(0);
+      }
+      // What deletes is never the default: «Отмена» is, with the focus (07 §8.2).
+      await page.locator('.home-card .srv-more').first().click();
+      await page.getByRole('menuitem').last().click();
+      const cancel = page.getByRole('alertdialog').getByRole('button').first();
+      await expect(cancel).toBeFocused();
+      await expect(cancel).toHaveClass(/is-default/);
+      await expect(page.locator('.dialog .is-danger')).not.toHaveClass(/is-default/);
+      await see(page, locale, 'delete a workspace', '.dialog');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.dialog')).toHaveCount(0);
       await page
         .locator('.srv-board')
         .nth(1)

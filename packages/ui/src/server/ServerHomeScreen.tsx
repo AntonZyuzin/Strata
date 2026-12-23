@@ -11,11 +11,10 @@ import { formatAgo, type Locale, t } from '@strata/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
-import { NameDialog } from '../home/HomeScreen';
 import { Icon } from '../icons/Icon';
 import type { Shared } from './AccessWindow';
 import { hostOf } from './page';
-import { Confirm, Field, Modal, MoreButton, roleName } from './parts';
+import { Confirm, Failure, Field, Modal, MoreButton, roleName } from './parts';
 import { saveArchive } from './saveArchive';
 
 type Dialog =
@@ -132,6 +131,13 @@ export function ServerHomeScreen(props: {
     }
   };
 
+  /** A window asks: what failed before is not its own. */
+  const ask = (d: Dialog | null) => {
+    setFailed(null);
+    setDialog(d);
+  };
+  const cancel = () => ask(null);
+
   /** A new board, in a workspace chosen or a new one of its own; opened at once. */
   const createBoard = (name: string, space: string | null) =>
     run(async () => {
@@ -153,7 +159,7 @@ export function ServerHomeScreen(props: {
       ? [
           {
             label: t(locale, 'home.rename'),
-            onSelect: () => setDialog({ t: 'renameSpace', space: s }),
+            onSelect: () => ask({ t: 'renameSpace', space: s }),
           },
         ]
       : []),
@@ -165,12 +171,12 @@ export function ServerHomeScreen(props: {
       ? {
           label: t(locale, 'home.remove'),
           separated: true,
-          onSelect: () => setDialog({ t: 'removeSpace', space: s }),
+          onSelect: () => ask({ t: 'removeSpace', space: s }),
         }
       : {
           label: t(locale, 'server.leaveSpace'),
           separated: true,
-          onSelect: () => setDialog({ t: 'leaveSpace', space: s }),
+          onSelect: () => ask({ t: 'leaveSpace', space: s }),
         },
   ];
 
@@ -183,7 +189,7 @@ export function ServerHomeScreen(props: {
       ? [
           {
             label: t(locale, 'home.rename'),
-            onSelect: () => setDialog({ t: 'renameBoard', board: b }),
+            onSelect: () => ask({ t: 'renameBoard', board: b }),
           },
         ]
       : []),
@@ -261,7 +267,7 @@ export function ServerHomeScreen(props: {
                   : 'home-action srv-new-space'
               }
               disabled={busy}
-              onClick={() => setDialog({ t: 'space' })}
+              onClick={() => ask({ t: 'space' })}
             >
               {t(locale, 'home.new')}
             </button>
@@ -330,7 +336,7 @@ export function ServerHomeScreen(props: {
                   : 'home-action srv-new-board'
               }
               disabled={busy}
-              onClick={() => setDialog({ t: 'board' })}
+              onClick={() => ask({ t: 'board' })}
             >
               {t(locale, 'server.newBoard')}
             </button>
@@ -414,7 +420,8 @@ export function ServerHomeScreen(props: {
           initial={dialog.t === 'space' ? t(locale, 'home.untitled') : dialog.space.name}
           action={t(locale, dialog.t === 'space' ? 'home.create' : 'home.save')}
           busy={busy}
-          onCancel={() => setDialog(null)}
+          error={error}
+          onCancel={cancel}
           onCommit={(name) =>
             void run(async () => {
               if (dialog.t === 'renameSpace') await api.renameSpace(dialog.space.id, name);
@@ -430,7 +437,8 @@ export function ServerHomeScreen(props: {
           initial={dialog.board.name}
           action={t(locale, 'home.save')}
           busy={busy}
-          onCancel={() => setDialog(null)}
+          error={error}
+          onCancel={cancel}
           onCommit={(name) =>
             void run(async () => {
               const { space, id } = dialog.board;
@@ -450,10 +458,7 @@ export function ServerHomeScreen(props: {
           mayCreate={me.mayCreate}
           busy={busy}
           error={error}
-          onCancel={() => {
-            setDialog(null);
-            setFailed(null);
-          }}
+          onCancel={cancel}
           onCreate={(name, space) => void createBoard(name, space)}
         />
       ) : null}
@@ -468,12 +473,10 @@ export function ServerHomeScreen(props: {
             dialog.t === 'removeSpace' ? 'server.removeText' : 'server.leaveSpaceText',
           )}
           action={t(locale, dialog.t === 'removeSpace' ? 'home.remove' : 'server.leave')}
+          deletes={dialog.t === 'removeSpace'}
           busy={busy}
           error={error}
-          onCancel={() => {
-            setDialog(null);
-            setFailed(null);
-          }}
+          onCancel={cancel}
           onConfirm={() =>
             void run(() =>
               dialog.t === 'removeSpace'
@@ -484,6 +487,51 @@ export function ServerHomeScreen(props: {
         />
       ) : null}
     </main>
+  );
+}
+
+/** A name asked for: of a new workspace, of a workspace or a board renamed. */
+function NameDialog(props: {
+  locale: Locale;
+  title: string;
+  initial: string;
+  action: string;
+  busy: boolean;
+  error: string | null;
+  onCommit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const { locale } = props;
+  const [name, setName] = useState(props.initial);
+  const ok = name.trim() !== '' && !props.busy;
+  return (
+    <Modal
+      title={props.title}
+      onClose={props.onCancel}
+      onSubmit={() => ok && props.onCommit(name.trim())}
+    >
+      <div className="window-body srv-form">
+        <Field label={t(locale, 'home.name')}>
+          <input
+            className="field"
+            data-first
+            value={name}
+            maxLength={120}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setName(e.currentTarget.value)}
+          />
+        </Field>
+        <Failure text={props.error} />
+        <div className="dialog-actions">
+          <button type="button" onClick={props.onCancel}>
+            {t(locale, 'home.cancel')}
+          </button>
+          <button type="submit" className="is-default" disabled={!ok}>
+            {props.action}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -527,11 +575,7 @@ function BoardDialog(props: {
             {props.mayCreate ? <option value="">{t(locale, 'server.inNewSpace')}</option> : null}
           </select>
         </Field>
-        {props.error ? (
-          <p className="srv-failure" role="alert" title={props.error}>
-            {props.error}
-          </p>
-        ) : null}
+        <Failure text={props.error} />
         <div className="dialog-actions">
           <button type="button" onClick={props.onCancel}>
             {t(locale, 'home.cancel')}

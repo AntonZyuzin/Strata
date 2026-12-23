@@ -90,6 +90,15 @@ impl Db {
         Ok(())
     }
 
+    /// A board is gone for good, and what was said on it (05 §15 rule 4).
+    pub fn forget_notices(&self, space: &str, node: &str) -> Result<()> {
+        self.lock().execute(
+            "DELETE FROM notices WHERE space = ?1 AND node = ?2",
+            params![space, node],
+        )?;
+        Ok(())
+    }
+
     /// A comment or a whole thread is deleted: nobody is told of it any more.
     /// Back — whose lists changed.
     pub fn unnotice(&self, thread: &str, comment: Option<&str>) -> Result<Vec<String>> {

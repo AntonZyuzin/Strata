@@ -500,6 +500,7 @@ pub fn handle<S: Store>(ws: &mut Workspace<S>, request: Request) -> Response {
             crate::CoreError::Invalid(_)
                 | crate::CoreError::Depends(_)
                 | crate::CoreError::Forbidden
+                | crate::CoreError::Refused(..)
         ),
         code: e.code().map(str::to_owned),
         message: e.to_string(),

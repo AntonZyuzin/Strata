@@ -12,7 +12,7 @@
 //! closed node does not get into texts others read ([`Workspace::set_closed`]).
 
 use super::{
-    Changeset, CoreError, KeyWrite, NodeId, NodeKind, Op, Result, Store, Val, Workspace, invalid,
+    Changeset, CoreError, KeyWrite, NodeId, NodeKind, Op, Result, Store, Val, Workspace, gone,
 };
 use crate::workspace::session::Changes;
 use loro::LoroValue;
@@ -169,16 +169,24 @@ impl<S: Store> Workspace<S> {
     }
 
     /// Refuses a step that names what the person does not see, in the words
-    /// of a node that is not there.
+    /// of a node that is not there — before the step's own checks, whose
+    /// words would tell the two apart.
     pub(super) fn knows(&self, ops: &[Op]) -> Result<()> {
         if self.live.sight().is_none() {
             return Ok(());
         }
+        // One that never was is told as a closed one is (05 §16 rule 2).
+        let made: HashSet<NodeId> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::CreateNode { id: Some(id), .. } => NodeId::parse(id).ok(),
+                _ => None,
+            })
+            .collect();
         for id in ops.iter().flat_map(Op::nodes) {
-            if NodeId::parse(id).is_ok_and(|n| !self.sees(n)) {
-                return Err(invalid(format!(
-                    "node {id} does not exist or is in the trash"
-                )));
+            let there = |n: NodeId| made.contains(&n) || (self.kind(n).is_some() && self.sees(n));
+            if NodeId::parse(id).is_ok_and(|n| !there(n)) {
+                return Err(gone(id));
             }
         }
         Ok(())

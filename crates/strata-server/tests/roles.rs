@@ -28,15 +28,11 @@ fn of_http((status, v): (axum::http::StatusCode, Value)) -> Got {
 }
 
 fn of_call(v: &Value) -> Got {
-    // A board one does not see is told of in the words for a node there is
-    // not (05 §16 rule 2): the two are not to be told apart.
-    let gone = v["message"]
-        .as_str()
-        .is_some_and(|m| m.ends_with("does not exist or is in the trash"));
     match (v["type"].as_str(), v["code"].as_str()) {
         (Some("error"), Some("forbidden")) => Forbidden,
-        (Some("error"), Some("closed")) => Closed,
-        (Some("error"), None) if gone => Closed,
+        // A board one does not see is told of as a node there is not (05 §16
+        // rule 2): the two are not to be told apart.
+        (Some("error"), Some("closed" | "gone")) => Closed,
         (Some("error"), _) => panic!("{v}"),
         _ => Done,
     }
@@ -480,4 +476,53 @@ async fn a_board_and_a_workspace_pass_to_another_owner() {
         .await;
     assert_eq!(c.ann.get(&c.s, &space).await["role"], "editor");
     assert_eq!(c.bob.get(&c.s, &space).await["role"], "owner");
+}
+
+/// Ann's board with a link of its own, in a server someone else runs.
+async fn a_linked_board() -> (Server, Person, Person, String) {
+    let s = Server::start().await;
+    let admin = s.admin("root").await;
+    let ann = s.register("ann").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let mut w = ann.window(&s, &space).await;
+    let root = w.root().await;
+    let board = w.make(&root, "board", "План").await;
+    let path = format!("/spaces/{space}/boards/{board}/link");
+    let role = Some(json!({ "role": "viewer" }));
+    let on = ann.done(&s, "PUT", &path, role).await;
+    let token = on["token"].as_str().expect("a link").to_owned();
+    (s, admin, ann, token)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_turned_off_lets_nobody_in_by_its_links() {
+    let (s, admin, ann, token) = a_linked_board().await;
+    let link = format!("/links/{token}");
+    let account = format!("/admin/accounts/{}", ann.id);
+    let turn = |off: bool| Some(json!({ "disabled": off }));
+    assert_eq!(s.ask("GET", &link, None).await.0, 200);
+    admin.done(&s, "PATCH", &account, turn(true)).await;
+    assert_eq!(s.ask("GET", &link, None).await.0, 404);
+    let refused = Window::connect(&s, None, Some(&token)).await.err();
+    assert_eq!(refused.as_deref(), Some("signed-out"));
+    admin.done(&s, "PATCH", &account, turn(false)).await;
+    assert_eq!(s.ask("GET", &link, None).await.0, 200, "back with it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_guest_does_not_take_all_the_room() {
+    let (s, _, ann, token) = a_linked_board().await;
+    let mut kept = Vec::new();
+    for n in 0..50 {
+        let client = format!("window-{n:04}");
+        let w = Window::connect_as(&s, None, Some(&token), &client).await;
+        kept.push(w.expect("there is room"));
+    }
+    let more = Window::connect_as(&s, None, Some(&token), "window-more").await;
+    assert_eq!(more.err().as_deref(), Some("signed-out"));
+    // The people of the server have their own.
+    Window::connect(&s, Some(&ann.token), None)
+        .await
+        .expect("in");
+    kept.pop();
 }

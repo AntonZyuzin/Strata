@@ -6,7 +6,7 @@
 //! `space.rs`, by one's role on the canvas; here is what is one's own.
 
 use crate::db::now_ms;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -291,8 +291,11 @@ const THREAD: &str = "id, x, y, w, h, item, dx, dy, made_at, resolved_at, resolv
 impl Talk {
     /// The talk beside the workspace of folder `dir`, already open there.
     pub fn open(dir: &Path) -> Result<Self> {
-        let db = Connection::open(dir.join("store.sqlite"))?;
+        let mut db = Connection::open(dir.join("store.sqlite"))?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
+        // A step reads before it writes: begun as a reader, it could not
+        // become a writer after the day's copy has touched the file.
+        db.set_transaction_behavior(TransactionBehavior::Immediate);
         db.pragma_update(None, "foreign_keys", "ON")?;
         db.execute_batch(SCHEMA)?;
         Ok(Self { db })
@@ -527,9 +530,7 @@ impl Talk {
             }
             Say::React { comment, sign, on } => {
                 let (thread, ..) = one(&db, comment)?;
-                let plain = sign.chars().any(|c| c.is_ascii() || c.is_control());
-                // Digits and `#` are ASCII inside a sign of their own: «1️⃣».
-                if sign.is_empty() || sign.len() > 48 || (plain && !sign.contains('\u{20e3}')) {
+                if !is_sign(sign) {
                     return Err(TalkError::Invalid("a reaction is one sign"));
                 }
                 if *on {
@@ -570,6 +571,17 @@ impl Talk {
         Ok(done)
     }
 
+    /// The canvases someone other than `me` has said something on: taking
+    /// back the making of one would take their words along (ADR-0018 п. 4).
+    pub fn others_on(&self, me: &str) -> Result<BTreeSet<String>> {
+        let mut q = self.db.prepare_cached(
+            "SELECT DISTINCT t.canvas FROM comment_threads t
+             JOIN comments c ON c.thread = t.id WHERE c.author <> ?1",
+        )?;
+        let rows = q.query_map([me], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The talk of canvases gone for good goes with them (05 §15 rule 1).
     pub fn forget(&self, gone: &[String]) -> Result<()> {
         for canvas in gone {
@@ -577,6 +589,41 @@ impl Talk {
                 .execute("DELETE FROM comment_threads WHERE canvas = ?1", [canvas])?;
         }
         Ok(())
+    }
+}
+
+/// One sign of emoji (06 §20.3): a picture with its tone and its kind, more
+/// of them joined into one, a flag of two letters, a digit in its key.
+fn is_sign(sign: &str) -> bool {
+    let picture = |c: char| {
+        matches!(u32::from(c),
+            0xa9 | 0xae | 0x203c | 0x2049 | 0x2122 | 0x2139 | 0x3030 | 0x303d | 0x3297 | 0x3299
+            | 0x2190..=0x21ff | 0x2300..=0x27bf | 0x2900..=0x297f | 0x2b00..=0x2bff
+            | 0x1f000..=0x1f1e5 | 0x1f200..=0x1f3fa | 0x1f400..=0x1faff)
+    };
+    let letter = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
+    let kept =
+        |c: &char| matches!(c, '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
+    if sign.len() > 48 {
+        return false;
+    }
+    let mut c = sign.chars().peekable();
+    match c.next() {
+        Some('0'..='9' | '#' | '*') => {
+            c.next_if_eq(&'\u{fe0f}');
+            return c.eq(['\u{20e3}']);
+        }
+        Some(a) if letter(a) => return c.next().is_some_and(letter) && c.next().is_none(),
+        Some(a) if picture(a) => {}
+        _ => return false,
+    }
+    loop {
+        while c.next_if(kept).is_some() {}
+        match (c.next(), c.next()) {
+            (None, _) => return true,
+            (Some('\u{200d}'), Some(more)) if picture(more) => {}
+            _ => return false,
+        }
     }
 }
 
@@ -620,4 +667,62 @@ fn add(db: &Connection, thread: &str, me: &str, text: &str) -> Result<Heard> {
         taking_part: quiet(&taking_part - &named),
         named: quiet(named),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Role, Say, Talk, is_sign};
+    use std::time::Duration;
+
+    #[test]
+    fn a_comment_waits_for_whoever_writes_in_the_store() {
+        let dir = std::env::temp_dir().join(format!("gexogon-talk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let mut talk = Talk::open(&dir).expect("open");
+        let other = rusqlite::Connection::open(dir.join("store.sqlite")).expect("open");
+        other
+            .pragma_update(None, "journal_mode", "WAL")
+            .expect("WAL");
+        other
+            .execute_batch("BEGIN IMMEDIATE; CREATE TABLE other (x);")
+            .expect("begin");
+        let copy = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            other.execute_batch("COMMIT").expect("commit");
+        });
+        let say: Say = serde_json::from_value(serde_json::json!({
+            "call": "startThread", "canvas": "c", "at": { "x": 1.0, "y": 2.0 }, "text": "Вот",
+        }))
+        .expect("a call");
+        talk.say("c", "ann", Role::Commenter, &say)
+            .expect("waits, and is said");
+        copy.join().expect("the copy");
+        drop(talk);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reaction_is_one_sign() {
+        for ok in ["👍", "❤️", "⭐", "👍🏽", "👩‍💻", "🏳️‍🌈", "🇷🇺", "1️⃣", "#️⃣"]
+        {
+            assert!(is_sign(ok), "{ok}");
+        }
+        let long = "👩‍".repeat(9);
+        for bad in [
+            "",
+            "a",
+            "1",
+            "слово",
+            "<b>",
+            "👍👍",
+            "👍а",
+            "🇷",
+            "\u{202e}",
+            "\u{fe0f}",
+            "👩‍",
+            &long,
+        ] {
+            assert!(!is_sign(bad), "{bad}");
+        }
+    }
 }

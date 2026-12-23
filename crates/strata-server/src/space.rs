@@ -13,6 +13,7 @@ use crate::notices::Told;
 use crate::roles::{self, Action, Refusal, action_of, writes};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -64,6 +65,8 @@ struct Window {
     who: Who,
     /// The session it came with, by its token's hash; none — a guest's.
     session: Option<Vec<u8>>,
+    /// The address it came from.
+    ip: IpAddr,
     spaces: HashSet<String>,
     out: Line,
 }
@@ -167,6 +170,9 @@ impl Seer {
     }
 }
 
+/// What an archive may unpack to: a server has everyone's memory in its hands.
+const UNPACKED_MOST: u64 = 1 << 30;
+
 #[derive(Default)]
 struct Core {
     ws: Option<Workspace<SqliteStore>>,
@@ -198,6 +204,23 @@ impl Core {
     fn ws(&mut self) -> Result<&mut Workspace<SqliteStore>> {
         self.ws.as_mut().ok_or(SpaceError::Closed)
     }
+
+    /// The comments of the workspace in `dir`, without those of canvases
+    /// that went while nobody asked for them.
+    fn talk(&mut self, dir: &Path) -> Result<&mut Talk> {
+        if self.talk.is_none() {
+            let talk = Talk::open(dir)?;
+            let gone: Vec<String> = self
+                .owned
+                .iter()
+                .filter(|(_, now)| now.is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            talk.forget(&gone)?;
+            self.talk = Some(talk);
+        }
+        self.talk.as_mut().ok_or(SpaceError::Closed)
+    }
 }
 
 /// What a window has in a workspace between its calls.
@@ -225,6 +248,8 @@ pub struct Hub {
     rooms: Mutex<HashMap<String, Arc<Room>>>,
     windows: Mutex<HashMap<u64, Window>>,
     next: Mutex<u64>,
+    /// Held while an archive someone brought is taken in.
+    unpacking: Mutex<()>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -336,6 +361,7 @@ impl Hub {
             db,
             data: data.to_owned(),
             rooms: Mutex::default(),
+            unpacking: Mutex::default(),
             windows: Mutex::default(),
             next: Mutex::default(),
         })
@@ -504,9 +530,30 @@ impl Hub {
         let seer = self.seer(core, space, &who.person)?;
         roles::may_ask(&seer.sight, action, &request)?;
         let write = writes(&request);
+        let purge = matches!(request, Request::PurgeTrash { dry: false });
         let view = match &request {
             Request::View { net } => Some((net.clone(), Arc::clone(&seer.blind))),
             _ => None,
+        };
+        // A member is named as their account is (05 §10): not here.
+        if let Request::Apply { ops, .. } = &request {
+            for op in ops {
+                if let Op::RenamePerson { id, .. } = op
+                    && self.db.account(id)?.is_some()
+                {
+                    return Err(SpaceError::Forbidden);
+                }
+            }
+        }
+        // An undo may skip what others changed: the window itself reads again
+        // too. And it takes back nothing others have spoken on (ADR-0018 п. 4).
+        let back = matches!(
+            request,
+            Request::Undo | Request::Redo | Request::Cancel | Request::RevertChangeset { .. }
+        );
+        let talked = match who.person.account() {
+            Some(me) if back => core.talk(&room.dir)?.others_on(me)?,
+            _ => BTreeSet::new(),
         };
         let Core {
             ws,
@@ -522,6 +569,7 @@ impl Hub {
             last: Instant::now(),
         });
         kept.last = Instant::now();
+        kept.undo.talked = talked;
         if write && let Some((_, answer)) = kept.answers.iter().find(|(k, _)| *k == n) {
             return Ok(Arc::clone(answer));
         }
@@ -538,11 +586,6 @@ impl Hub {
         {
             return Err(SpaceError::Forbidden);
         }
-        // An undo may skip what others changed: the window itself reads again too.
-        let back = matches!(
-            request,
-            Request::Undo | Request::Redo | Request::Cancel | Request::RevertChangeset { .. }
-        );
         // A guest writes nothing: the name is never in the journal.
         let author = who.person.account().unwrap_or("guest");
         let done = catch_unwind(AssertUnwindSafe(|| {
@@ -565,6 +608,11 @@ impl Hub {
         }
         if changes.graph || !changes.docs.is_empty() {
             self.spread(core, space, author, &changes, (!back).then_some(who))?;
+            if purge {
+                let gone = |(id, now): (&String, &Option<_>)| now.is_none().then(|| id.clone());
+                let gone: Vec<String> = core.owned.iter().filter_map(gone).collect();
+                core.talk(&room.dir)?.forget(&gone)?;
+            }
         } else if back {
             let e = json!({ "t": "changed", "ws": space, "by": author, "graph": true, "docs": [] });
             self.tell_window(who, &e);
@@ -594,17 +642,7 @@ impl Hub {
         let core = &mut *core;
         self.ready(space, &room, core)?;
         let seer = self.seer(core, space, &who.person)?;
-        if core.talk.is_none() {
-            let talk = Talk::open(&room.dir)?;
-            let gone: Vec<String> = core
-                .owned
-                .iter()
-                .filter(|(_, now)| now.is_none())
-                .map(|(id, _)| id.clone())
-                .collect();
-            talk.forget(&gone)?;
-            core.talk = Some(talk);
-        }
+        core.talk(&room.dir)?;
         let talk = core.talk.as_mut().ok_or(SpaceError::Closed)?;
         let canvas = talk.canvas_of(&say.about())?.ok_or(SpaceError::Closed)?;
         // A canvas closed to them, in the trash or gone: there is no talk on it.
@@ -844,6 +882,9 @@ impl Hub {
                 let n = now.remove(&id);
                 if core.owned.get(&id) != Some(&n) {
                     self.db.follow_node(space, &id, n.as_ref())?;
+                    if n.is_none() {
+                        self.db.forget_notices(space, &id)?;
+                    }
                     core.owned.insert(id.clone(), n);
                     listed.extend(NodeId::parse(&id));
                 }
@@ -882,7 +923,7 @@ impl Hub {
 
     /// A connection of window `who`; an older one of the same window ends.
     /// Its number, to be given back at its end.
-    pub fn connect(&self, who: Who, session: Option<Vec<u8>>, out: Line) -> u64 {
+    pub fn connect(&self, who: Who, session: Option<Vec<u8>>, ip: IpAddr, out: Line) -> u64 {
         let id = {
             let mut next = lock(&self.next);
             *next += 1;
@@ -897,6 +938,7 @@ impl Hub {
             Window {
                 who,
                 session,
+                ip,
                 spaces: HashSet::new(),
                 out,
             },
@@ -911,12 +953,18 @@ impl Hub {
         }
     }
 
-    /// Guests with a window now: their number has a limit of its own.
-    pub fn guests(&self) -> usize {
-        lock(&self.windows)
-            .values()
-            .filter(|w| w.who.person.account().is_none())
-            .count()
+    /// Guests with a window now: all of them, those by `link` and those from
+    /// `ip` — each number has a limit of its own.
+    pub fn guests(&self, link: &str, ip: IpAddr) -> [usize; 3] {
+        let mut n = [0; 3];
+        for w in lock(&self.windows).values() {
+            if let Person::Guest(by) = &w.who.person {
+                n[0] += 1;
+                n[1] += usize::from(by == link);
+                n[2] += usize::from(w.ip == ip);
+            }
+        }
+        n
     }
 
     /// A window opens workspace `space`: from now on it hears of its
@@ -1171,7 +1219,9 @@ impl Hub {
     /// сервер» (11 §7.3). Its ids stay, so its links do; one the server has
     /// already comes in as a copy (10 §3.6).
     pub fn import(&self, owner: &Account, bytes: &[u8]) -> Result<String> {
-        let unpacked = archive::unpack(bytes)?;
+        // One at a time: each may take that much memory while it comes in.
+        let _one = lock(&self.unpacking);
+        let unpacked = archive::unpack_within(bytes, UNPACKED_MOST)?;
         let known = self.db.knows_space(&unpacked.info.workspace_id)?;
         let tmp = self.fresh_folder();
         let made = import_folder(&tmp, &unpacked, known);

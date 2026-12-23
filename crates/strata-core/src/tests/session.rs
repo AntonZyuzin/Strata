@@ -2,7 +2,7 @@
 //! only, authors in the journal, what a call tells the others.
 
 use super::{create, names, ws};
-use crate::{Label, MemoryStore, Op, Role, Session, Sight, Workspace};
+use crate::{Changeset, Label, MemoryStore, Op, Role, Session, Sight, Store, Workspace};
 use std::sync::{Arc, LazyLock};
 use strata_model::{NodeId, NodeKind};
 
@@ -92,6 +92,108 @@ fn undo_refuses_a_step_someone_elses_change_stands_on() {
     // The step is let go: the next undo is not stuck on it.
     let (r, _) = w.with_session("ann", &ALL, &mut ann, |w| w.undo());
     assert!(r.expect("undo").is_none());
+}
+
+/// `who` writes `text` into the document of node `id`.
+fn write_in(w: &mut Workspace<MemoryStore>, who: &str, s: &mut Session, id: &str, text: &str) {
+    let editor = loro::LoroDoc::new();
+    editor.get_text("text").insert(0, text).expect("type");
+    let update = editor
+        .export(loro::ExportMode::all_updates())
+        .expect("export");
+    w.with_session(who, &ALL, s, |w| {
+        w.doc_push(&format!("content/{id}"), &update)
+    })
+    .0
+    .expect("push");
+}
+
+/// The undo of `who` is refused, and `name` stays where it was.
+fn kept(w: &mut Workspace<MemoryStore>, who: &str, s: &mut Session, name: &str) {
+    let (r, changes) = w.with_session(who, &ALL, s, |w| w.undo());
+    assert_eq!(r.expect_err("someone worked in it").code(), Some("depends"));
+    assert!(!changes.graph);
+    let root = w.root();
+    assert_eq!(names(w, &root), [name]);
+}
+
+#[test]
+fn undo_keeps_what_someone_else_has_worked_in() {
+    // ADR-0018 п. 4: Bob's text would go with Ann's note, past the trash.
+    let mut w = ws();
+    let (mut ann, mut bob) = (Session::default(), Session::default());
+    let id = node(&mut w, "ann", &mut ann, "С текстом");
+    write_in(&mut w, "bob", &mut bob, &id, "работа Боба");
+    kept(&mut w, "ann", &mut ann, "С текстом");
+    let doc = w.doc_snapshot(&format!("content/{id}")).expect("read");
+    let d = loro::LoroDoc::new();
+    d.import(&doc).expect("import");
+    assert_eq!(d.get_text("text").to_string(), "работа Боба");
+
+    // A field of it is work as well.
+    let mut w = ws();
+    let (mut ann, mut bob) = (Session::default(), Session::default());
+    let id = node(&mut w, "ann", &mut ann, "Аня назвала");
+    rename(&mut w, "bob", &mut bob, &id, "Боб назвал");
+    kept(&mut w, "ann", &mut ann, "Боб назвал");
+
+    // So is a comment on it, which the server alone knows of.
+    let mut w = ws();
+    let mut ann = Session::default();
+    let id = node(&mut w, "ann", &mut ann, "С комментарием");
+    ann.talked.insert(id);
+    kept(&mut w, "ann", &mut ann, "С комментарием");
+}
+
+#[test]
+fn undo_takes_back_a_node_with_ones_own_text() {
+    let mut w = ws();
+    let root = w.root();
+    let (mut ann, mut bob) = (Session::default(), Session::default());
+    let id = node(&mut w, "ann", &mut ann, "Моя");
+    write_in(&mut w, "ann", &mut ann, &id, "мой текст");
+    // Bob works beside it: that is not work in it.
+    let other = node(&mut w, "bob", &mut bob, "Боба");
+    write_in(&mut w, "bob", &mut bob, &other, "рядом");
+    let (r, _) = w.with_session("ann", &ALL, &mut ann, |w| w.undo());
+    assert!(!r.expect("undo").expect("a step").nothing);
+    assert_eq!(names(&mut w, &root), ["Боба"]);
+}
+
+#[test]
+fn a_step_of_the_journal_keeps_what_others_have_worked_in() {
+    // «Откатить» (10 §9.3), and the workspace was opened again since: whose
+    // the text is is not known, a name is in the journal.
+    let step = |w: &Workspace<MemoryStore>, name: &str| {
+        let all = w.store().changesets().expect("journal");
+        let named = |cs: &&Changeset| {
+            let mut after = cs.writes.iter().filter_map(|w| w.after.as_ref());
+            after.any(|v| v.as_str() == Some(name))
+        };
+        all.iter().find(named).expect("made").id.clone()
+    };
+    let mut w = ws();
+    let (mut ann, mut bob) = (Session::default(), Session::default());
+    let text = node(&mut w, "ann", &mut ann, "Текст");
+    let named = node(&mut w, "ann", &mut ann, "Имя");
+    node(&mut w, "ann", &mut ann, "Пустая");
+    write_in(&mut w, "bob", &mut bob, &text, "работа Боба");
+    rename(&mut w, "bob", &mut bob, &named, "Имя Боба");
+    let ids = ["Текст", "Имя", "Пустая"].map(|n| step(&w, n));
+    let bytes = w.store().to_bytes();
+    let store = MemoryStore::from_bytes(&bytes).expect("store");
+    let mut w = Workspace::open(store).expect("open");
+    let root = w.root();
+    let mut s = Session::default();
+    for id in &ids[..2] {
+        let (r, _) = w.with_session("ann", &ALL, &mut s, |w| w.revert_changeset(id));
+        assert_eq!(r.expect_err("Bob's work").code(), Some("depends"));
+    }
+    let (r, _) = w.with_session("ann", &ALL, &mut s, |w| w.revert_changeset(&ids[2]));
+    assert!(!r.expect("nobody touched it").nothing);
+    let mut left = names(&mut w, &root);
+    left.sort();
+    assert_eq!(left, ["Имя Боба", "Текст"]);
 }
 
 #[test]

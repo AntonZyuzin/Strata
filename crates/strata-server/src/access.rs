@@ -206,12 +206,15 @@ impl Db {
             .optional()?)
     }
 
-    /// The board a link leads to: one alive, its link on.
+    /// The board a link leads to: one alive, its link on, its owner's account
+    /// too — an account turned off lets nobody in, and its links come back
+    /// with it.
     pub fn access_by_link(&self, token: &str) -> Result<Option<Access>> {
         Ok(self
             .lock()
             .prepare_cached(&format!(
                 "SELECT {ACCESS} FROM access a JOIN spaces s ON s.id = a.space
+                 JOIN accounts o ON o.id = a.owner AND NOT o.disabled
                  WHERE a.link_token = ?1 AND a.link_role IS NOT NULL
                    AND NOT a.trashed AND NOT a.gone AND s.deleted_at IS NULL"
             ))?

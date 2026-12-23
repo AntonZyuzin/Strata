@@ -25,6 +25,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use strata_core::{CoreError, Role};
 
+/// The cookie of a session, with the server's own mark after it: a browser
+/// keeps one jar for all the ports of an address, and two servers on it would
+/// sign each other's people out.
 pub const COOKIE: &str = "gexogon";
 /// The protocol of `/sync` and `/api/v1`: a client of another one says so.
 pub const PROTOCOL: u32 = 1;
@@ -73,7 +76,12 @@ impl From<SpaceError> for Fail {
             SpaceError::Closed => StatusCode::NOT_FOUND,
             SpaceError::Forbidden | SpaceError::Core(CoreError::Forbidden) => StatusCode::FORBIDDEN,
             SpaceError::OthersBoards => StatusCode::CONFLICT,
-            SpaceError::Core(CoreError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
+            SpaceError::Core(CoreError::Refused("gone", _)) => StatusCode::NOT_FOUND,
+            SpaceError::Core(CoreError::Refused("too-large", _)) => StatusCode::PAYLOAD_TOO_LARGE,
+            SpaceError::Core(CoreError::Depends(_)) => StatusCode::CONFLICT,
+            SpaceError::Core(CoreError::Invalid(_) | CoreError::Refused(..)) => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         e.note("a request");
@@ -133,13 +141,13 @@ pub struct Me {
 #[derive(Debug)]
 pub struct Admin(pub Account);
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
 impl FromRequestParts<Arc<App>> for Me {
@@ -151,7 +159,7 @@ impl FromRequestParts<Arc<App>> for Me {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "));
-        let found = match bearer.or_else(|| cookie(&parts.headers)) {
+        let found = match bearer.or_else(|| cookie(&parts.headers, &app.cookie)) {
             Some(t) => {
                 let token = auth::token_hash(t);
                 app.db.session(&token)?.map(|account| Me { account, token })
@@ -353,14 +361,14 @@ fn begin(app: &App, from: From_, account: &Account, device: Option<&str>) -> Ans
     }
     let mut response = Json(body).into_response();
     let days = crate::db::SESSION_DAYS * 86_400;
-    set_cookie(&mut response, &token, days, from.https);
+    set_cookie(&mut response, &app.cookie, &token, days, from.https);
     Ok(response)
 }
 
-fn set_cookie(response: &mut Response, token: &str, seconds: i64, https: bool) {
+fn set_cookie(response: &mut Response, name: &str, token: &str, seconds: i64, https: bool) {
     let secure = if https { "; Secure" } else { "" };
     let value =
-        format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}");
+        format!("{name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}");
     if let Ok(v) = HeaderValue::from_str(&value) {
         response.headers_mut().append(header::SET_COOKIE, v);
     }
@@ -572,7 +580,7 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
     };
     // The password was right: what else is asked is no guess at it.
     app.limiter.clear(&key);
-    app.limiter.clear(&format!("address {}", from.ip));
+    app.limiter.give_back(&format!("address {}", from.ip));
     if account.disabled {
         return Err(fail(
             StatusCode::FORBIDDEN,
@@ -619,7 +627,7 @@ async fn logout(State(app): Shared, from: From_, me: Me) -> Answer<Response> {
     app.db.end_session(&me.token)?;
     app.hub.end_session(&me.token);
     let mut response = Json(json!({})).into_response();
-    set_cookie(&mut response, "", 0, from.https);
+    set_cookie(&mut response, &app.cookie, "", 0, from.https);
     Ok(response)
 }
 
@@ -700,7 +708,7 @@ async fn sign_out_all(State(app): Shared, from: From_, me: Me) -> Answer<Respons
     app.db.end_sessions(&me.account.id)?;
     app.hub.sign_out(&me.account.id, None);
     let mut response = Json(json!({})).into_response();
-    set_cookie(&mut response, "", 0, from.https);
+    set_cookie(&mut response, &app.cookie, "", 0, from.https);
     Ok(response)
 }
 
@@ -734,6 +742,7 @@ async fn people(State(app): Shared, _me: Me) -> Answer<Json<Value>> {
 async fn sync(
     State(app): Shared,
     me: Answer<Me>,
+    from: From_,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Answer<Response> {
@@ -755,7 +764,7 @@ async fn sync(
     Ok(upgrade
         .max_message_size(live::MESSAGE_MAX)
         .max_frame_size(live::MESSAGE_MAX)
-        .on_upgrade(move |socket| live::serve(app, me.ok(), socket)))
+        .on_upgrade(move |socket| live::serve(app, me.ok(), from.ip, socket)))
 }
 
 // --- workspaces
@@ -916,11 +925,15 @@ async fn asset(
     me: Me,
     Path((id, sha)): Path<(String, String)>,
 ) -> Answer<Response> {
+    let no_such = || fail(StatusCode::NOT_FOUND, "no-such", "no such file");
+    if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(no_such());
+    }
     blocking(&app, move |app| {
         let bytes = app
             .hub
             .with(&me.account.id, &id, Action::Read, |ws| Ok(ws.asset(&sha)?))?
-            .ok_or_else(|| fail(StatusCode::NOT_FOUND, "no-such", "no such file"))?;
+            .ok_or_else(no_such)?;
         Ok(file(bytes, "application/octet-stream", true))
     })
     .await

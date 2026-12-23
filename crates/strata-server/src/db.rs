@@ -5,11 +5,12 @@
 //! The queries are short and by key; one connection under a lock serves the
 //! whole server (a team of ten, 11 §8.5).
 
-use rusqlite::{Connection, OptionalExtension as _, Row, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use strata_core::Role;
+use strata_model::NodeId;
 
 /// The form of `server.sqlite`, kept in it as `user_version`: grows with a
 /// change an older server would not understand (11 §8.1).
@@ -284,7 +285,9 @@ fn drop_sessions(db: &Connection, account: &str, but: Option<&[u8]>) -> rusqlite
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
+        // `strata admin` writes here from a process of its own.
+        db.set_transaction_behavior(TransactionBehavior::Immediate);
         let format: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if format > FORMAT {
             return Err(DbError::Newer(format));
@@ -295,10 +298,23 @@ impl Db {
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::access::SCHEMA)?;
         db.execute_batch(crate::notices::SCHEMA)?;
+        // Which server it is, for as long as its data lives.
+        db.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('id', ?1)",
+            [NodeId::new().to_text()],
+        )?;
         if format < FORMAT {
             db.pragma_update(None, "user_version", FORMAT)?;
         }
         Ok(Self { db: Mutex::new(db) })
+    }
+
+    /// The server's own mark, the end of its id: the start is the time.
+    pub fn id(&self) -> Result<String> {
+        let id: String =
+            self.lock()
+                .query_row("SELECT value FROM meta WHERE key = 'id'", [], |r| r.get(0))?;
+        Ok(id[id.len().saturating_sub(10)..].to_owned())
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {

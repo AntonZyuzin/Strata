@@ -136,7 +136,8 @@ fn is_mime(s: &str) -> bool {
         && !s.chars().any(char::is_whitespace)
 }
 
-/// A link with a scheme (`https://…`, `mailto:…`), no spaces.
+/// A link with a scheme (`https://…`, `mailto:…`), no spaces; one that would
+/// run in whoever opens it (`javascript:`, `data:`) is none.
 fn is_url(s: &str) -> bool {
     s.len() <= 2048
         && s.split_once(':').is_some_and(|(scheme, rest)| {
@@ -148,6 +149,9 @@ fn is_url(s: &str) -> bool {
                 && scheme
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                && !["javascript", "data", "vbscript", "blob"]
+                    .iter()
+                    .any(|s| scheme.eq_ignore_ascii_case(s))
         })
         && !s.chars().any(char::is_whitespace)
 }
@@ -249,6 +253,12 @@ pub enum CoreError {
     /// — and why; nothing was chosen.
     #[error("{1}")]
     Place(&'static str, String),
+    /// Refused for a reason with a code of its own: `gone` — the node is not
+    /// there, in the trash or closed to who asks, all three told alike
+    /// (05 §16 rule 2); `not-archive`, `newer-archive`, `too-large` — an
+    /// archive that is not taken in (10 §3.5); nothing was written.
+    #[error("{1}")]
+    Refused(&'static str, String),
 }
 
 impl CoreError {
@@ -266,7 +276,7 @@ impl CoreError {
             CoreError::Store(StoreError::Corrupt(_)) => Some("corrupt"),
             CoreError::Depends(_) => Some("depends"),
             CoreError::Forbidden => Some("forbidden"),
-            CoreError::Place(code, _) => Some(code),
+            CoreError::Place(code, _) | CoreError::Refused(code, _) => Some(code),
             _ => None,
         }
     }
@@ -280,6 +290,14 @@ fn engine(e: impl std::fmt::Display) -> CoreError {
 
 fn invalid(msg: impl Into<String>) -> CoreError {
     CoreError::Invalid(msg.into())
+}
+
+/// The node is not there for who asks: gone, in the trash or closed to them.
+fn gone(id: impl std::fmt::Display) -> CoreError {
+    CoreError::Refused(
+        "gone",
+        format!("node {id} does not exist or is in the trash"),
+    )
 }
 
 /// The fields a node carries besides its name (05 §6.1), as the canvas and
@@ -1065,9 +1083,7 @@ impl<S: Store> Workspace<S> {
     fn live(&self, id: &str) -> Result<NodeId> {
         let n = self.parse(id)?;
         if !self.seen(n) {
-            return Err(invalid(format!(
-                "node {id} does not exist or is in the trash"
-            )));
+            return Err(gone(id));
         }
         Ok(n)
     }
@@ -1410,9 +1426,7 @@ impl<S: Store> Workspace<S> {
                 Op::Place { id, net, x, y } => {
                     let n = self.parse(id)?;
                     if !exists(n, &made) {
-                        return Err(invalid(format!(
-                            "node {id} does not exist or is in the trash"
-                        )));
+                        return Err(gone(id));
                     }
                     let target = match self.parse(net) {
                         Ok(p) if made.get(&p).is_some_and(|k| k.has_canvas()) => p,
@@ -1547,9 +1561,7 @@ impl<S: Store> Workspace<S> {
                 Op::SetKind { id, kind } => {
                     let n = self.parse(id)?;
                     if !exists(n, &made) {
-                        return Err(invalid(format!(
-                            "node {id} does not exist or is in the trash"
-                        )));
+                        return Err(gone(id));
                     }
                     self.unlocked(n)?;
                     let from = made.get(&n).copied().or_else(|| self.kind(n));
@@ -1599,9 +1611,7 @@ impl<S: Store> Workspace<S> {
                 Op::Rename { id, name } => {
                     let n = self.parse(id)?;
                     if !exists(n, &made) {
-                        return Err(invalid(format!(
-                            "node {id} does not exist or is in the trash"
-                        )));
+                        return Err(gone(id));
                     }
                     self.unlocked(n)?;
                     put(
@@ -1635,7 +1645,7 @@ impl<S: Store> Workspace<S> {
                     }
                     for n in [a, b] {
                         if !exists(n, &made) {
-                            return Err(invalid(format!("node {} does not exist", n.to_text())));
+                            return Err(gone(n.to_text()));
                         }
                     }
                     let edge = EdgeKey::between(a, b).to_text();
@@ -1770,9 +1780,7 @@ impl<S: Store> Workspace<S> {
                 Op::SetAttr { id, key, value } => {
                     let n = self.parse(id)?;
                     if !exists(n, &made) {
-                        return Err(invalid(format!(
-                            "node {id} does not exist or is in the trash"
-                        )));
+                        return Err(gone(id));
                     }
                     self.unlocked(n)?;
                     let kind = made.get(&n).copied().or_else(|| self.kind(n));
@@ -1851,9 +1859,7 @@ impl<S: Store> Workspace<S> {
                 Op::Assign { id, person, on } => {
                     let n = self.parse(id)?;
                     if !exists(n, &made) {
-                        return Err(invalid(format!(
-                            "node {id} does not exist or is in the trash"
-                        )));
+                        return Err(gone(id));
                     }
                     self.unlocked(n)?;
                     let kind = made.get(&n).copied().or_else(|| self.kind(n));
@@ -1907,9 +1913,7 @@ impl<S: Store> Workspace<S> {
                 Op::SetFlag { id, flag, on } => {
                     let n = self.parse(id)?;
                     if !exists(n, &made) {
-                        return Err(invalid(format!(
-                            "node {id} does not exist or is in the trash"
-                        )));
+                        return Err(gone(id));
                     }
                     put(
                         &self.index_doc(n),
@@ -2267,6 +2271,7 @@ impl<S: Store> Workspace<S> {
             return Err(e.into());
         }
         self.live.edited(doc);
+        self.live.wrote_in(&node.to_text());
         if links::links_from(self.kind(node)) {
             return self.relink(&BTreeSet::from([node])).map(|c| c.is_some());
         }

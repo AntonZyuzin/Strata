@@ -23,7 +23,7 @@ pub mod space;
 mod web;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -44,6 +44,9 @@ pub struct Config {
     /// How long after the start the first to come may become the
     /// administrator (ADR-0018 п. 10).
     pub setup_window: Duration,
+    /// How often a window's session is looked at again: `strata admin` ends
+    /// one from a process of its own, and a session has its last day (11 §5).
+    pub session_look: Duration,
 }
 
 impl Config {
@@ -53,6 +56,7 @@ impl Config {
             web: None,
             behind_proxy: false,
             setup_window: Duration::from_secs(30 * 60),
+            session_look: Duration::from_secs(20),
         }
     }
 }
@@ -68,15 +72,51 @@ pub struct App {
     pub(crate) started: Instant,
     /// This run of the server (`live`).
     pub(crate) epoch: String,
+    /// The name of its cookie: no other server's.
+    pub(crate) cookie: String,
+}
+
+/// The folder of the server's data: one it makes is closed to the other
+/// users of the machine (11 §8.4); one it is given stays as it is.
+fn own_folder(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// The accounts and their password hashes are for the server alone to read,
+/// before there is anything in the file; SQLite's own beside it follow it.
+fn own_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 impl App {
     pub fn open(config: Config) -> std::io::Result<Arc<Self>> {
-        std::fs::create_dir_all(&config.data)?;
-        let db = Arc::new(
-            db::Db::open(&config.data.join("server.sqlite")).map_err(std::io::Error::other)?,
-        );
+        own_folder(&config.data)?;
+        let base = config.data.join("server.sqlite");
+        own_file(&base)?;
+        let db = Arc::new(db::Db::open(&base).map_err(std::io::Error::other)?);
         let hub = space::Hub::new(Arc::clone(&db), &config.data)?;
+        let id = db.id().map_err(std::io::Error::other)?;
         Ok(Arc::new(Self {
             config,
             db,
@@ -85,6 +125,7 @@ impl App {
             limiter: auth::Limiter::default(),
             started: Instant::now(),
             epoch: auth::new_token().0,
+            cookie: format!("{}-{}", http::COOKIE, id.to_lowercase()),
         }))
     }
 

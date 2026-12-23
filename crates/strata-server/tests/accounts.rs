@@ -395,8 +395,9 @@ async fn a_page_of_another_site_changes_nothing_here() {
     // 11 §8.7: what a browser sends by itself — a form, a socket.
     let s = Server::start().await;
     let ann = s.admin("ann").await;
+    let cookie = signed_in(&s, "ann").await;
     let form = Request::post("/api/v1/logout")
-        .header(header::COOKIE, format!("gexogon={}", ann.token))
+        .header(header::COOKIE, &cookie)
         .body(Body::empty())
         .expect("a request");
     assert_eq!(code(&read(s.raw(form).await).await), (403, "foreign"));
@@ -502,4 +503,63 @@ async fn only_administrators_see_the_administration() {
     let bad = json!({ "registration": "maybe" });
     let bad = ann.ask(&s, "PUT", "/admin/settings", Some(bad)).await;
     assert_eq!(code(&bad), (422, "bad-request"));
+}
+
+/// The cookie a browser keeps after `login` signs in from the page.
+async fn signed_in(s: &Server, login: &str) -> String {
+    let r = Request::post("/api/v1/login")
+        .header("x-gexogon", "1")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "login": login, "password": PASSWORD }).to_string(),
+        ))
+        .expect("a request");
+    let r = s.raw(r).await;
+    let cookie = r.headers()[header::SET_COOKIE].to_str().expect("text");
+    cookie.split(';').next().expect("a pair").to_owned()
+}
+
+#[tokio::test]
+async fn two_servers_of_one_address_keep_their_own_people() {
+    // A browser has one jar for all the ports of an address: both cookies
+    // go to both servers, and each knows its own.
+    let (one, two) = (Server::start().await, Server::start().await);
+    one.admin("ann").await;
+    two.admin("bob").await;
+    let jar = format!(
+        "{}; {}",
+        signed_in(&one, "ann").await,
+        signed_in(&two, "bob").await
+    );
+    for (s, login) in [(&one, "ann"), (&two, "bob")] {
+        let me = Request::get("/api/v1/me")
+            .header(header::COOKIE, &jar)
+            .body(Body::empty())
+            .expect("a request");
+        assert_eq!(read(s.raw(me).await).await.1["login"], login);
+    }
+}
+
+#[tokio::test]
+async fn one_account_does_not_open_the_way_to_guess_at_the_others() {
+    // 11 §6: 30 attempts a minute from an address, a right one among them or not.
+    let s = Server::start().await;
+    s.admin("ann").await;
+    let ask = async |login: &str, password: &str| {
+        let body = json!({ "login": login, "password": password });
+        s.ask("POST", "/login", Some(body)).await
+    };
+    let mut wrong = 0;
+    for n in 0..60 {
+        let guess = ask(&format!("nobody{n}"), "letmein-2026").await;
+        match code(&guess).1 {
+            "wrong" => wrong += 1,
+            "slow" => break,
+            other => panic!("{other}"),
+        }
+        if n % 5 == 0 {
+            ask("ann", PASSWORD).await;
+        }
+    }
+    assert!((29..=30).contains(&wrong), "{wrong}");
 }

@@ -366,8 +366,11 @@ async fn the_talk_outlives_a_restart_and_goes_with_its_board() {
     let old = c.board.clone();
     let root = c.a.root().await;
     let other = c.a.make(&root, "board", "Другая").await;
-    let start =
-        json!({ "call": "startThread", "canvas": other, "at": at(0.0, 0.0), "text": "Уйдёт" });
+    let path = format!("/spaces/{}/boards/{other}/people/{}", c.space, c.bob.id);
+    let role = Some(json!({ "role": "viewer" }));
+    c.ann.done(&c.s, "PUT", &path, role).await;
+    let text = format!("Уйдёт, <@{}>", c.bob.id);
+    let start = json!({ "call": "startThread", "canvas": other, "at": at(0.0, 0.0), "text": text });
     c.a.call(start).await;
     let ask = |board: &str| json!({ "call": "threads", "canvas": board });
     // In the trash there is no talk on it; put back, there is again.
@@ -375,23 +378,35 @@ async fn the_talk_outlives_a_restart_and_goes_with_its_board() {
     assert_eq!(got(&c.a.call(ask(&other)).await), "closed");
     c.a.apply(json!([{ "op": "restore", "ids": [other] }]))
         .await;
-    assert_eq!(said(&c.a.call(ask(&other)).await["threads"][0]), ["Уйдёт"]);
+    assert_eq!(
+        said(&c.a.call(ask(&other)).await["threads"][0]),
+        [text.as_str()]
+    );
     c.a.apply(json!([{ "op": "trash", "ids": [other] }])).await;
+    let data = c.s.data.clone();
+    let store = data.join("workspaces").join(&c.space).join("store.sqlite");
+    let count = |path: &std::path::Path, table: &str| -> i64 {
+        let db = rusqlite::Connection::open(path).expect("a base");
+        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .expect("a count")
+    };
+    let base = data.join("server.sqlite");
+    assert_eq!((count(&store, "comments"), count(&base, "notices")), (2, 1));
     let purged = c.a.call(json!({ "call": "purgeTrash" })).await;
     assert_ne!(purged["type"], "error", "{purged}");
     assert_eq!(got(&c.a.call(ask(&other)).await), "closed");
+    // At once, not when someone next opens the workspace (05 §15 rule 4).
+    assert_eq!((count(&store, "comments"), count(&base, "notices")), (1, 0));
 
     c.s.stop().await;
-    let data = c.s.data.clone();
     let mut again = Server::run(strata_server::Config::new(data.clone())).await;
     let mut a = c.ann.window(&again, &c.space).await;
     let v = a.call(ask(&old)).await;
     assert_eq!(said(&v["threads"][0]), ["Останется"]);
-    let store = data.join("workspaces").join(&c.space).join("store.sqlite");
     again.stop().await;
-    let db = rusqlite::Connection::open(store).expect("the store");
-    let left: i64 = db
-        .query_row("SELECT count(*) FROM comments", [], |r| r.get(0))
-        .expect("a count");
-    assert_eq!(left, 1, "the talk of a purged board is not kept");
+    assert_eq!(
+        count(&store, "comments"),
+        1,
+        "the talk of a purged board is not kept"
+    );
 }

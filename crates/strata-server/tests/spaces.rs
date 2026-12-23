@@ -66,7 +66,25 @@ async fn a_workspace_goes_home_whole_and_comes_back() {
     assert_eq!(boards.len(), 1);
     assert_eq!(boards[0]["space"], space.as_str());
     let (status, _, e) = bytes(&s, &bob, "POST", "/spaces/import", b"no zip".to_vec()).await;
-    assert_ne!(status, 200, "{e:?}");
+    let e: Value = serde_json::from_slice(&e).expect("JSON");
+    assert_eq!((status.as_u16(), &e["error"]), (422, &json!("not-archive")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_of_no_file_is_not_the_servers_trouble() {
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let none = "0".repeat(64);
+    for sha in ["zz", "..%2F..%2Fserver.sqlite", none.as_str()] {
+        let path = format!("/spaces/{space}/assets/{sha}");
+        let (status, body) = ann.ask(&s, "GET", &path, None).await;
+        assert_eq!(
+            (status.as_u16(), &body["error"]),
+            (404, &json!("no-such")),
+            "{sha}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

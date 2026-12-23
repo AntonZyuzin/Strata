@@ -329,8 +329,13 @@ fn a_step_on_a_board_closed_since_is_one_on_no_node() {
     for (hidden, none) in steps(&board).into_iter().zip(steps(&nobody)) {
         let what = format!("{hidden:?}");
         let refused = s.apply("bob", hidden).expect_err(&what);
-        assert!(refused.contains("does not exist"), "{what}: {refused}");
-        assert!(s.apply("bob", none).is_err(), "{what}");
+        // An old link does not tell whether the board lives.
+        let nothing = s.apply("bob", none).expect_err(&what);
+        assert_eq!(
+            (refused.as_str(), nothing.as_str()),
+            ("gone", "gone"),
+            "{what}"
+        );
     }
     let after =
         s.w.journal(None, usize::MAX)

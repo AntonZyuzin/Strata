@@ -111,6 +111,76 @@ async fn each_window_undoes_its_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn undo_takes_no_ones_work_away() {
+    // ADR-0018 п. 4: the board was Ann's step, what is on it is Bob's.
+    let c = scene().await;
+    let mut ann = c.ann.window(&c.s, &c.space).await;
+    let mut bob = c.bob.window(&c.s, &c.space).await;
+    let role = Some(json!({ "role": "editor" }));
+    let share = async |board: &str| {
+        let path = format!("/spaces/{}/boards/{board}/people/{}", c.space, c.bob.id);
+        c.ann.done(&c.s, "PUT", &path, role.clone()).await;
+    };
+    let drawn = ann.make(&c.root, "board", "С рисунком").await;
+    share(&drawn).await;
+    bob.draw(&drawn, "his").await;
+    let refused = ann.call(json!({ "call": "undo" })).await;
+    assert_eq!(refused["code"], "depends", "{refused}");
+    assert_eq!(bob.drawn(&drawn).await, Ok(vec!["his".to_owned()]));
+
+    let talked = ann.make(&c.root, "board", "С разговором").await;
+    share(&talked).await;
+    let begun = bob
+        .call(json!({
+            "call": "startThread", "canvas": talked, "at": { "x": 1.0, "y": 2.0 }, "text": "Вот",
+        }))
+        .await;
+    assert_ne!(begun["type"], "error", "{begun}");
+    let refused = ann.call(json!({ "call": "undo" })).await;
+    assert_eq!(refused["code"], "depends", "{refused}");
+
+    // Nobody but her in it: hers to take back.
+    let own = ann.make(&c.root, "board", "Своя").await;
+    ann.draw(&own, "hers").await;
+    let undone = ann.call(json!({ "call": "undo" })).await;
+    assert_eq!(undone["type"], "reverted", "{undone}");
+    let mut left = ann.names(&c.root).await;
+    left.sort();
+    assert_eq!(left, ["С разговором", "С рисунком"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_is_named_as_their_account_is() {
+    // 05 §10: Bob edits the workspace, not who Ann is.
+    let c = scene().await;
+    let mut bob = c.bob.window(&c.s, &c.space).await;
+    let name = |id: &str| {
+        json!({
+            "call": "apply", "label": { "key": "t" },
+            "ops": [{ "op": "renamePerson", "id": id, "name": "Чужое имя" }],
+        })
+    };
+    for id in [&c.ann.id, &c.bob.id] {
+        assert_eq!(bob.call(name(id)).await["code"], "forbidden");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_ended_from_outside_closes_its_windows() {
+    // `strata admin reset-password` is a process of its own (11 §4.2).
+    let s = Server::start_with(|c| c.session_look = std::time::Duration::ZERO).await;
+    let ann = s.admin("ann").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let mut w = ann.window(&s, &space).await;
+    w.root().await;
+    rusqlite::Connection::open(s.data.join("server.sqlite"))
+        .and_then(|db| db.execute("DELETE FROM sessions", []))
+        .expect("the sessions end");
+    w.say(json!({ "t": "ping" })).await;
+    w.ended().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_write_asked_again_is_done_once() {
     // ADR-0018 п. 6: the answer was lost with the connection.
     let c = scene().await;

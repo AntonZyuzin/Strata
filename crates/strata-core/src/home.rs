@@ -993,7 +993,10 @@ pub fn handle(
         }
     };
     result.unwrap_or_else(|e| Response::Error {
-        invalid: matches!(e, CoreError::Invalid(_) | CoreError::Place(..)),
+        invalid: matches!(
+            e,
+            CoreError::Invalid(_) | CoreError::Place(..) | CoreError::Refused(..)
+        ),
         code: e.code().map(str::to_owned),
         message: e.to_string(),
     })

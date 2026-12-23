@@ -39,8 +39,13 @@ pub struct Unpacked {
     pub changesets: Vec<Changeset>,
 }
 
+/// Documents and the journal pack well, but not without end: what unpacks to
+/// more than this many times the file, and is not small, is no archive of ours.
+const RATIO: u64 = 100;
+const SMALL: u64 = 64 << 20;
+
 fn bad(e: impl std::fmt::Display) -> CoreError {
-    CoreError::Invalid(format!("not a Strata archive: {e}"))
+    CoreError::Refused("not-archive", format!("not a Strata archive: {e}"))
 }
 
 /// A document id as it may appear in an archive: `manifest`, `sys`,
@@ -90,6 +95,16 @@ pub fn export<S: Store>(ws: &Workspace<S>) -> Result<Vec<u8>> {
 
 /// Reads an archive; refuses one of a newer format or with odd entries.
 pub fn unpack(bytes: &[u8]) -> Result<Unpacked> {
+    unpack_within(bytes, u64::MAX)
+}
+
+/// Reads an archive someone else has made: it takes `most` bytes of memory at
+/// the very most, whatever it says of itself (11 §8).
+pub fn unpack_within(bytes: &[u8], most: u64) -> Result<Unpacked> {
+    let mut left = (bytes.len() as u64)
+        .saturating_mul(RATIO)
+        .max(SMALL)
+        .min(most);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(bad)?;
     let mut info = None;
     let mut docs = Vec::new();
@@ -97,12 +112,20 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked> {
     let mut changesets = Vec::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(bad)?;
-        if f.is_dir() {
+        let name = f.name().to_owned();
+        let ours = matches!(name.as_str(), "strata.json" | "changesets.jsonl")
+            || ["docs/", "assets/"].iter().any(|d| name.starts_with(d));
+        if f.is_dir() || !ours {
             continue;
         }
-        let name = f.name().to_owned();
         let mut data = Vec::new();
-        f.read_to_end(&mut data).map_err(bad)?;
+        f.by_ref()
+            .take(left.saturating_add(1))
+            .read_to_end(&mut data)
+            .map_err(bad)?;
+        left = left.checked_sub(data.len() as u64).ok_or_else(|| {
+            CoreError::Refused("too-large", "the archive unpacks to too much".to_owned())
+        })?;
         if name == "strata.json" {
             info = Some(serde_json::from_slice::<ArchiveInfo>(&data).map_err(bad)?);
         } else if name == "changesets.jsonl" {
@@ -126,10 +149,13 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked> {
     }
     let info = info.ok_or_else(|| bad("no strata.json"))?;
     if info.format_version > ARCHIVE_VERSION {
-        return Err(CoreError::Invalid(format!(
-            "the archive's format {} is newer than this app's {ARCHIVE_VERSION}",
-            info.format_version
-        )));
+        return Err(CoreError::Refused(
+            "newer-archive",
+            format!(
+                "the archive's format {} is newer than this app's {ARCHIVE_VERSION}",
+                info.format_version
+            ),
+        ));
     }
     Ok(Unpacked {
         info,
@@ -248,5 +274,29 @@ mod tests {
         let bytes = zip.finish().expect("finish").into_inner();
         assert!(unpack(&bytes).is_err());
         assert!(doc_id_ok("index/0/3") && doc_id_ok("content/01ABC") && !doc_id_ok("a//b"));
+    }
+
+    #[test]
+    fn a_small_archive_does_not_unpack_to_much() {
+        // Deflate packs zeros a thousandfold: 300 KB would be 300 MB.
+        let packed = |entry: &str, mb: usize| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file(entry, SimpleFileOptions::default())
+                .expect("entry");
+            let zeros = vec![0; 1 << 20];
+            for _ in 0..mb {
+                zip.write_all(&zeros).expect("write");
+            }
+            zip.finish().expect("zip").into_inner()
+        };
+        let doc = packed("docs/manifest.loro", 80);
+        assert!(doc.len() < 200_000);
+        assert_eq!(unpack(&doc).expect_err("a bomb").code(), Some("too-large"));
+        let small = packed("docs/manifest.loro", 3);
+        let refused = unpack_within(&small, 1 << 20).expect_err("over the limit given");
+        assert_eq!(refused.code(), Some("too-large"));
+        // What is not of an archive is not even read.
+        let other = unpack(&packed("extra", 80)).expect_err("no strata.json");
+        assert_eq!(other.code(), Some("not-archive"));
     }
 }

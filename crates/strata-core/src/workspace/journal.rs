@@ -419,6 +419,7 @@ impl<S: Store> Workspace<S> {
                 nothing: true,
             });
         }
+        self.unmakes_only_ones_own(&cs)?;
         // A later change may stand on what it takes away: tried on a copy first.
         self.try_revert(&plan)?;
         let (back, report) =

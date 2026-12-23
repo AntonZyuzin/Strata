@@ -4,12 +4,14 @@
 //! ([`Sight`]) — comes with the call; what the call changed goes back to the
 //! server, which tells the others.
 
+use super::journal::ids_of;
 use super::sight::{OWNED, Sight};
 use super::{
-    Changeset, ChangesetOrigin, CoreError, Label, NodeId, Result, RevertReport, Store, Workspace,
+    Changeset, ChangesetOrigin, CoreError, KeyWrite, Label, NodeId, Result, RevertReport, Store,
+    Workspace,
 };
 use crate::ops::Op;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// One window of one person: its steps of undo and redo. The server keeps
@@ -23,6 +25,9 @@ pub struct Session {
     /// Someone else wrote since this session's oldest step: an undo may
     /// find another's change standing on what it takes back.
     mixed: bool,
+    /// Canvases someone else has said something on (05 §15): the comments
+    /// are the server's, and it names them before a call that takes back.
+    pub talked: BTreeSet<String>,
 }
 
 /// What a call changed, for the windows of the others.
@@ -54,6 +59,18 @@ pub(super) struct Live {
     /// Changesets written since the workspace was opened.
     written: u64,
     changes: Changes,
+    talked: BTreeSet<String>,
+    /// Who has had a hand in each node since the workspace was opened.
+    hands: HashMap<String, Hands>,
+}
+
+/// Whose work is in a node: its fields and its content, not where it lies
+/// and what is drawn to it — a step under those is refused as it is (10 §9.3).
+#[derive(Debug, Default)]
+struct Hands {
+    /// Since it was made: nobody wrote in it before that is not named here.
+    whole: bool,
+    whose: BTreeSet<String>,
 }
 
 impl Live {
@@ -77,6 +94,34 @@ impl Live {
     pub(super) fn edited(&mut self, doc: &str) {
         self.changes.docs.insert(doc.to_owned());
     }
+
+    /// The person of the call wrote in the node's document (15 §3.4).
+    pub(super) fn wrote_in(&mut self, node: &str) {
+        if let Some(author) = &self.author {
+            let hands = self.hands.entry(node.to_owned()).or_default();
+            hands.whose.insert(author.clone());
+        }
+    }
+
+    /// The nodes whose fields `cs` writes have its author's hand in them.
+    fn had_a_hand(&mut self, cs: &Changeset) {
+        for w in cs.writes.iter().filter(|_| own_work(cs)) {
+            if let [node] = ids_of(w, &|_, _| Vec::new()).as_slice() {
+                self.wrote_in(node);
+                if w.map == "kind"
+                    && w.before.is_none()
+                    && let Some(hands) = self.hands.get_mut(node)
+                {
+                    hands.whole = true;
+                }
+            }
+        }
+    }
+}
+
+/// A person's own work, not what the server wrote after it in their name.
+fn own_work(cs: &Changeset) -> bool {
+    cs.origin != ChangesetOrigin::System
 }
 
 impl<S: Store> Workspace<S> {
@@ -111,6 +156,7 @@ impl<S: Store> Workspace<S> {
         self.live.author = Some(author.to_owned());
         self.live.sight = sight;
         self.live.mixed = session.mixed;
+        self.live.talked = std::mem::take(&mut session.talked);
         self.live.changes = Changes::default();
         let out = f(self);
         self.swap(session);
@@ -118,6 +164,7 @@ impl<S: Store> Workspace<S> {
         self.live.author = None;
         self.live.sight = None;
         self.live.mixed = false;
+        self.live.talked.clear();
         (out, std::mem::take(&mut self.live.changes))
     }
 
@@ -137,6 +184,7 @@ impl<S: Store> Workspace<S> {
                 .map(|w| w.key.clone())
                 .collect();
             self.live.changes.made.extend(made);
+            self.live.had_a_hand(cs);
         }
         self.live.wrote(cs, touched);
     }
@@ -153,6 +201,7 @@ impl<S: Store> Workspace<S> {
         &mut self,
         cs: &Changeset,
     ) -> Result<(Option<Changeset>, RevertReport)> {
+        self.unmakes_only_ones_own(cs)?;
         if self.live.mixed {
             let (plan, skipped) = self.revert_plan(cs)?;
             if plan.is_empty() && cs.texts.is_empty() {
@@ -169,6 +218,46 @@ impl<S: Store> Workspace<S> {
         let (back, report) = self.revert(cs)?;
         self.links_after(&back, true)?;
         Ok((Some(back), report))
+    }
+
+    /// A step that made a node is not taken back once someone else has worked
+    /// in it (ADR-0018 п. 4): their drawing, text, field or comment would go
+    /// with it past the trash, and only whoever undid it could bring it back.
+    pub(super) fn unmakes_only_ones_own(&mut self, cs: &Changeset) -> Result<()> {
+        let Some(me) = self.live.author() else {
+            return Ok(());
+        };
+        let made = |w: &&KeyWrite| w.map == "kind" && w.before.is_none() && w.after.is_some();
+        for w in cs.writes.iter().filter(made) {
+            if self.has_anothers_work(&w.key, &me, cs)? {
+                return Err(CoreError::Depends(String::from("in this workspace")));
+            }
+        }
+        Ok(())
+    }
+
+    fn has_anothers_work(&mut self, node: &str, me: &str, made: &Changeset) -> Result<bool> {
+        let hands = self.live.hands.get(node);
+        if self.live.talked.contains(node) || hands.is_some_and(|h| h.whose.iter().any(|a| a != me))
+        {
+            return Ok(true);
+        }
+        if hands.is_some_and(|h| h.whole) {
+            return Ok(false);
+        }
+        // Made before the workspace was opened. Whose the edits of its
+        // document are is written nowhere: any may be another's.
+        let doc = format!("content/{node}");
+        self.ensure_doc(&doc)?;
+        if !self.docs[&doc].oplog_vv().is_empty() {
+            return Ok(true);
+        }
+        let all = self.store.changesets()?;
+        let since = all.iter().skip_while(|cs| cs.id != made.id).skip(1);
+        Ok(since
+            .filter(|cs| own_work(cs) && cs.author.as_deref() != Some(me))
+            .flat_map(|cs| &cs.writes)
+            .any(|w| ids_of(w, &|_, _| Vec::new()) == [node]))
     }
 
     /// A member of the space among its people (05 §10): the person of the

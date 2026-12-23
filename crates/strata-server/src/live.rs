@@ -24,6 +24,7 @@ use futures_util::stream::SplitSink;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
@@ -39,8 +40,9 @@ const SILENCE: Duration = Duration::from_secs(70);
 const HELLO: Duration = Duration::from_secs(10);
 /// Messages a second a window is served at (11 §8.4); more wait.
 const PACE: u32 = 200;
-/// Guests at once on the whole server: they come with no account to limit.
-const GUESTS: usize = 200;
+/// Guests at once — on the whole server, by one link, from one address: they
+/// come with no account to limit, and one of them is not to take all the room.
+const GUESTS: [usize; 3] = [200, 100, 50];
 
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
@@ -90,12 +92,20 @@ async fn write(
 }
 
 /// Whose the window is; none — neither signed in nor let in by a link.
-fn person(app: &App, account: Option<&Account>, link: Option<String>) -> Option<Person> {
+fn person(
+    app: &App,
+    account: Option<&Account>,
+    link: Option<String>,
+    ip: IpAddr,
+) -> Option<Person> {
     if let Some(a) = account {
         return Some(Person::Account(a.id.clone()));
     }
-    let open = app.db.settings().is_ok_and(|s| s.guests) && app.hub.guests() < GUESTS;
-    let link = link.filter(|_| open)?;
+    let link = link.filter(|_| app.db.settings().is_ok_and(|s| s.guests))?;
+    let now = app.hub.guests(&link, ip);
+    if now.iter().zip(GUESTS).any(|(n, most)| *n >= most) {
+        return None;
+    }
     let known = app.db.access_by_link(&link).ok().flatten().is_some();
     known.then_some(Person::Guest(link))
 }
@@ -111,12 +121,15 @@ async fn on_the_side<T: Send + 'static>(
 
 /// A window's connection from its hello to its end. `me` — the session it
 /// came with, if any.
-pub async fn serve(app: Arc<App>, me: Option<Me>, socket: WebSocket) {
+pub async fn serve(app: Arc<App>, me: Option<Me>, ip: IpAddr, socket: WebSocket) {
     let (sink, mut incoming) = socket.split();
     let (line, queue, end) = Line::new(QUEUE);
     let mut writer = tokio::spawn(write(sink, queue, end));
     let mut window: Option<(u64, Who)> = None;
     let mut second = (Instant::now(), 0u32);
+    let mut looked = Instant::now();
+    // A session that has ended: signed out, or its account turned off.
+    let over = |m: &Me| !app.db.session(&m.token).is_ok_and(|a| a.is_some());
     let mut written = false;
     loop {
         let patience = if window.is_some() { SILENCE } else { HELLO };
@@ -128,6 +141,13 @@ pub async fn serve(app: Arc<App>, me: Option<Me>, socket: WebSocket) {
             }
         };
         let Ok(Some(Ok(message))) = next else { break };
+        // A window that only listens answers a ping: it is looked at as well.
+        if looked.elapsed() >= app.config.session_look {
+            looked = Instant::now();
+            if me.as_ref().is_some_and(over) {
+                break;
+            }
+        }
         let text = match message {
             Message::Text(t) => t,
             Message::Close(_) => break,
@@ -147,19 +167,18 @@ pub async fn serve(app: Arc<App>, me: Option<Me>, socket: WebSocket) {
         let reply = match (message, &window) {
             (In::Hello { client, link }, None) if (8..=64).contains(&client.len()) => {
                 let refused = json!({ "t": "refused", "error": "signed-out" }).to_string();
-                let Some(person) = person(&app, me.as_ref().map(|m| &m.account), link) else {
+                let Some(person) = person(&app, me.as_ref().map(|m| &m.account), link, ip) else {
                     line.answer(refused).await;
                     break;
                 };
                 let account = person.account().map(str::to_owned);
                 let who = Who { person, client };
                 let session = me.as_ref().map(|m| m.token.clone());
-                let id = app.hub.connect(who.clone(), session, line.clone());
+                let id = app.hub.connect(who.clone(), session, ip, line.clone());
                 window = Some((id, who));
                 // Looked at once more now that the window is on the list: a
                 // session that ended before is not found, one that ends from
                 // here on closes the window.
-                let over = |m: &Me| !app.db.session(&m.token).is_ok_and(|a| a.is_some());
                 if me.as_ref().is_some_and(over) {
                     line.answer(refused).await;
                     break;

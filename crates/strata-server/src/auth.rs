@@ -119,11 +119,30 @@ pub fn login_of(s: &str) -> Option<String> {
     ok.then_some(s)
 }
 
-/// A person's, a workspace's or the server's name: one line of 1–80 characters.
+/// A person's, a workspace's or the server's name: one line of 1–80
+/// characters, some of them seen, none that turns the text round.
 pub fn name_of(s: &str) -> Option<String> {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let ok = !s.is_empty() && s.chars().count() <= 80 && !s.chars().any(char::is_control);
+    let ok = s.chars().count() <= 80
+        && s.chars().any(|c| !unseen(c))
+        && !s.chars().any(|c| c.is_control() || turns(c));
     ok.then_some(s)
+}
+
+/// Takes a place in the text and shows nothing: a name of these is no name.
+fn unseen(c: char) -> bool {
+    c.is_whitespace()
+        || turns(c)
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}'
+            | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+            | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Overrides the direction of what comes after it: another's name read backwards.
+fn turns(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Attempts by a key — an address with a login, an address: past the limit
@@ -177,6 +196,16 @@ impl Limiter {
         Ok(())
     }
 
+    /// The attempt just taken was no guess: it does not count. The others of
+    /// the key do — one's own password would open the way to guess at others'.
+    pub fn give_back(&self, key: &str) {
+        let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(t) = tries.get_mut(key) {
+            t.count = t.count.saturating_sub(1);
+            t.until = t.last;
+        }
+    }
+
     /// The right password: its attempts are forgotten.
     pub fn clear(&self, key: &str) {
         self.tries
@@ -218,6 +247,47 @@ mod tests {
         assert_eq!(l.take_at("k", 5, t1), Err(121));
         l.clear("k");
         assert_eq!(l.take_at("k", 5, t1), Ok(()));
+    }
+
+    #[test]
+    fn ones_own_password_does_not_open_the_way_to_guess() {
+        // 11 §6: 30 a minute from an address, whatever else comes from there.
+        let l = Limiter::default();
+        let t0 = Instant::now();
+        let mut wrong = 0;
+        for _ in 0..40 {
+            if l.take_at("address", 30, t0).is_err() {
+                break;
+            }
+            wrong += 1;
+            if l.take_at("address", 30, t0).is_ok() {
+                l.give_back("address");
+            }
+        }
+        assert_eq!(wrong, 30);
+        // A team behind one address signs in in the morning.
+        let l = Limiter::default();
+        for _ in 0..100 {
+            assert_eq!(l.take_at("address", 30, t0), Ok(()));
+            l.give_back("address");
+        }
+    }
+
+    #[test]
+    fn a_name_is_seen_and_reads_one_way() {
+        assert_eq!(name_of("  Анна   Б. "), Some("Анна Б.".to_owned()));
+        assert_eq!(name_of("👩\u{200d}💻"), Some("👩\u{200d}💻".to_owned()));
+        for bad in [
+            "",
+            " ",
+            "\u{200b}\u{200b}",
+            "\u{3164}",
+            "\u{2800}\u{fe0f}",
+            "Аня\u{202e}яинА",
+            "а\nб\u{7}",
+        ] {
+            assert_eq!(name_of(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

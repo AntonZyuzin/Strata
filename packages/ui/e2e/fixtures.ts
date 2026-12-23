@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test as base, type Page, type TestInfo } from '@playwright/test';
 
 export { expect } from '@playwright/test';
@@ -44,7 +47,29 @@ async function tell(testInfo: TestInfo, pages: readonly Page[]) {
   console.log(`--- ${testInfo.titlePath.slice(1).join(' › ')}: the page said ---\n${body}`);
 }
 
-export const test = base.extend<{ _pagesSaid: undefined }>({
+/** The folders of the test that runs: a worker has one at a time. */
+const folders: string[] = [];
+
+/**
+ * An empty folder of the running test's own, removed after it, failed or
+ * not: vaults left behind by twelve days of runs took 1.1 GB.
+ */
+export function tempDir(name: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `strata-${name}-`));
+  folders.push(dir);
+  return dir;
+}
+
+export const test = base.extend<{ _folders: undefined; _pagesSaid: undefined }>({
+  // First of the automatic ones, so the last to end: no page reads them then.
+  _folders: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from it
+    async ({}, use) => {
+      await use(undefined);
+      for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true });
+    },
+    { auto: true },
+  ],
   // The page of `{ page }`, heard before its context closes.
   page: async ({ page }, use, testInfo) => {
     await use(page);

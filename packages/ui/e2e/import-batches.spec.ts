@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, tempDir, test } from './fixtures';
 import { box, LAYOUTS, overflowing } from './helpers';
 
 // An import as a long task (13 §3.3, S1 step 5): the vault's workspace opens
@@ -17,7 +16,7 @@ import { box, LAYOUTS, overflowing } from './helpers';
  * read files with others (V-synth's Cyrillic is covered in import.spec.ts).
  */
 function bigVault(n: number): string {
-  const root = join(mkdtempSync(join(tmpdir(), 'strata-batches-')), 'Batches');
+  const root = join(tempDir('batches'), 'Batches');
   for (let f = 0; f < 10; f++) mkdirSync(join(root, `Folder ${f}`), { recursive: true });
   for (let i = 0; i < n; i++) {
     const text = `# Note ${i}\n\nNext [[Note ${(i + 1) % n}]], #tag${i % 7}.\n`;
@@ -240,7 +239,7 @@ for (const { viewport, deviceScaleFactor } of LAYOUTS.filter(
 
 /** A vault whose report has a fix of each kind (13 §3.6). */
 function fixesVault(): string {
-  const root = join(mkdtempSync(join(tmpdir(), 'strata-fixes-')), 'Fixes');
+  const root = join(tempDir('fixes'), 'Fixes');
   for (const f of ['A', 'B']) mkdirSync(join(root, f), { recursive: true });
   writeFileSync(join(root, 'A', 'Dup.md'), 'Dup in A\n');
   writeFileSync(join(root, 'B', 'Dup.md'), 'Dup in B\n');

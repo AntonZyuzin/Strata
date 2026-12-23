@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { vsynthVault } from '../../editor/src/vsynth-vault';
-import { expect, test } from './fixtures';
+import { expect, tempDir, test } from './fixtures';
 import { box, overflowing } from './helpers';
 
 // Milestone A3 (spec «assets inside a note's text»): an embed of a picture —
@@ -26,7 +25,7 @@ interface Hook {
 
 /** The vault on disk, as a folder picker gives it: `…/V-synth/…`. */
 function vaultDir(): string {
-  const root = join(mkdtempSync(join(tmpdir(), 'strata-vsynth-')), 'V-synth');
+  const root = join(tempDir('vsynth'), 'V-synth');
   for (const f of vsynthVault()) {
     const path = join(root, f.path);
     mkdirSync(dirname(path), { recursive: true });

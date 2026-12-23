@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FileChooser, Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, tempDir, test } from './fixtures';
 import { box, LAYOUTS, overflowing } from './helpers';
 
 // 13 §2.5, 06 §14 (A3-5): a ghost named like a file — `![[scan.png]]` with
@@ -308,7 +307,7 @@ test.describe('a file’s ghost in «Найти или создать» (13 §2.
 
 /** A vault whose note embeds a file it lacks and links a note it lacks. */
 function filesVault(): string {
-  const root = join(mkdtempSync(join(tmpdir(), 'strata-ghost-files-')), 'Files');
+  const root = join(tempDir('ghost-files'), 'Files');
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, 'Note.md'), 'Scan: ![[scan.png]], then [[Missing]].\n');
   return root;

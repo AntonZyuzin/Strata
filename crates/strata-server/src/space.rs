@@ -62,6 +62,8 @@ pub struct Who {
 #[derive(Debug)]
 struct Window {
     who: Who,
+    /// The session it came with, by its token's hash; none — a guest's.
+    session: Option<Vec<u8>>,
     spaces: HashSet<String>,
     out: Line,
 }
@@ -871,7 +873,7 @@ impl Hub {
 
     /// A connection of window `who`; an older one of the same window ends.
     /// Its number, to be given back at its end.
-    pub fn connect(&self, who: Who, out: Line) -> u64 {
+    pub fn connect(&self, who: Who, session: Option<Vec<u8>>, out: Line) -> u64 {
         let id = {
             let mut next = lock(&self.next);
             *next += 1;
@@ -885,6 +887,7 @@ impl Hub {
             id,
             Window {
                 who,
+                session,
                 spaces: HashSet::new(),
                 out,
             },
@@ -1120,10 +1123,20 @@ impl Hub {
     }
 
     /// The account's connections end: signed out everywhere, a new
-    /// password, disabled. A window whose session lives comes back itself.
-    pub fn sign_out(&self, account: &str) {
+    /// password, disabled. `but` — the session that asked: its windows stay.
+    pub fn sign_out(&self, account: &str, but: Option<&[u8]>) {
         for w in lock(&self.windows).values() {
-            if w.who.person.account() == Some(account) {
+            let stays = but.is_some() && w.session.as_deref() == but;
+            if w.who.person.account() == Some(account) && !stays {
+                w.out.close();
+            }
+        }
+    }
+
+    /// «Выйти»: every window of that session, another tab's too.
+    pub fn end_session(&self, session: &[u8]) {
+        for w in lock(&self.windows).values() {
+            if w.session.as_deref() == Some(session) {
                 w.out.close();
             }
         }

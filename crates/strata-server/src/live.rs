@@ -17,6 +17,7 @@
 use crate::App;
 use crate::comments;
 use crate::db::Account;
+use crate::http::Me;
 use crate::space::{Line, Person, Who};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::SplitSink;
@@ -108,9 +109,9 @@ async fn on_the_side<T: Send + 'static>(
     tokio::task::spawn_blocking(move || f(&app)).await.ok()
 }
 
-/// A window's connection from its hello to its end. `account` — whose
-/// session it came with, if any.
-pub async fn serve(app: Arc<App>, account: Option<Account>, socket: WebSocket) {
+/// A window's connection from its hello to its end. `me` — the session it
+/// came with, if any.
+pub async fn serve(app: Arc<App>, me: Option<Me>, socket: WebSocket) {
     let (sink, mut incoming) = socket.split();
     let (line, queue, end) = Line::new(QUEUE);
     let mut writer = tokio::spawn(write(sink, queue, end));
@@ -145,16 +146,25 @@ pub async fn serve(app: Arc<App>, account: Option<Account>, socket: WebSocket) {
         };
         let reply = match (message, &window) {
             (In::Hello { client, link }, None) if (8..=64).contains(&client.len()) => {
-                let Some(person) = person(&app, account.as_ref(), link) else {
-                    let e = json!({ "t": "refused", "error": "signed-out" });
-                    line.answer(e.to_string()).await;
+                let refused = json!({ "t": "refused", "error": "signed-out" }).to_string();
+                let Some(person) = person(&app, me.as_ref().map(|m| &m.account), link) else {
+                    line.answer(refused).await;
                     break;
                 };
-                let me = person.account().map(str::to_owned);
+                let account = person.account().map(str::to_owned);
                 let who = Who { person, client };
-                let id = app.hub.connect(who.clone(), line.clone());
+                let session = me.as_ref().map(|m| m.token.clone());
+                let id = app.hub.connect(who.clone(), session, line.clone());
                 window = Some((id, who));
-                Some(json!({ "t": "welcome", "me": me, "epoch": app.epoch }).to_string())
+                // Looked at once more now that the window is on the list: a
+                // session that ended before is not found, one that ends from
+                // here on closes the window.
+                let over = |m: &Me| !app.db.session(&m.token).is_ok_and(|a| a.is_some());
+                if me.as_ref().is_some_and(over) {
+                    line.answer(refused).await;
+                    break;
+                }
+                Some(json!({ "t": "welcome", "me": account, "epoch": app.epoch }).to_string())
             }
             (In::Open { ws }, Some((id, who))) => {
                 let (id, person) = (*id, who.person.clone());

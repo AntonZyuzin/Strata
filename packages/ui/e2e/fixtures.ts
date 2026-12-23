@@ -50,14 +50,18 @@ export const test = base.extend<{ _pagesSaid: undefined }>({
     await use(page);
     await tell(testInfo, [page]);
   },
-  // The pages of contexts a test opened itself and left open as it failed.
+  // The pages of contexts a test opened itself and left open. Told of, they
+  // are closed: the browser is the worker's, and a page of an earlier test
+  // would go on beside the next one — drawing, dialling its stopped server.
   _pagesSaid: [
     async ({ browser }, use, testInfo) => {
       await use(undefined);
+      const left = browser.contexts();
       await tell(
         testInfo,
-        browser.contexts().flatMap((c) => c.pages()),
+        left.flatMap((c) => c.pages()),
       );
+      await Promise.all(left.map((c) => c.close()));
     },
     { auto: true },
   ],

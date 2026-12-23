@@ -233,6 +233,13 @@ impl Window {
         link: Option<&str>,
         client: &str,
     ) -> Result<Self, String> {
+        let mut w = Self::dial(s, token).await?;
+        w.hello(link, client).await?;
+        Ok(w)
+    }
+
+    /// The connection before its hello.
+    pub async fn dial(s: &Server, token: Option<&str>) -> Result<Self, String> {
         let mut r = format!("ws://{}/sync", s.addr)
             .into_client_request()
             .expect("an address");
@@ -243,21 +250,24 @@ impl Window {
         let (socket, _) = tokio_tungstenite::connect_async(r)
             .await
             .map_err(|e| e.to_string())?;
-        let mut w = Self {
+        Ok(Self {
             socket,
             n: 0,
             heard: VecDeque::new(),
             welcome: Value::Null,
             space: String::new(),
-        };
-        w.say(json!({ "t": "hello", "client": client, "link": link }))
+        })
+    }
+
+    pub async fn hello(&mut self, link: Option<&str>, client: &str) -> Result<(), String> {
+        self.say(json!({ "t": "hello", "client": client, "link": link }))
             .await;
-        let first = w.next().await.ok_or("closed")?;
+        let first = self.next().await.ok_or("closed")?;
         if first["t"] != "welcome" {
             return Err(first["error"].as_str().unwrap_or("?").to_owned());
         }
-        w.welcome = first;
-        Ok(w)
+        self.welcome = first;
+        Ok(())
     }
 
     pub async fn say(&mut self, v: Value) {

@@ -100,14 +100,8 @@ impl App {
             return Ok(None);
         };
         let password = auth::temporary_password();
-        let account = db::Account {
-            password: self.passwords.hash(&password).await,
-            must_change: true,
-            disabled: false,
-            ..account
-        };
-        self.db.save_account(&account)?;
-        self.db.end_sessions(&account.id, None)?;
+        let hash = self.passwords.hash(&password).await;
+        self.db.reset_password(&account.id, &hash, true)?;
         let event = "password-reset";
         self.db
             .log(None, event, Some(&account.id), Some(&account.login));

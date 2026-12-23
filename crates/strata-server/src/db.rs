@@ -197,6 +197,81 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+fn read_settings(db: &Connection) -> rusqlite::Result<Settings> {
+    let get = |key: &str| -> rusqlite::Result<Option<String>> {
+        db.prepare_cached("SELECT value FROM meta WHERE key = ?1")?
+            .query_row([key], |r| r.get(0))
+            .optional()
+    };
+    Ok(Settings {
+        name: get("name")?.unwrap_or_else(|| "Gexogon".to_owned()),
+        registration: match get("registration")?.as_deref() {
+            Some("closed") => Registration::Closed,
+            _ => Registration::Open,
+        },
+        creators: match get("creators")?.as_deref() {
+            Some("admins") => Creators::Admins,
+            _ => Creators::All,
+        },
+        guests: get("guests")?.as_deref() != Some("off"),
+        password: get("password")?,
+        gate: get("gate")?.and_then(|v| v.parse().ok()).unwrap_or(0),
+    })
+}
+
+fn write_settings(db: &Connection, s: &Settings) -> rusqlite::Result<()> {
+    let put = |key: &str, value: Option<&str>| match value {
+        Some(v) => db.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, v],
+        ),
+        None => db.execute("DELETE FROM meta WHERE key = ?1", [key]),
+    };
+    put("name", Some(&s.name))?;
+    put(
+        "registration",
+        Some(match s.registration {
+            Registration::Open => "open",
+            Registration::Closed => "closed",
+        }),
+    )?;
+    put(
+        "creators",
+        Some(match s.creators {
+            Creators::All => "all",
+            Creators::Admins => "admins",
+        }),
+    )?;
+    put("guests", Some(if s.guests { "on" } else { "off" }))?;
+    put("password", s.password.as_deref())?;
+    put("gate", Some(&s.gate.to_string()))?;
+    Ok(())
+}
+
+/// Whether the login was free, and the account is there.
+fn insert_account(db: &Connection, a: &Account) -> rusqlite::Result<bool> {
+    let n = db.execute(
+        "INSERT INTO accounts (id, login, name, password, must_change, admin, disabled, gate, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+         WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE login = ?2)",
+        params![
+            a.id, a.login, a.name, a.password, a.must_change, a.admin, a.disabled, a.gate,
+            a.created_at
+        ],
+    )?;
+    Ok(n == 1)
+}
+
+/// The account's sessions end; `but` — the one that asked stays.
+fn drop_sessions(db: &Connection, account: &str, but: Option<&[u8]>) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM sessions WHERE account = ?1 AND (?2 IS NULL OR token <> ?2)",
+        params![account, but],
+    )?;
+    Ok(())
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
@@ -217,77 +292,42 @@ impl Db {
     // --- settings
 
     pub fn settings(&self) -> Result<Settings> {
-        let db = self.lock();
-        let get = |key: &str| -> rusqlite::Result<Option<String>> {
-            db.prepare_cached("SELECT value FROM meta WHERE key = ?1")?
-                .query_row([key], |r| r.get(0))
-                .optional()
-        };
-        Ok(Settings {
-            name: get("name")?.unwrap_or_else(|| "Gexogon".to_owned()),
-            registration: match get("registration")?.as_deref() {
-                Some("closed") => Registration::Closed,
-                _ => Registration::Open,
-            },
-            creators: match get("creators")?.as_deref() {
-                Some("admins") => Creators::Admins,
-                _ => Creators::All,
-            },
-            guests: get("guests")?.as_deref() != Some("off"),
-            password: get("password")?,
-            gate: get("gate")?.and_then(|v| v.parse().ok()).unwrap_or(0),
-        })
+        Ok(read_settings(&self.lock())?)
     }
 
-    pub fn save_settings(&self, s: &Settings) -> Result<()> {
+    /// Read, changed and written in one step: two administrators at once do
+    /// not put back what the other has just changed.
+    pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
         let mut db = self.lock();
         let tx = db.transaction()?;
-        let put = |key: &str, value: Option<&str>| match value {
-            Some(v) => tx.execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![key, v],
-            ),
-            None => tx.execute("DELETE FROM meta WHERE key = ?1", [key]),
-        };
-        put("name", Some(&s.name))?;
-        put(
-            "registration",
-            Some(match s.registration {
-                Registration::Open => "open",
-                Registration::Closed => "closed",
-            }),
-        )?;
-        put(
-            "creators",
-            Some(match s.creators {
-                Creators::All => "all",
-                Creators::Admins => "admins",
-            }),
-        )?;
-        put("guests", Some(if s.guests { "on" } else { "off" }))?;
-        put("password", s.password.as_deref())?;
-        put("gate", Some(&s.gate.to_string()))?;
+        let mut s = read_settings(&tx)?;
+        change(&mut s);
+        write_settings(&tx, &s)?;
         Ok(tx.commit()?)
     }
 
     // --- accounts
 
-    /// A new account; false — the login is taken. `first` makes it only
-    /// while the server has none: two people at the setup page at once
-    /// leave one administrator.
-    pub fn add_account(&self, a: &Account, first: bool) -> Result<bool> {
-        let n = self.lock().execute(
-            "INSERT INTO accounts (id, login, name, password, must_change, admin, disabled, gate, created_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
-             WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE login = ?2)
-               AND (NOT ?10 OR NOT EXISTS (SELECT 1 FROM accounts))",
-            params![
-                a.id, a.login, a.name, a.password, a.must_change, a.admin, a.disabled, a.gate,
-                a.created_at, first
-            ],
-        )?;
-        Ok(n == 1)
+    /// A new account; false — the login is taken.
+    pub fn add_account(&self, a: &Account) -> Result<bool> {
+        Ok(insert_account(&self.lock(), a)?)
+    }
+
+    /// The first account with the settings it begins with; false — there is
+    /// one already: two people at the setup page at once leave one
+    /// administrator, and one server password.
+    pub fn set_up(&self, a: &Account, change: impl FnOnce(&mut Settings)) -> Result<bool> {
+        let mut db = self.lock();
+        let tx = db.transaction()?;
+        let taken = tx.query_row("SELECT EXISTS (SELECT 1 FROM accounts)", [], |r| r.get(0))?;
+        if taken || !insert_account(&tx, a)? {
+            return Ok(false);
+        }
+        let mut s = read_settings(&tx)?;
+        change(&mut s);
+        write_settings(&tx, &s)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn account(&self, id: &str) -> Result<Option<Account>> {
@@ -321,34 +361,95 @@ impl Db {
             .query_row("SELECT EXISTS (SELECT 1 FROM accounts)", [], |r| r.get(0))?)
     }
 
-    /// The account written back whole, its login and id aside.
-    pub fn save_account(&self, a: &Account) -> Result<()> {
+    /// What an administrator changes of an account — its name, its right, on
+    /// or off: how it was and how it is. None — the server would be left with
+    /// no administrator who can sign in, and nothing is written. Read and
+    /// written in one step: two at once do not undo each other.
+    pub fn change_account(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Account),
+    ) -> Result<Option<(Account, Account)>> {
+        let mut db = self.lock();
+        let tx = db.transaction()?;
+        let was = tx.query_row(
+            &format!("SELECT {ACCOUNT} FROM accounts WHERE id = ?1"),
+            [id],
+            account,
+        )?;
+        let mut now = was.clone();
+        change(&mut now);
+        let leads = |a: &Account| a.admin && !a.disabled;
+        if leads(&was) && !leads(&now) {
+            let others: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM accounts WHERE admin AND NOT disabled AND id <> ?1)",
+                [id],
+                |r| r.get(0),
+            )?;
+            if !others {
+                return Ok(None);
+            }
+        }
+        tx.execute(
+            "UPDATE accounts SET name = ?2, admin = ?3, disabled = ?4 WHERE id = ?1",
+            params![id, now.name, now.admin, now.disabled],
+        )?;
+        tx.commit()?;
+        Ok(Some((was, now)))
+    }
+
+    pub fn set_name(&self, id: &str, name: &str) -> Result<()> {
         self.lock().execute(
-            "UPDATE accounts SET name = ?2, password = ?3, must_change = ?4, admin = ?5,
-               disabled = ?6, gate = ?7 WHERE id = ?1",
-            params![
-                a.id,
-                a.name,
-                a.password,
-                a.must_change,
-                a.admin,
-                a.disabled,
-                a.gate
-            ],
+            "UPDATE accounts SET name = ?2 WHERE id = ?1",
+            params![id, name],
         )?;
         Ok(())
     }
 
-    /// [`Self::save_account`], unless it leaves the server with no
-    /// administrator who can sign in: then nothing is written, false.
-    pub fn save_account_but_last_admin(&self, a: &Account) -> Result<bool> {
-        let n = self.lock().execute(
-            "UPDATE accounts SET name = ?2, admin = ?3, disabled = ?4
-             WHERE id = ?1 AND ((?3 AND NOT ?4) OR NOT (admin AND NOT disabled) OR EXISTS (
-               SELECT 1 FROM accounts WHERE admin AND NOT disabled AND id <> ?1))",
-            params![a.id, a.name, a.admin, a.disabled],
+    /// The account was let in by the server password of this number (11 §6.0).
+    pub fn pass_gate(&self, id: &str, gate: i64) -> Result<()> {
+        self.lock().execute(
+            "UPDATE accounts SET gate = ?2 WHERE id = ?1",
+            params![id, gate],
         )?;
+        Ok(())
+    }
+
+    /// One's own new password in the place of the one kept as `was`; the
+    /// sessions begun with that one end, but for `stay`. False — it is not
+    /// that one by now: an administrator gave another while it was checked.
+    pub fn change_password(
+        &self,
+        id: &str,
+        was: &str,
+        password: &str,
+        stay: Option<&[u8]>,
+    ) -> Result<bool> {
+        let mut db = self.lock();
+        let tx = db.transaction()?;
+        let n = tx.execute(
+            "UPDATE accounts SET password = ?3, must_change = 0 WHERE id = ?1 AND password = ?2",
+            params![id, was, password],
+        )?;
+        if n == 1 {
+            drop_sessions(&tx, id, stay)?;
+        }
+        tx.commit()?;
         Ok(n == 1)
+    }
+
+    /// A temporary password in the place of whatever there was; every session
+    /// ends with it. `on` — a disabled account is on again.
+    pub fn reset_password(&self, id: &str, password: &str, on: bool) -> Result<()> {
+        let mut db = self.lock();
+        let tx = db.transaction()?;
+        tx.execute(
+            "UPDATE accounts SET password = ?2, must_change = 1, disabled = disabled AND NOT ?3
+             WHERE id = ?1",
+            params![id, password, on],
+        )?;
+        drop_sessions(&tx, id, None)?;
+        Ok(tx.commit()?)
     }
 
     /// Workspaces and boards the account owns: what is left when it goes.
@@ -365,23 +466,28 @@ impl Db {
 
     // --- sessions, by the hash of their token
 
-    pub fn add_session(&self, token: &[u8], account: &str, device: &str) -> Result<()> {
+    /// A session of the account that was let in; false — its password is
+    /// another by now, or it is off: that came while the password was checked.
+    pub fn begin_session(&self, token: &[u8], a: &Account, device: &str) -> Result<bool> {
         let now = now_ms();
         let db = self.lock();
-        db.execute(
+        let n = db.execute(
             "INSERT INTO sessions (token, account, device, created_at, seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![token, account, device, now],
+             SELECT ?1, id, ?4, ?5, ?5 FROM accounts
+             WHERE id = ?2 AND password = ?3 AND NOT disabled",
+            params![token, a.id, a.password, device, now],
         )?;
-        db.execute(
-            "UPDATE accounts SET seen_at = ?2 WHERE id = ?1",
-            params![account, now],
-        )?;
+        if n == 1 {
+            db.execute(
+                "UPDATE accounts SET seen_at = ?2 WHERE id = ?1",
+                params![a.id, now],
+            )?;
+        }
         db.execute(
             "DELETE FROM sessions WHERE seen_at < ?1",
             [now - SESSION_DAYS * DAY_MS],
         )?;
-        Ok(())
+        Ok(n == 1)
     }
 
     /// The account of a session, if it lives: not past its days, the account
@@ -422,14 +528,9 @@ impl Db {
         Ok(())
     }
 
-    /// «Выйти на всех устройствах», a password reset, an account disabled;
-    /// `but` — the session that asked stays.
-    pub fn end_sessions(&self, account: &str, but: Option<&[u8]>) -> Result<()> {
-        self.lock().execute(
-            "DELETE FROM sessions WHERE account = ?1 AND (?2 IS NULL OR token <> ?2)",
-            params![account, but],
-        )?;
-        Ok(())
+    /// «Выйти на всех устройствах», an account disabled.
+    pub fn end_sessions(&self, account: &str) -> Result<()> {
+        Ok(drop_sessions(&self.lock(), account, None)?)
     }
 
     // --- workspaces
@@ -683,4 +784,121 @@ fn effective(s: &Space, account: &str, own: Option<Role>) -> Option<Role> {
         return Some(Role::Owner);
     }
     own.max(s.everyone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server's list with one administrator, «ann», whose password is `one`.
+    fn db() -> (Db, Account) {
+        let db = Db::open(Path::new(":memory:")).expect("a database");
+        let ann = person("ann", true);
+        assert!(db.set_up(&ann, |_| {}).expect("written"));
+        (db, ann)
+    }
+
+    fn person(login: &str, admin: bool) -> Account {
+        Account {
+            id: format!("id-{login}"),
+            login: login.to_owned(),
+            name: login.to_owned(),
+            password: "one".to_owned(),
+            must_change: false,
+            admin,
+            disabled: false,
+            gate: 0,
+            created_at: 1,
+            seen_at: None,
+        }
+    }
+
+    #[test]
+    fn a_password_reset_while_the_old_one_was_checked_stands() {
+        let (db, ann) = db();
+        assert!(db.begin_session(b"before", &ann, "web").unwrap());
+        // `ann` is the account as it was read before the check of `one`.
+        db.reset_password(&ann.id, "given", false).unwrap();
+        assert!(db.session(b"before").unwrap().is_none());
+        assert!(!db.begin_session(b"late", &ann, "web").unwrap());
+        assert!(db.session(b"late").unwrap().is_none());
+        assert!(
+            !db.change_password(&ann.id, "one", "two", None).unwrap(),
+            "the old password chooses no new one"
+        );
+        let now = db.account(&ann.id).unwrap().unwrap();
+        assert_eq!((now.password.as_str(), now.must_change), ("given", true));
+        // By the one given one's own is chosen, and it lets one in.
+        assert!(db.change_password(&ann.id, "given", "two", None).unwrap());
+        let now = db.account(&ann.id).unwrap().unwrap();
+        assert!(!now.must_change);
+        assert!(db.begin_session(b"after", &now, "web").unwrap());
+        assert_eq!(db.session(b"after").unwrap().unwrap().login, "ann");
+    }
+
+    #[test]
+    fn one_s_own_password_ends_the_other_sessions_only() {
+        let (db, ann) = db();
+        for token in [b"here", b"home"] {
+            assert!(db.begin_session(token, &ann, "web").unwrap());
+        }
+        assert!(
+            db.change_password(&ann.id, "one", "two", Some(b"here"))
+                .unwrap()
+        );
+        assert!(db.session(b"here").unwrap().is_some());
+        assert!(db.session(b"home").unwrap().is_none());
+    }
+
+    #[test]
+    fn what_a_person_changes_leaves_what_an_administrator_did() {
+        let (db, _) = db();
+        let bob = person("bob", true);
+        assert!(db.add_account(&bob).unwrap());
+        let changed = db.change_account(&bob.id, |a| {
+            a.disabled = true;
+            a.admin = false;
+        });
+        let (was, now) = changed.unwrap().unwrap();
+        assert!(was.admin && !was.disabled && !now.admin && now.disabled);
+        // Asked before they were switched off, written after.
+        db.set_name(&bob.id, "Bob").unwrap();
+        db.pass_gate(&bob.id, 3).unwrap();
+        db.change_password(&bob.id, "one", "two", None).unwrap();
+        let bob = db.account(&bob.id).unwrap().unwrap();
+        assert!(bob.disabled && !bob.admin);
+        assert_eq!((bob.name.as_str(), bob.gate), ("Bob", 3));
+        assert!(!db.begin_session(b"t", &bob, "web").unwrap());
+        // The command at the server itself turns them on (11 §9).
+        db.reset_password(&bob.id, "given", true).unwrap();
+        assert!(!db.account(&bob.id).unwrap().unwrap().disabled);
+    }
+
+    #[test]
+    fn the_last_administrator_who_can_sign_in_stays_one() {
+        let (db, ann) = db();
+        let off = |id: &str| db.change_account(id, |a| a.disabled = true).unwrap();
+        let plain = |id: &str| db.change_account(id, |a| a.admin = false).unwrap();
+        assert!(off(&ann.id).is_none() && plain(&ann.id).is_none());
+        let bob = person("bob", true);
+        assert!(db.add_account(&bob).unwrap());
+        assert!(off(&ann.id).is_some());
+        assert!(plain(&bob.id).is_none(), "ann cannot sign in");
+        let ann = db.account(&ann.id).unwrap().unwrap();
+        assert!(ann.disabled && ann.admin);
+    }
+
+    #[test]
+    fn the_server_is_set_up_once() {
+        let (db, _) = db();
+        let late = db.set_up(&person("eve", true), |s| s.name = "Eve's".into());
+        assert!(!late.unwrap());
+        assert_eq!(db.settings().unwrap().name, "Gexogon");
+        assert!(db.by_login("eve").unwrap().is_none());
+        // Each change of the settings keeps what another has just changed.
+        db.change_settings(|s| s.guests = false).unwrap();
+        db.change_settings(|s| s.name = "Ours".into()).unwrap();
+        let s = db.settings().unwrap();
+        assert!(!s.guests && s.name == "Ours");
+    }
 }

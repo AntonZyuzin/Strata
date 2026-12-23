@@ -83,36 +83,46 @@ async fn save_settings(
     Admin(me): Admin,
     Json(r): Json<NewSettings>,
 ) -> Answer<Json<Value>> {
-    let mut s = app.db.settings()?;
+    let name = r.name.as_deref().map(named).transpose()?;
+    // Hashed first: what follows is one step.
+    let password = match r.server_password.as_deref() {
+        Some("") => Some(None),
+        Some(p) => Some(Some(gate_password(&app, p).await?)),
+        None => None,
+    };
     let mut changed: Vec<&str> = Vec::new();
-    if let Some(name) = &r.name {
-        s.name = named(name)?;
-        changed.push("name");
-    }
-    if let Some(v) = r.registration {
-        s.registration = v;
-        changed.push("registration");
-    }
-    if let Some(v) = r.creators {
-        s.creators = v;
-        changed.push("creators");
-    }
-    let guests = r.guests.is_some_and(|g| g != s.guests);
-    if let Some(v) = r.guests {
-        s.guests = v;
-        changed.push("guests");
-    }
-    if let Some(p) = &r.server_password {
-        if p.is_empty() {
-            s.password = None;
-            changed.push("server password off");
-        } else {
-            s.password = Some(gate_password(&app, p).await?);
-            s.gate += 1;
-            changed.push("server password");
+    let mut guests = false;
+    app.db.change_settings(|s| {
+        if let Some(name) = name {
+            s.name = name;
+            changed.push("name");
         }
-    }
-    app.db.save_settings(&s)?;
+        if let Some(v) = r.registration {
+            s.registration = v;
+            changed.push("registration");
+        }
+        if let Some(v) = r.creators {
+            s.creators = v;
+            changed.push("creators");
+        }
+        if let Some(v) = r.guests {
+            guests = v != s.guests;
+            s.guests = v;
+            changed.push("guests");
+        }
+        match password {
+            Some(None) => {
+                s.password = None;
+                changed.push("server password off");
+            }
+            Some(hash) => {
+                s.password = hash;
+                s.gate += 1;
+                changed.push("server password");
+            }
+            None => {}
+        }
+    })?;
     app.db
         .log(Some(&me.id), "settings", None, Some(&changed.join(", ")));
     blocking(&app, move |app| {
@@ -169,7 +179,7 @@ async fn add_account(
         gate: app.db.settings()?.gate,
         ..new_account(&app, &r.login, &r.name, &password).await?
     };
-    if !app.db.add_account(&account, false)? {
+    if !app.db.add_account(&account)? {
         return Err(fail(
             StatusCode::CONFLICT,
             "login-taken",
@@ -208,25 +218,20 @@ async fn change_account(
     Path(id): Path<String>,
     Json(r): Json<ChangeAccount>,
 ) -> Answer<Json<Value>> {
-    let was = account_of(&app, &id)?;
-    let now = Account {
-        name: match &r.name {
-            Some(n) => named(n)?,
-            None => was.name.clone(),
-        },
-        admin: r.admin.unwrap_or(was.admin),
-        disabled: r.disabled.unwrap_or(was.disabled),
-        ..was.clone()
-    };
-    // Asked and written in one step: two administrators at once do not take
-    // the right from each other and leave none.
-    if !app.db.save_account_but_last_admin(&now)? {
+    account_of(&app, &id)?;
+    let name = r.name.as_deref().map(named).transpose()?;
+    let changed = app.db.change_account(&id, |a| {
+        a.name = name.unwrap_or_else(|| a.name.clone());
+        a.admin = r.admin.unwrap_or(a.admin);
+        a.disabled = r.disabled.unwrap_or(a.disabled);
+    })?;
+    let Some((was, now)) = changed else {
         return Err(fail(
             StatusCode::CONFLICT,
             "last-admin",
             "the server's last administrator stays one",
         ));
-    }
+    };
     for (event, changed) in [
         (
             if now.admin {
@@ -251,9 +256,9 @@ async fn change_account(
     }
     blocking(&app, move |app| {
         if now.disabled && !was.disabled {
-            app.db.end_sessions(&now.id, None)?;
+            app.db.end_sessions(&now.id)?;
             app.hub.sights_changed();
-            app.hub.sign_out(&now.id);
+            app.hub.sign_out(&now.id, None);
         } else if was.disabled && !now.disabled {
             app.hub.sights_changed();
         }
@@ -283,14 +288,9 @@ async fn reset_password(
         ));
     }
     let password = auth::temporary_password();
-    let account = Account {
-        password: app.passwords.hash(&password).await,
-        must_change: true,
-        ..account
-    };
-    app.db.save_account(&account)?;
-    app.db.end_sessions(&account.id, None)?;
-    app.hub.sign_out(&account.id);
+    let hash = app.passwords.hash(&password).await;
+    app.db.reset_password(&account.id, &hash, false)?;
+    app.hub.sign_out(&account.id, None);
     app.db.log(
         Some(&me.id),
         "password-reset",

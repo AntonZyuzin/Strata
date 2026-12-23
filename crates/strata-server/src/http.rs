@@ -343,7 +343,9 @@ fn me_of(app: &App, a: &Account) -> Answer<Value> {
 fn begin(app: &App, from: From_, account: &Account, device: Option<&str>) -> Answer<Response> {
     let (token, hash) = auth::new_token();
     let named: String = device.unwrap_or("web").chars().take(80).collect();
-    app.db.add_session(&hash, &account.id, &named)?;
+    if !app.db.begin_session(&hash, account, &named)? {
+        return Err(wrong());
+    }
     let mut body = json!({ "me": me_of(app, account)? });
     if device.is_some() {
         body["token"] = token.into();
@@ -362,6 +364,14 @@ fn set_cookie(response: &mut Response, token: &str, seconds: i64, https: bool) {
     if let Ok(v) = HeaderValue::from_str(&value) {
         response.headers_mut().append(header::SET_COOKIE, v);
     }
+}
+
+fn wrong() -> Fail {
+    fail(
+        StatusCode::UNAUTHORIZED,
+        "wrong",
+        "no such login or not its password",
+    )
 }
 
 fn slow(seconds: u64) -> Fail {
@@ -446,22 +456,22 @@ async fn setup(State(app): Shared, from: From_, Json(r): Json<SignUp>) -> Answer
         admin: true,
         ..new_account(&app, &r.login, &r.name, &r.password).await?
     };
-    if !app.db.add_account(&account, true)? {
+    let made = app.db.set_up(&account, |s| {
+        if let Some(name) = r.server_name.as_deref().and_then(auth::name_of) {
+            s.name = name;
+        }
+        if gate.is_some() {
+            s.password = gate;
+            s.gate += 1;
+        }
+    })?;
+    if !made {
         return Err(fail(
             StatusCode::CONFLICT,
             "set-up",
             "there is an administrator",
         ));
     }
-    let mut s = app.db.settings()?;
-    if let Some(name) = r.server_name.as_deref().and_then(auth::name_of) {
-        s.name = name;
-    }
-    if gate.is_some() {
-        s.password = gate;
-        s.gate += 1;
-    }
-    app.db.save_settings(&s)?;
     app.db.log(Some(&account.id), "setup", None, None);
     begin(&app, from, &account, r.device.as_deref())
 }
@@ -516,7 +526,7 @@ async fn register(State(app): Shared, from: From_, Json(r): Json<SignUp>) -> Ans
         gate: passed,
         ..new_account(&app, &r.login, &r.name, &r.password).await?
     };
-    if !app.db.add_account(&account, false)? {
+    if !app.db.add_account(&account)? {
         return Err(fail(
             StatusCode::CONFLICT,
             "login-taken",
@@ -558,11 +568,7 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
             .await;
     let Some(mut account) = found.filter(|_| right) else {
         app.db.log(None, "login-failed", Some(&shown), None);
-        return Err(fail(
-            StatusCode::UNAUTHORIZED,
-            "wrong",
-            "no such login or not its password",
-        ));
+        return Err(wrong());
     };
     // The password was right: what else is asked is no guess at it.
     app.limiter.clear(&key);
@@ -575,8 +581,8 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
         ));
     }
     if !account.admin && account.gate != app.db.settings()?.gate {
-        account.gate = gate(&app, from, r.server_password.as_deref()).await?;
-        app.db.save_account(&account)?;
+        let passed = gate(&app, from, r.server_password.as_deref()).await?;
+        app.db.pass_gate(&account.id, passed)?;
     }
     if account.must_change {
         let new = r.new_password.as_deref().ok_or_else(|| {
@@ -594,9 +600,14 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
                 "the temporary one is not to stay",
             ));
         }
-        account.password = app.passwords.hash(new).await;
-        account.must_change = false;
-        app.db.save_account(&account)?;
+        let new = app.passwords.hash(new).await;
+        if !app
+            .db
+            .change_password(&account.id, &account.password, &new, None)?
+        {
+            return Err(wrong());
+        }
+        account.password = new;
         app.db
             .log(Some(&account.id), "password-changed", None, None);
     }
@@ -606,6 +617,7 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
 
 async fn logout(State(app): Shared, from: From_, me: Me) -> Answer<Response> {
     app.db.end_session(&me.token)?;
+    app.hub.end_session(&me.token);
     let mut response = Json(json!({})).into_response();
     set_cookie(&mut response, "", 0, from.https);
     Ok(response)
@@ -636,7 +648,7 @@ async fn change_me(State(app): Shared, me: Me, Json(r): Json<Named>) -> Answer<J
         name: named(&r.name)?,
         ..me.account
     };
-    app.db.save_account(&account)?;
+    app.db.set_name(&account.id, &account.name)?;
     // Their person in every workspace is named as they are (05 §10).
     blocking(&app, move |app| {
         for (space, _, _) in app.db.spaces_of(&account.id)? {
@@ -661,43 +673,37 @@ async fn change_password(
 ) -> Answer<Json<Value>> {
     let key = format!("password {}", me.account.id);
     app.limiter.take(&key, 5).map_err(slow)?;
-    let same = r.old.len() <= PASSWORD_MAX
-        && app
-            .passwords
-            .check(&r.old, Some(&me.account.password))
-            .await;
+    let account = me.account;
+    let not_it = || fail(StatusCode::FORBIDDEN, "wrong", "not the password you have");
+    let same =
+        r.old.len() <= PASSWORD_MAX && app.passwords.check(&r.old, Some(&account.password)).await;
     if !same {
-        return Err(fail(
-            StatusCode::FORBIDDEN,
-            "wrong",
-            "not the password you have",
-        ));
+        return Err(not_it());
     }
     app.limiter.clear(&key);
     fit(&r.new)?;
-    let account = Account {
-        password: app.passwords.hash(&r.new).await,
-        must_change: false,
-        ..me.account
-    };
-    app.db.save_account(&account)?;
+    let new = app.passwords.hash(&r.new).await;
     // Whoever else had the old one is out.
-    app.db.end_sessions(&account.id, Some(&me.token))?;
-    app.hub.sign_out(&account.id);
+    let changed = app
+        .db
+        .change_password(&account.id, &account.password, &new, Some(&me.token))?;
+    if !changed {
+        return Err(not_it());
+    }
+    app.hub.sign_out(&account.id, Some(&me.token));
     app.db
         .log(Some(&account.id), "password-changed", None, None);
     Ok(Json(json!({})))
 }
 
 async fn sign_out_all(State(app): Shared, from: From_, me: Me) -> Answer<Response> {
-    app.db.end_sessions(&me.account.id, None)?;
-    app.hub.sign_out(&me.account.id);
+    app.db.end_sessions(&me.account.id)?;
+    app.hub.sign_out(&me.account.id, None);
     let mut response = Json(json!({})).into_response();
     set_cookie(&mut response, "", 0, from.https);
     Ok(response)
 }
 
-/// The accounts of the server (☑ Q-11-13): to invite and to mention.
 /// What one is told of: named in a comment, answered (06 §20.5).
 async fn notices(State(app): Shared, me: Me) -> Answer<Json<Value>> {
     blocking(&app, move |app| {
@@ -711,6 +717,7 @@ async fn notices_seen(State(app): Shared, me: Me) -> Answer<Json<Value>> {
     Ok(Json(json!({})))
 }
 
+/// The accounts of the server (☑ Q-11-13): to invite and to mention.
 async fn people(State(app): Shared, _me: Me) -> Answer<Json<Value>> {
     let people: Vec<Person> = app
         .db
@@ -748,7 +755,7 @@ async fn sync(
     Ok(upgrade
         .max_message_size(live::MESSAGE_MAX)
         .max_frame_size(live::MESSAGE_MAX)
-        .on_upgrade(move |socket| live::serve(app, me.ok().map(|m| m.account), socket)))
+        .on_upgrade(move |socket| live::serve(app, me.ok(), socket)))
 }
 
 // --- workspaces

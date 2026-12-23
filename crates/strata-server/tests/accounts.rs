@@ -4,7 +4,7 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, header};
-use common::{PASSWORD, Server, Window, read};
+use common::{PASSWORD, Person, Server, Window, read};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -196,6 +196,66 @@ async fn a_reset_password_ends_what_the_old_one_opened() {
     let own = format!("/admin/accounts/{}/reset", ann.id);
     let own = ann.ask(&s, "POST", &own, None).await;
     assert_eq!(code(&own), (409, "own-password"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_meets_a_reset_does_not_outlive_it() {
+    // The password is right as it is checked, and another by the answer.
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    for round in 0..4 {
+        let bob = s.register(&format!("bob{round}")).await;
+        let path = format!("/admin/accounts/{}/reset", bob.id);
+        let again = || s.ask("POST", "/login", Some(sign_in(&bob.login, PASSWORD)));
+        let (a, b, c, _) =
+            tokio::join!(again(), again(), again(), ann.done(&s, "POST", &path, None));
+        let late = [a, b, c].map(|r| r.1["token"].as_str().map(str::to_owned));
+        for token in late.into_iter().flatten().chain([bob.token]) {
+            assert_eq!(
+                read(s.send("GET", "/me", Some(&token), None).await).await.0,
+                401
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_dialled_before_a_reset_says_hello_in_vain() {
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let bob = s.register("bob").await;
+    let mut early = Window::dial(&s, Some(&bob.token)).await.expect("a line");
+    let path = format!("/admin/accounts/{}/reset", bob.id);
+    ann.done(&s, "POST", &path, None).await;
+    let hello = early.hello(None, "a window of bob").await;
+    assert_eq!(hello, Err("signed-out".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_closes_the_windows_of_that_session_only() {
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let v = s
+        .ask("POST", "/login", Some(sign_in("ann", PASSWORD)))
+        .await;
+    let there = Person {
+        token: v.1["token"].as_str().expect("a token").to_owned(),
+        ..ann.clone()
+    };
+    let space = ann.new_space(&s, "Дело").await;
+    let mut tab = ann.window(&s, &space).await;
+    let mut other_tab = ann.window(&s, &space).await;
+    let mut phone = there.window(&s, &space).await;
+    let root = tab.root().await;
+    // One's own new password: this session stays in, the other is out.
+    let new = json!({ "old": PASSWORD, "new": "another of mine" });
+    ann.done(&s, "POST", "/me/password", Some(new)).await;
+    phone.ended().await;
+    assert_eq!(tab.root().await, root);
+    // «Выйти»: every tab of the browser.
+    ann.done(&s, "POST", "/logout", None).await;
+    tab.ended().await;
+    other_tab.ended().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

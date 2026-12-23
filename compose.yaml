@@ -5,7 +5,8 @@
 #   docker compose exec server strata admin reset-password <login>
 #
 # Another port: GEXOGON_PORT=80 docker compose up -d
-# Behind a proxy with HTTPS: ports "127.0.0.1:8080:8080" and STRATA_BEHIND_PROXY=1.
+# Behind a proxy with HTTPS on this machine (11 §8.6):
+#   GEXOGON_PORT=127.0.0.1:8080 STRATA_BEHIND_PROXY=1 docker compose up -d
 name: gexogon
 
 services:

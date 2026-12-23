@@ -349,6 +349,15 @@ export class OrbitCamera {
     this.flight = { from, to: { ...to }, t: 0, ms: time, over };
   }
 
+  /** The bookcase it holds has moved on the ground: the picture of it stands still. */
+  shift(dx: number, dz: number): void {
+    const f = this.flight;
+    for (const v of f ? [this.at, this.goal, f.from, f.to] : [this.at, this.goal]) {
+      v.x += dx;
+      v.z += dz;
+    }
+  }
+
   /** Room for a panel at the right. */
   setInset(px: number): void {
     this.insetGoal = px;

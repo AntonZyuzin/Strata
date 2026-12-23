@@ -32,17 +32,31 @@ import {
   topOf,
   towerOf,
   type View,
-} from '@strata/view3d/pixel';
-import type { LoadedModel } from './data';
+} from '@strata/view3d';
 
 /**
- * «Стан» on the canvas (S12 §9), outside React (15 §4): the picture, the
- * names over it, the pointer and the camera. What React shows — the card,
- * the search, the legend — is in `state`, and asks for things by methods.
+ * «Стан» (08, ADR-0020), outside React (15 §4): the picture, the names over
+ * it, the pointer and the camera. What React shows — the card, the legend —
+ * is in `state`, and asks for things by methods.
  *
  * A press takes what it was aimed at, near misses too, and the camera flies
  * to it and holds on: turns and zooms go round it until it is let go.
  */
+
+/** The space as the stage draws it: bodies, their names and the nodes they are. */
+export interface StageModel extends SpaceModel {
+  /** So many nodes; the bodies past them are appearances (05 §5). */
+  real: number;
+  /** An appearance's node as a body; any other body is its own. */
+  of: Int32Array;
+  /** The node of each body. */
+  ids: readonly string[];
+  /** The body of each node, and of each appearance by `placeKey`. */
+  body: ReadonlyMap<string, number>;
+}
+
+/** A place of the camera: a quick mark and the history keep it (09 §6.2). */
+export type Camera3d = View;
 
 export interface StageState {
   /** The chosen body; 0 — the core, the space itself; −1 — nothing. */
@@ -51,11 +65,8 @@ export interface StageState {
   kinds: ReadonlySet<number>;
   /** Only what has a deadline near or past. */
   due: boolean;
-  query: string;
-  found: readonly number[];
-  /** The place the search's list is on, and how many are listed: the last place of a cut list lists more. */
-  row: number;
-  listed: number;
+  /** What the search window finds (09 §3): it stays bright; null — no search. */
+  found: ReadonlySet<number> | null;
 }
 
 const DEG = Math.PI / 180;
@@ -72,15 +83,15 @@ const CLOSE = 190;
 const HOME_TILT = [25 * DEG, 42 * DEG] as const;
 /** A figure's place on its shelf is its own up to this near to another one's outline, CSS px. */
 const PLACE = 5;
-/** Found places listed at once. */
-const LISTED = 60;
 /** Names at once. */
 const POOL = 120;
 /** A name's tag needs this much of its slot, CSS px. */
 const TAG = 70;
+/** The way in from the canvas and back into it starts and ends this much nearer. */
+const DIVE = 0.62;
 
 /** What is told of a node by a sign before its name, as on the canvas (07 §4.5, §6.2). */
-const SIGNS = ['bang', 'check', 'pause', 'star'] as const;
+const SIGNS = ['shortcut', 'bang', 'check', 'pause', 'star'] as const;
 type Sign = (typeof SIGNS)[number];
 
 interface Tag {
@@ -101,6 +112,7 @@ interface Tag {
 /** A state is told by a sign too, not by its colour alone (07 §11.2). */
 function signsOf(state: number, flags: number): Sign[] {
   const out: Sign[] = [];
+  if (flags & FLAG.here) out.push('shortcut');
   if (state === STATE.overdue) out.push('bang');
   else if (state === STATE.closed) out.push('check');
   else if (flags & FLAG.pause) out.push('pause');
@@ -110,16 +122,13 @@ function signsOf(state: number, flags: number): Sign[] {
 
 export class SpaceStage {
   readonly view: ShelfView;
-  readonly scene: ShelfScene;
+  scene: ShelfScene;
   readonly canvas = document.createElement('canvas');
   state: StageState = {
     chosen: -1,
     kinds: new Set(),
     due: false,
-    query: '',
-    found: [],
-    row: 0,
-    listed: LISTED,
+    found: null,
   };
   private readonly surface = document.createElement('div');
   private readonly layer = document.createElement('div');
@@ -152,25 +161,28 @@ export class SpaceStage {
   /** Boxes of the Chrome over the picture: left, top, right, bottom, one after another. */
   private chrome: number[] = [];
   private atHome = true;
-  /** Opens a node; the prototype says so in a toast. */
+  /** Not shown: it keeps up with the space, but draws nothing. */
+  private hidden3d = false;
+  /** `Enter`, a double press: into the node. */
   onOpen: ((body: number) => void) | null = null;
+  /** Another body is chosen, or none. */
+  onChoose: (() => void) | null = null;
+  /** The graphics card has reset (NFR-80): the picture comes back by itself. */
+  onLost: (() => void) | null = null;
+  /** The right button, pressed and let go in place: a page point and what is there, −1 — nothing. */
+  onMenu: ((x: number, y: number, body: number) => void) | null = null;
 
   constructor(
     private readonly host: HTMLElement,
-    readonly model: LoadedModel,
-    readonly locale: Locale,
-    px: number,
+    public model: StageModel,
+    private locale: Locale,
   ) {
-    this.view = new ShelfView(
-      this.canvas,
-      {
-        bg: rgb(palette.ink850),
-        ink: rgb(palette.ink1000),
-        pick: rgb(palette.lime400),
-        hover: rgb(palette.paper),
-      },
-      px,
-    );
+    this.view = new ShelfView(this.canvas, {
+      bg: rgb(palette.ink850),
+      ink: rgb(palette.ink1000),
+      pick: rgb(palette.lime400),
+      hover: rgb(palette.paper),
+    });
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
     this.view.cam.calm = calm.matches;
     calm.addEventListener('change', () => (this.view.cam.calm = calm.matches), {
@@ -202,8 +214,15 @@ export class SpaceStage {
       this.placeNames(true);
       if (this.pointer && !this.dragging) this.point(this.pointer.x, this.pointer.y);
     };
+    this.canvas.addEventListener('webglcontextlost', () => this.onLost?.(), {
+      signal: this.abort.signal,
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => this.view.redraw(), {
+      signal: this.abort.signal,
+    });
     this.fit();
     this.resizer = new ResizeObserver(() => {
+      if (this.hidden3d) return;
       this.fit();
       if (this.atHome) this.home(0);
       this.view.frame();
@@ -243,7 +262,97 @@ export class SpaceStage {
   }
 
   name(b: number): string {
-    return this.model.names[b] || this.model.label;
+    return this.model.names[b] || t(this.locale, 'note.untitled');
+  }
+
+  setLocale(locale: Locale): void {
+    if (locale === this.locale) return;
+    this.locale = locale;
+    this.surface.setAttribute('aria-label', t(locale, 'view3d.canvas'));
+    this.view.invalidate();
+  }
+
+  /** Is anything on its way: a flight, a turn that rolls on. */
+  get moving(): boolean {
+    return this.view.cam.moving || !this.view.known;
+  }
+
+  /** What the pointer means now, −1 — nothing. */
+  get aimed(): number {
+    return this.aim;
+  }
+
+  /** Has the picture the keys: `Tab` makes a node only then, elsewhere it goes on. */
+  get focused(): boolean {
+    return document.activeElement === this.surface;
+  }
+
+  /** Where the keys go to from the other areas of the screen (06 §1.1). */
+  get keys(): HTMLElement {
+    return this.surface;
+  }
+
+  /** On the canvas side nothing is drawn; shown again it is as large as its place now. */
+  setHidden(hidden: boolean): void {
+    this.hidden3d = hidden;
+    this.view.asleep = hidden;
+    if (hidden) {
+      this.drive(0, 0);
+      this.view.cam.interrupt();
+      return;
+    }
+    this.fit();
+    this.measureFont();
+  }
+
+  /**
+   * The space as it is now, after a step here or anyone else's. A place is
+   * a function of the tree (08 §3), so what is chosen, found and looked at is
+   * found again by its node; the camera goes with the bookcase it holds.
+   */
+  setModel(model: StageModel): void {
+    const was = { model: this.model, scene: this.scene };
+    const now = (b: number) => {
+      const id = was.model.ids[b];
+      if (id === undefined) return -1;
+      // An appearance is found where it was, else where its node is.
+      const net = b < was.model.real ? undefined : was.model.ids[was.model.x.primaryNet[b] ?? 0];
+      const there = net === undefined ? undefined : model.body.get(`${id}@${net}`);
+      return there ?? model.body.get(id) ?? -1;
+    };
+    const chosen = now(this.state.chosen);
+    const { cam } = this.view;
+    // The bookcase looked at: the held one, or the one what is chosen stands in.
+    const held = cam.hold
+      ? was.scene.shelves.towers.find((w) => w.x === cam.hold?.x && w.z === cam.hold.z)
+      : undefined;
+    this.model = model;
+    this.scene = shelfScene(model);
+    this.view.setScene(this.scene);
+    this.low.clear();
+    this.hidden.clear();
+    for (const el of this.tags.values()) {
+      el.hidden = true;
+      this.free.push(el);
+    }
+    this.tags.clear();
+    this.aim = -1;
+    const found = this.state.found && new Set([...this.state.found].map(now).filter((b) => b >= 0));
+    this.set({ chosen, found });
+    this.surface.classList.toggle('has-choice', chosen >= 0);
+    this.relink();
+    this.relight();
+    if (this.atHome) this.home(0);
+    else {
+      this.fitHome();
+      const top = held && now(held.top);
+      const w = top !== undefined && top >= 0 ? towerOf(this.scene, top) : undefined;
+      if (held && w) {
+        cam.shift(w.x - held.x, w.z - held.z);
+        cam.hold = this.holdOf(w.top);
+      } else cam.hold = null;
+    }
+    this.marks();
   }
 
   /** From the space down to the body, itself included. */
@@ -257,7 +366,15 @@ export class SpaceStage {
   // The camera.
 
   home(ms?: number): void {
-    const { cam } = this.view;
+    const v = this.fitHome();
+    this.view.cam.hold = null;
+    this.atHome = true;
+    this.view.cam.fly(v, ms);
+    this.view.invalidate();
+  }
+
+  /** From where the whole space is seen. */
+  private fitHome(): View {
     const pts: number[] = [];
     for (const w of this.scene.shelves.towers) {
       for (const [cx, cz] of CORNERS) {
@@ -273,10 +390,56 @@ export class SpaceStage {
       this.host.clientHeight,
       { top: 56, right: 28, bottom: 52, left: 28 },
     );
-    cam.home = v;
+    this.view.cam.home = v;
+    return v;
+  }
+
+  /**
+   * In from the canvas (08 §7): the picture starts close to body `b`'s place
+   * — the core for the whole space — and draws back from it.
+   */
+  arrive(b: number): void {
+    if (b > 0) {
+      this.choose(b, false);
+      this.dive(this.lookAt(b));
+      this.approach(b);
+      return;
+    }
+    this.release();
+    const v = this.fitHome();
+    this.dive({ ...v });
+    this.home();
+  }
+
+  /** Back into the canvas: closer to where `b` stands. */
+  depart(b: number): void {
+    const v = b > 0 ? this.lookAt(b) : this.fitHome();
+    if (!v || this.view.cam.calm) return;
+    this.view.cam.hold = null;
+    this.view.cam.fly({ ...v, dist: (v.dist ?? this.view.cam.goal.dist) * DIVE });
+    this.view.invalidate();
+  }
+
+  private dive(v: Partial<View> | null): void {
+    const { cam } = this.view;
+    if (!v || cam.calm) return;
     cam.hold = null;
-    this.atHome = true;
-    cam.fly(v, ms);
+    cam.fly({ ...v, dist: (v.dist ?? cam.goal.dist) * DIVE }, 0);
+  }
+
+  /** The camera as it is going to stand: a quick mark keeps it. */
+  camera(): Camera3d {
+    return { ...this.view.cam.goal };
+  }
+
+  /** Back to a kept place, what is chosen as it is. */
+  flyBack(v: Camera3d): void {
+    const { cam } = this.view;
+    const b = this.state.chosen;
+    const w = b < 0 ? undefined : towerOf(this.scene, b);
+    cam.hold = w && Math.hypot(w.x - v.x, w.z - v.z) < 0.01 ? this.holdOf(b) : null;
+    this.atHome = false;
+    cam.fly(v);
     this.view.invalidate();
   }
 
@@ -441,12 +604,38 @@ export class SpaceStage {
       this.set({ chosen: b });
       // What is chosen is outlined: a frame round the whole picture would be a second one.
       this.surface.classList.toggle('has-choice', b >= 0);
-      this.links = b >= 0 ? linksOf(this.scene, b) : [];
-      this.wired = b > 0 ? linksOf(this.scene, b, Infinity, false) : this.links;
+      this.relink();
       this.relight();
+      this.onChoose?.();
     }
     if (fly && b >= 0) this.approach(b);
     this.marks();
+  }
+
+  private relink(): void {
+    const at = this.state.chosen;
+    const b = this.real(at);
+    // An appearance's wires are its node's, drawn from where it was chosen.
+    const from = (list: Link[]) =>
+      b === at
+        ? list
+        : list.map((l) => ({
+            ...l,
+            from: l.from === b ? at : l.from,
+            to: l.to === b ? at : l.to,
+          }));
+    this.links = b >= 0 ? from(linksOf(this.scene, b)) : [];
+    this.wired = b > 0 ? from(linksOf(this.scene, b, Infinity, false)) : this.links;
+  }
+
+  /** The node a body is, as a body: an appearance's is elsewhere. */
+  real(b: number): number {
+    return this.model.of[b] ?? b;
+  }
+
+  /** What kind of node it is: an appearance of a folder is a folder. */
+  kindOf(b: number): number {
+    return this.model.x.kind[this.real(b)] ?? 1;
   }
 
   /** Lets go: the picture stays where it is. */
@@ -553,64 +742,11 @@ export class SpaceStage {
     this.relight();
   }
 
-  search(query: string): void {
-    this.keysAct();
-    this.set({ query, found: this.find(query), row: 0, listed: LISTED });
+  /** What the search window finds, as it is typed (08 §6.1): the rest steps back; null — the window is gone. */
+  light(found: ReadonlySet<number> | null): void {
+    if (found) this.keysAct();
+    this.set({ found });
     this.relight();
-    this.preview();
-  }
-
-  /** Round the list, as the app's search goes; its last place lists more when there is more. */
-  setRow(row: number): void {
-    const { found, listed } = this.state;
-    const n = Math.min(found.length, listed) + (found.length > listed ? 1 : 0);
-    if (!n) return;
-    this.keysAct();
-    this.set({ row: ((row % n) + n) % n });
-    this.preview();
-  }
-
-  /** The next ones: the place stays, now it is the first of them. */
-  listMore(): void {
-    this.set({ row: this.state.listed, listed: this.state.listed + LISTED });
-    this.preview();
-  }
-
-  /** The corners show where the list's place is: the figure itself, or its bookcase from afar. */
-  private preview(): void {
-    const { found, row, query, listed } = this.state;
-    const b = query.trim() && row < listed ? found[row] : undefined;
-    if (b === undefined) this.aim = -1;
-    else {
-      const p = this.scene.shelves.pos;
-      const near =
-        this.view.scaleAt(p[b * 3] as number, p[b * 3 + 1] as number, p[b * 3 + 2] as number) *
-          0.52 >=
-        PRESS;
-      this.aim = near ? b : (towerOf(this.scene, b)?.top ?? b);
-    }
-    this.marks();
-  }
-
-  /** Every word of the query is somewhere in the name; names that begin with it first. */
-  private find(query: string): number[] {
-    const words = fold(query).split(/\s+/).filter(Boolean);
-    if (!words.length) return [];
-    const hits: [number, number][] = [];
-    for (let b = 1; b < this.model.x.count; b++) {
-      const name = fold(this.name(b));
-      let rank = 0;
-      for (const w of words) {
-        const i = name.indexOf(w);
-        if (i < 0) {
-          rank = -1;
-          break;
-        }
-        rank += i === 0 ? 0 : /[\s,.«(:-]/.test(name[i - 1] ?? '') ? 1 : 3;
-      }
-      if (rank >= 0) hits.push([rank * 1000 + name.length, b]);
-    }
-    return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, b]) => b);
   }
 
   due(b: number): boolean {
@@ -631,8 +767,8 @@ export class SpaceStage {
 
   private relight(): void {
     const { x } = this.model;
-    const { chosen, kinds, due, query, found } = this.state;
-    const asked = query.trim() !== '' || kinds.size > 0 || due;
+    const { chosen, kinds, due, found } = this.state;
+    const asked = found !== null || kinds.size > 0 || due;
     if (!asked && chosen < 0) {
       this.view.setLit(null);
       this.lit = null;
@@ -642,11 +778,10 @@ export class SpaceStage {
     }
     const lit = new Uint8Array(x.count);
     if (asked) {
-      const hit = query.trim() ? new Set(found) : null;
       for (let b = 1; b < x.count; b++) {
         const on =
-          (!hit || hit.has(b)) &&
-          (!(kinds.size || due) || kinds.has(x.kind[b] ?? 1) || (due && this.due(b)));
+          (!found || found.has(this.real(b))) &&
+          (!(kinds.size || due) || kinds.has(this.kindOf(b)) || (due && this.due(b)));
         if (on) lit[b] = 255;
       }
       // Shelves of what is found stay seen, the others fade more.
@@ -795,7 +930,15 @@ export class SpaceStage {
     const el = this.surface;
     const { cam } = this.view;
     const fingers = new Map<number, [number, number]>();
-    let press: { x: number; y: number; body: number; pan: boolean; moved: boolean } | null = null;
+    let press: {
+      x: number;
+      y: number;
+      body: number;
+      pan: boolean;
+      /** The right button: in place it is a menu, moved it walks. */
+      menu: boolean;
+      moved: boolean;
+    } | null = null;
     let last = { x: 0, y: 0, t: 0, v: 0 };
     /** The press before: a double one opens what the first took, though the picture has moved since. */
     let before = { t: 0, x: 0, y: 0, body: -1 };
@@ -821,7 +964,14 @@ export class SpaceStage {
         fingers.set(e.pointerId, [e.clientX, e.clientY]);
         cam.interrupt();
         const pan = e.button !== 0 || e.shiftKey;
-        press = { x: e.clientX, y: e.clientY, body: named(e), pan, moved: fingers.size > 1 };
+        press = {
+          x: e.clientX,
+          y: e.clientY,
+          body: named(e),
+          pan,
+          menu: e.button === 2,
+          moved: fingers.size > 1,
+        };
         last = { x: e.clientX, y: e.clientY, t: performance.now(), v: 0 };
       },
       o,
@@ -891,6 +1041,10 @@ export class SpaceStage {
       if (p.moved) {
         if (!p.pan) cam.release(performance.now() - last.t < 80 ? last.v : 0);
         this.view.invalidate();
+        return;
+      }
+      if (p.menu) {
+        this.onMenu?.(e.clientX, e.clientY, p.body >= 0 ? p.body : this.aimAt(...this.at(e)));
         return;
       }
       if (p.pan) return;
@@ -1337,9 +1491,4 @@ export class SpaceStage {
     this.view.destroy();
     this.surface.remove();
   }
-}
-
-/** Case and ё aside, as the search of the app (09 §2.2). */
-function fold(s: string): string {
-  return s.toLowerCase().replaceAll('ё', 'е').trim();
 }

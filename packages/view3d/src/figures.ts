@@ -1,6 +1,6 @@
 import { palette, people } from '@strata/design-tokens';
 import * as THREE from 'three';
-import { KIND } from './extract';
+import { ALIAS, KIND } from './extract';
 import { CELL } from './shelves';
 import { type Rgb, rgb } from './tone';
 
@@ -36,6 +36,8 @@ export const SHAPE_OF: Partial<Record<number, Shape>> = {
   [KIND.asset]: 'asset',
   [KIND.project]: 'project',
   [KIND.task]: 'task',
+  [ALIAS[KIND.network]]: 'network',
+  [ALIAS[KIND.project]]: 'project',
 };
 
 /** A figure's box, for the frame round it: half its width, its height, half its depth. */

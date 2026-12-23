@@ -67,7 +67,6 @@ import {
 import { noteText } from '@strata/editor';
 import { GeckoCompanion, type GeckoHandle, type GeckoNode, type GeckoRope } from '@strata/gecko';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
-import { type Quality, qualityOf } from '@strata/view3d/map';
 import type { LoroDoc } from 'loro-crdt';
 import {
   type CSSProperties,
@@ -91,14 +90,6 @@ import { iconSrc, nodeIcon, nodeIconFile, nodeIconImages } from '../icons/Icon';
 import { loadSizes, type Prefs, reading, saveSizes } from '../prefs';
 import { BoardWindow } from '../proto/BoardWindow';
 import { Layouter } from '../proto/layouter';
-import {
-  Map3D,
-  type MapAction,
-  type MapNav,
-  type MapState,
-  mapQuality,
-  setMapQuality,
-} from '../proto/map3d';
 import { NameInput } from '../proto/NameInput';
 import { NoteWindow } from '../proto/NoteWindow';
 import { useReadable } from '../readable';
@@ -285,7 +276,7 @@ interface MapTarget {
 }
 
 /** The star map's steps that this screen writes through the core (08 §6). */
-type MapCalls = Pick<MapNav, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'open'>;
+type MapCalls = Pick<Nav3d, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'open'>;
 
 const TOAST_MS = 6_000;
 const TOAST_UNDO_MS = 10_000;
@@ -529,7 +520,7 @@ export function WorkspaceScreen(props: {
   const graph = usePaneField(panes, 'graph');
   const sync = usePaneField(panes, 'sync');
   const docs = useRef<CoreDocs | null>(null);
-  const map3d = useRef<Map3D | null>(null);
+  const space3d = useRef<Space3D | null>(null);
   const layouter = useRef<Layouter | null>(null);
   const netRef = usePaneField(panes, 'net');
   /** The open workspace; a tab switch changes it under the same canvas. */
@@ -629,8 +620,8 @@ export function WorkspaceScreen(props: {
   const [mapCtx, setMapCtx] = useState<{ x: number; y: number; id: string | null } | null>(null);
   /** The cluster in focus on the star map: its path and the quick marks show under it. */
   const [mapFocus, setMapFocus] = useState<string | null>(null);
-  /** The quality of the star map chosen by hand, or `auto` (08 §8.4). */
-  const [quality, setQuality] = useState<Quality | 'auto'>(() => mapQuality().manual ?? 'auto');
+  /** What is chosen in 3D: «Ноды» shows it, as what is chosen on the canvas. */
+  const [mapChosen, setMapChosen] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** Nodes cut or copied (06 §12.1); a cut one is half seen in its network until the paste. */
   const clipRef = useRef<Clip | null>(null);
@@ -779,7 +770,7 @@ export function WorkspaceScreen(props: {
   const [placesFocus, setPlacesFocus] = useState<string | null>(null);
   const [boardFocus, setBoardFocus] = useState(false);
   const [viewerFocus, setViewerFocus] = useState(false);
-  const [view3d, setView3d] = useState<MapState>('2d');
+  const [view3d, setView3d] = useState<ViewState>('2d');
   /** The report of the import that made this workspace (13 §3.6, S1 step 7). */
   const [importReport, setImportReport] = useState<ImportReport | null>(
     () => freshReport(opened.workspace.id) ?? null,
@@ -938,7 +929,7 @@ export function WorkspaceScreen(props: {
   const pending = useRef<NavEntry | null>(null);
   /** A place on the map to fly to once the map is shown. */
   const pending3d = useRef<NavEntry | null>(null);
-  const view3dRef = useRef<MapState>('2d');
+  const view3dRef = useRef<ViewState>('2d');
   /** The minimap (06 §10.3): open or closed for every network of the session. */
   const [minimap, setMinimap] = useState(false);
   const minimapRef = useRef(false);
@@ -1417,7 +1408,14 @@ export function WorkspaceScreen(props: {
      * The star map works in the whole space from the core (08 §6, §10): its
      * steps are the core's; a network it bridges into loads under it first.
      */
-    const mapNav: MapNav = {
+    const mapNav: Nav3d = {
+      locale: () => localeRef.current,
+      selected: () => {
+        const chosen = panes.current.first.editor?.selected ?? [];
+        const [id] = chosen;
+        // A ghost is nowhere but on its canvas (05 §8.5).
+        return chosen.length === 1 && id && !graph.current?.nodes.get(id)?.ghostOf ? id : null;
+      },
       space: async () => {
         await sync.current?.settled();
         const [items, wires] = await Promise.all([core.tree(), core.wires()]);
@@ -1426,7 +1424,8 @@ export function WorkspaceScreen(props: {
       network: () => netRef.current,
       change: () => {
         for (const fn of mapChanged.current) fn();
-        setMapFocus(map3d.current?.focusId() ?? null);
+        setMapFocus(space3d.current?.focusId() ?? null);
+        setMapChosen(space3d.current?.selectedId() ?? null);
       },
       load: async (net, node, camera) => {
         keepMap.current = true;
@@ -1447,15 +1446,6 @@ export function WorkspaceScreen(props: {
         }
       },
       leave: () => leaveRef.current(),
-      get workspace() {
-        return openedRef.current.workspace.id;
-      },
-      words: () => ({ locale: localeRef.current, date: reading(prefsRef.current).date }),
-      person: (id) => peopleRef.current.find((p) => p.id === id)?.name,
-      details: async (id) => {
-        await sync.current?.settled();
-        return core.node(id);
-      },
       open: (id, at) => mapCalls.current?.open(id, at) ?? false,
       create: (at) => mapCalls.current?.create(at),
       flag: (ids, flag) => mapCalls.current?.flag(ids, flag),
@@ -1463,8 +1453,6 @@ export function WorkspaceScreen(props: {
       menu: (x, y, id) => mapCalls.current?.menu(x, y, id),
       undo: (redo) => mapCalls.current?.undo(redo),
       toast: (key) => toast(key),
-      offer: (key, label, run) => toast(key, undefined, false, { label, run }),
-      measure: !new URLSearchParams(window.location.search).has('plain'),
     };
 
     /** Where the screen is: the view, the network or cluster, the camera, the selection. */
@@ -1473,14 +1461,18 @@ export function WorkspaceScreen(props: {
       const three = view3dRef.current !== '2d';
       const selection = editor.current?.selected ?? [];
       // A 3D place keeps its camera too: a quick mark flies back to it (09 §6.2).
-      const camera3d = three ? map3d.current?.cameraNow() : null;
+      const camera3d = three ? space3d.current?.cameraNow() : null;
       return {
         mode: three ? '3d' : '2d',
-        net: three ? (map3d.current?.focusId() ?? netRef.current) : netRef.current,
+        net: three ? (space3d.current?.focusId() ?? netRef.current) : netRef.current,
         ...(three ? {} : { way: [...entryRef.current] }),
         ...(v && !three ? { camera: { x: v.camera.x, y: v.camera.y, zoom: v.camera.zoom } } : {}),
         ...(camera3d ? { camera3d } : {}),
-        ...(selection.length > 0 && !three ? { selection } : {}),
+        ...(three
+          ? { selection: [space3d.current?.selectedId() ?? []].flat() }
+          : selection.length > 0
+            ? { selection }
+            : {}),
         at: Date.now(),
       };
     };
@@ -1510,7 +1502,7 @@ export function WorkspaceScreen(props: {
           if (now === '3d') {
             const { camera: _, ...rest } = e;
             pending.current = rest;
-            map3d.current?.leaveTo(e.net, e.camera);
+            space3d.current?.leaveTo(e.net, e.camera);
             return;
           }
           if (now === '2d') await place(e);
@@ -1519,13 +1511,13 @@ export function WorkspaceScreen(props: {
         // A place on the map: from the map, a flight to its camera; from the
         // canvas, the bridge first (09 §6.2).
         if (now === '3d') {
-          map3d.current?.goPlace(e.net, e.camera3d);
+          space3d.current?.goPlace(e.net, e.camera3d, e.selection?.[0]);
           return;
         }
         if (now !== '2d') return;
         if (e.net !== netRef.current) await loadRef.current(e.net);
         pending3d.current = e;
-        map3d.current?.toggle();
+        space3d.current?.toggle();
       } finally {
         walking.current = false;
       }
@@ -1629,12 +1621,10 @@ export function WorkspaceScreen(props: {
       // stay through a dive (06 §2.2).
       p.editor?.destroy();
       p.sync?.destroy();
-      // The star map is the first canvas's (ADR-0015). It asked for this
-      // network (08 §7.2): it stays and lands here; any other load ends it.
+      // The 3D view is the first canvas's (ADR-0015). It stays over a network
+      // it asked for (08 §7) and over the same one read again — a step of
+      // someone else's, an import; another network opened on the canvas ends it.
       const first = p === panes.current.first;
-      const keep =
-        first && keepMap.current && map3d.current !== null && map3d.current.state !== '2d';
-      if (first && !keep) map3d.current?.destroy();
       const g = graphOf(
         nv,
         (k) => v.iconFor(k),
@@ -1699,14 +1689,8 @@ export function WorkspaceScreen(props: {
         docs.current ? docs.current.flush() : Promise.resolve(),
       );
       if (first) {
-        if (keep && map3d.current) {
-          map3d.current.adopt(g);
-        } else {
-          map3d.current = new Map3D(hostEl, v, g, setView3d, mapNav);
-          // A network loads onto the canvas: the screen is in 2D with the new map,
-          // even when the old one was open (another tab under the star map).
-          if (!quiet) setView3d('2d');
-        }
+        space3d.current ??= new Space3D(hostEl, v, setView3d, mapNav);
+        if (!keepMap.current && id !== was) space3d.current.close();
       }
       p.net = id;
       // The way one came (05 §9.3): given, kept while one stays, else the canonical path.
@@ -2427,7 +2411,7 @@ export function WorkspaceScreen(props: {
                 : null;
             return { active: ps.active, first: of(ps.first), second: of(ps.second) };
           },
-          map: () => map3d.current,
+          map: () => space3d.current,
           settled: async () => {
             await busy.current;
             await docs.current?.flush();
@@ -2450,8 +2434,8 @@ export function WorkspaceScreen(props: {
       window.removeEventListener('pagehide', leave);
       void docs.current?.flush().finally(() => docs.current?.destroy());
       for (const r of resolvers.current.values()) r.dispose();
-      map3d.current?.destroy();
-      map3d.current = null;
+      space3d.current?.destroy();
+      space3d.current = null;
       layouter.current?.destroy();
       layouter.current = null;
       if (besideTimer) clearTimeout(besideTimer);
@@ -2605,7 +2589,12 @@ export function WorkspaceScreen(props: {
     if (searching && now) searchClient().set('net', netItems(now.nodes.values(), netRef.current));
   }, [searching]);
 
-  const focusCanvas = useCallback(() => viewRef.current?.canvas.focus(), []);
+  /** The keys go to the picture: the canvas, or the space in 3D over it. */
+  const focusCanvas = useCallback(() => {
+    const three = view3dRef.current === '3d' ? space3d.current?.stage : null;
+    if (three) three.focus();
+    else viewRef.current?.canvas.focus();
+  }, []);
 
   /**
    * Canvas `which` becomes the active one (ADR-0015): the keys, the Chrome
@@ -2630,7 +2619,7 @@ export function WorkspaceScreen(props: {
   /** `M` and the bar's «2D | 3D»: the star map, one canvas first (ADR-0015). */
   toMapRef.current = () => {
     if (panes.current.second) closeSplit();
-    map3d.current?.toggle();
+    space3d.current?.toggle();
   };
 
   /** One canvas again (ADR-0015): the second goes, its place kept for `Ctrl+\`. */
@@ -2717,10 +2706,10 @@ export function WorkspaceScreen(props: {
       }
       if (typing || name || mapCtx || removal) return;
       if (e.code === 'KeyM' && !mod && !e.altKey) {
-        map3d.current?.toggle();
+        space3d.current?.toggle();
         return;
       }
-      if (map3d.current?.key(e)) e.preventDefault();
+      if (space3d.current?.key(e)) e.preventDefault();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -2827,7 +2816,7 @@ export function WorkspaceScreen(props: {
     const e3 = pending3d.current;
     if (view3d === '3d' && e3) {
       pending3d.current = null;
-      map3d.current?.goPlace(e3.net, e3.camera3d);
+      space3d.current?.goPlace(e3.net, e3.camera3d, e3.selection?.[0]);
     }
     const e = pending.current;
     if (view3d !== '2d' || !e) return;
@@ -4262,7 +4251,7 @@ export function WorkspaceScreen(props: {
       const screen = host.current?.closest('.workspace');
       if (!screen) return;
       const to = nextArea(
-        areasOf(screen, viewRef.current?.canvas ?? null),
+        areasOf(screen, pictureNow()),
         document.activeElement,
         e.shiftKey,
       );
@@ -4313,7 +4302,7 @@ export function WorkspaceScreen(props: {
     const visit = () => visited(openedRef.current.workspace.id, id);
     if (view3dRef.current === '3d') {
       visit();
-      map3d.current?.flyTo(id);
+      space3d.current?.flyTo(id);
       return;
     }
     leaveRef.current();
@@ -4539,7 +4528,7 @@ export function WorkspaceScreen(props: {
    * a new star by its source — and the canvas its network before 2D; a
    * network gone with the step leaves the root on the canvas.
    */
-  const afterMapStep = async (born?: { id: string; from: string | null }) => {
+  const afterMapStep = async () => {
     canvasStale.current = true;
     const items = await core.tree();
     setTree(items);
@@ -4552,7 +4541,7 @@ export function WorkspaceScreen(props: {
         keepMap.current = false;
       }
     }
-    await map3d.current?.refresh(born);
+    await space3d.current?.refresh();
   };
 
   /** A star's node out of the canvas's network: «Убрать отсюда» or «Удалить везде» (08 §6.7). */
@@ -4646,8 +4635,8 @@ export function WorkspaceScreen(props: {
       });
       graph.current?.clearHistory();
       setHistory(r.history);
-      await afterMapStep({ id: r.id, from: m.from });
-      map3d.current?.selectId(r.id);
+      await afterMapStep();
+      space3d.current?.selectId(r.id);
       return;
     }
     if (c.t === 'existing') {
@@ -4666,7 +4655,7 @@ export function WorkspaceScreen(props: {
         await coreStep(wires, 'proto.change.connect', { name });
       }
       await afterMapStep();
-      map3d.current?.selectId(c.id);
+      space3d.current?.selectId(c.id);
       return;
     }
     if (c.t !== 'create') return;
@@ -4680,10 +4669,10 @@ export function WorkspaceScreen(props: {
       'proto.change.create',
       { name: c.name },
     );
-    await afterMapStep({ id, from: m.from });
-    map3d.current?.selectId(id);
+    await afterMapStep();
+    space3d.current?.selectId(id);
     // A kind without a name: its name is typed under its star, as on the canvas (06 §5.2).
-    const s = c.rename ? map3d.current?.screenOf(id) : null;
+    const s = c.rename ? space3d.current?.screenOf(id) : null;
     if (s) {
       const pt = screenPoint({ x: s.x, y: s.y + 24 });
       setName({ id, sx: pt.x, sy: pt.y, name: '', map: m });
@@ -4697,17 +4686,6 @@ export function WorkspaceScreen(props: {
     graph.current?.clearHistory();
     setHistory(h);
     await afterMapStep();
-  };
-
-  /** The quality of the star map by hand, or back to the frames (08 §8.4). */
-  const chooseQuality = (q: Quality | 'auto') => {
-    setMapQuality(q === 'auto' ? null : q);
-    setQuality(q);
-    const now = q === 'auto' ? qualityOf(mapQuality()) : q;
-    const map = map3d.current;
-    map?.applyQuality(now);
-    // Off while it is shown: back to the canvas (08 §8.4).
-    if (now === 'off' && map?.state === '3d') map.toggle();
   };
 
   mapChooseRef.current = (choice, m) => void mapChoose(choice, m).catch(failed);
@@ -4755,7 +4733,7 @@ export function WorkspaceScreen(props: {
 
   /** The right button's menu on the star map (08 §5.4): a star's steps, or the map's. */
   const mapCtxItems = (id: string | null): MenuEntry[] => {
-    const map = map3d.current;
+    const map = space3d.current;
     if (!map) return [];
     if (id === null) {
       return [
@@ -4763,28 +4741,18 @@ export function WorkspaceScreen(props: {
           ? []
           : [{ label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => map.act('create') }]),
         { label: t(locale, 'ctx.showAll'), hint: 'H', onSelect: () => map.act('overview') },
-        { label: t(locale, 'map.relayout'), onSelect: () => map.act('relayout') },
-        ...(['auto', 'high', 'medium', 'economy'] as const).map(
-          (q, i): MenuEntry => ({
-            label: t(locale, `map.quality.${q}` as const),
-            radio: true,
-            checked: quality === q,
-            separated: i === 0,
-            onSelect: () => chooseQuality(q),
-          }),
-        ),
       ];
     }
     const item = tree.find((i) => i.id === id);
     if (!item) return [];
     const flags = item.flags ?? [];
-    const flag = (f: Flag, hint: string, separated = false): MenuEntry => ({
+    const flag = (f: Flag, hint?: string, separated = false): MenuEntry => ({
       label: t(locale, `flag.${f}` as MessageKey),
-      hint,
+      ...(hint ? { hint } : {}),
       separated,
       title: t(locale, `flag.${f}.what` as MessageKey),
       checked: flags.includes(f),
-      onSelect: () => map.act(`flag:${f}` as MapAction, id),
+      onSelect: () => map.act(`flag:${f}` as Action3d, id),
     });
     return [
       { label: t(locale, 'ctx.open'), hint: 'Enter', onSelect: () => map.act('open', id) },
@@ -4792,15 +4760,9 @@ export function WorkspaceScreen(props: {
         ? [{ label: t(locale, 'map.ctx.into'), hint: 'I', onSelect: () => map.act('into', id) }]
         : []),
       { label: t(locale, 'map.ctx.frame'), hint: 'F', onSelect: () => map.act('frame', id) },
-      { label: t(locale, 'map.ctx.card'), hint: 'Shift+I', onSelect: () => map.act('card', id) },
-      ...(onlyLooks ? [] : [flag('key', 'R', true), flag('template', 'E')]),
-      {
-        label: t(locale, 'map.ctx.pin'),
-        hint: 'B',
-        checked: map.pinnedIds().includes(id),
-        onSelect: () => map.act('pin', id),
-      },
-      ...(onlyLooks
+      // `E` turns the picture here (☑ Q-08-22): the template's flag is in this menu alone.
+      ...(onlyLooks || !item.parent ? [] : [flag('key', 'R', true), flag('template')]),
+      ...(onlyLooks || !item.parent
         ? []
         : [
             {
@@ -5195,8 +5157,8 @@ export function WorkspaceScreen(props: {
       if (row.t === 'node') {
         // The star chosen is the visit (09 §2.5).
         visited(openedRef.current.workspace.id, row.node.id);
-        if (act === 'open') map3d.current?.act('open', row.node.id);
-        else map3d.current?.flyTo(row.node.id);
+        if (act === 'open') space3d.current?.act('open', row.node.id);
+        else space3d.current?.flyTo(row.node.id);
       }
     } else if (row.t === 'all') {
       ed?.menuCancel();
@@ -5218,7 +5180,7 @@ export function WorkspaceScreen(props: {
   const lightFound = (ids: readonly string[] | null) => {
     // Dark again in both views: the one it was lit in may have gone.
     if (!ids || view3d === '2d') viewRef.current?.setLens(ids && new Set(ids));
-    if (!ids || view3d !== '2d') map3d.current?.lens(ids);
+    if (!ids || view3d !== '2d') space3d.current?.lens(ids);
   };
   const canUndo = Boolean(g?.canUndo || history.undo);
   const canRedo = Boolean(g?.canRedo || history.redo);
@@ -5243,9 +5205,7 @@ export function WorkspaceScreen(props: {
     importReport: reportOf(opened.workspace.id)
       ? () => setImportReport(reportOf(opened.workspace.id) ?? null)
       : undefined,
-    mapAct: (action) => map3d.current?.act(action),
-    quality,
-    setQuality: chooseQuality,
+    mapAct: (action) => space3d.current?.act(action),
     help: () => setHelp(true),
     history: () => setJournal(true),
     trash: trash?.length ?? 0,
@@ -5254,7 +5214,7 @@ export function WorkspaceScreen(props: {
     nextArea: () => {
       const screen = host.current?.closest('.workspace');
       const to = screen
-        ? nextArea(areasOf(screen, viewRef.current?.canvas ?? null), document.activeElement, false)
+        ? nextArea(areasOf(screen, pictureNow()), document.activeElement, false)
         : null;
       to?.target.focus();
     },
@@ -5438,8 +5398,8 @@ export function WorkspaceScreen(props: {
           locale={locale}
           edge={panelEdge('layers')}
           items={tree}
-          current={net.net}
-          selected={new Set(ed?.selection ?? [])}
+          current={view3d === '3d' ? (mapFocus ?? net.net) : net.net}
+          selected={new Set(view3d === '3d' ? (mapChosen ? [mapChosen] : []) : (ed?.selection ?? []))}
           trash={trash ?? []}
           onSelect={(id) => void selectLayer(id)}
           onOpen={(id, as) => void selectLayer(id, as)}
@@ -5491,7 +5451,7 @@ export function WorkspaceScreen(props: {
             const id = way.at(-1);
             if (!id) return;
             leaveRef.current();
-            if (view3d === '3d') map3d.current?.goPlace(id);
+            if (view3d === '3d') space3d.current?.goPlace(id);
             else void loadRef.current(id, way);
           }}
           resolve={resolvePath}
@@ -5516,7 +5476,8 @@ export function WorkspaceScreen(props: {
           hint={t(locale, 'gecko.hint')}
         />
       </div>
-      {details && actions ? (
+      {/* In 3D the card of what is chosen there stands in the panel's place. */}
+      {details && actions && view3d !== '3d' ? (
         <Inspector
           // Siblings keyed by a node's id alone would collide: the panel and
           // the window of one node are both here.
@@ -5570,6 +5531,20 @@ export function WorkspaceScreen(props: {
         >
           <span>{t(locale, gestureHint)}</span>
         </div>
+      ) : null}
+      {view3d !== '2d' && space3d.current ? (
+        <Space3dChrome
+          view={space3d.current}
+          locale={locale}
+          date={reading(props.prefs).date}
+          itemOf={(id) => treeById.get(id)}
+          person={(id) => people.find((p) => p.id === id)?.name}
+          details={(id) => core.node(id)}
+          about={async (item) => {
+            const doc = item.kind === 'board' ? null : await docs.current?.doc(item.id);
+            return doc ? aboutOf(item.kind, doc) : null;
+          }}
+        />
       ) : null}
       {mapCtx && view3d === '3d' ? (
         <ContextMenu

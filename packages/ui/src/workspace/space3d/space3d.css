@@ -1,13 +1,19 @@
-/* Spike S12: «Стан», the space in 3D (`?proto&view3d=`), outside the product.
-   The canvas is the scene's low-res target scaled by whole pixels (S12 §2);
+/* The space in 3D, «Стан» (08, ADR-0020), over the canvas it came from.
+   The picture is drawn in units and scaled by whole pixels (07 §2.3);
    the Chrome over it is the app's own (07 §8): frames and bevels in units,
    one-line values, no explaining lines. */
 
 .v3 {
-  position: fixed;
+  position: absolute;
   inset: 0;
+  z-index: 1;
+  container: space3d / inline-size;
   overflow: hidden;
   background: var(--st-color-bg);
+}
+
+.v3[hidden] {
+  display: none;
 }
 
 .v3-surface {
@@ -189,61 +195,6 @@
   }
 }
 
-/* The path: from the space down to what is chosen. */
-.v3-path {
-  position: absolute;
-  z-index: 5;
-  top: calc(8 * var(--u));
-  left: calc(8 * var(--u));
-  display: flex;
-  max-width: calc(100% - 44ch - 32 * var(--u));
-  background: var(--st-color-surface);
-  border: var(--u) solid var(--st-color-frame);
-  box-shadow: var(--st-shadow-window);
-}
-
-.v3-path button {
-  display: flex;
-  align-items: center;
-  gap: calc(4 * var(--u));
-  min-width: 6ch;
-  min-height: calc(24 * var(--u));
-  padding: 0 calc(6 * var(--u));
-  overflow: hidden;
-  background: none;
-  border: 0;
-  box-shadow: none;
-  color: var(--st-color-text-muted);
-}
-
-.v3-path button:first-child {
-  flex: none;
-}
-
-.v3-path button > span:last-child {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.v3-path button:hover,
-.v3-path button[aria-current] {
-  color: var(--st-color-text);
-}
-
-.v3-path button:hover {
-  background: var(--st-color-surface-raised);
-}
-
-.v3-path button:active {
-  background: var(--st-color-surface-sunken);
-}
-
-.v3-path button:focus-visible {
-  outline-offset: calc(-2 * var(--u));
-}
-
-/* The right column: the search, what is found or chosen, the camera's buttons. */
 .v3-side {
   position: absolute;
   z-index: 5;
@@ -259,37 +210,6 @@
 
 .v3-side > * {
   pointer-events: auto;
-}
-
-.v3-find {
-  display: flex;
-  flex: none;
-  align-items: center;
-  padding: calc(2 * var(--u));
-  background: var(--st-color-surface);
-  border: var(--u) solid var(--st-color-frame);
-  box-shadow: var(--st-shadow-window);
-}
-
-.v3-find input {
-  flex: 1;
-  min-width: 0;
-  height: calc(24 * var(--u));
-  padding: 0 calc(6 * var(--u));
-  font: inherit;
-  color: var(--st-color-text);
-  background: var(--st-color-surface-sunken);
-  border: 0;
-  outline: none;
-  box-shadow: var(--st-bevel-sunken);
-}
-
-.v3-find input::placeholder {
-  color: var(--st-color-text-muted);
-}
-
-.v3-find:has(input:focus-visible) {
-  outline: calc(2 * var(--u)) solid var(--st-color-focus);
 }
 
 .v3 .v3-icon {
@@ -309,7 +229,6 @@
   background: var(--st-color-surface-raised);
 }
 
-.v3-found,
 .v3-card {
   display: flex;
   flex: 0 1 auto;
@@ -318,63 +237,6 @@
   background: var(--st-color-surface-raised);
   border: var(--u) solid var(--st-color-frame);
   box-shadow: var(--st-shadow-menu);
-}
-
-.v3-count {
-  flex: none;
-  margin: 0;
-  padding: calc(3 * var(--u)) calc(8 * var(--u));
-  color: var(--st-color-text-muted);
-}
-
-.v3-rows {
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.v3-rows > div {
-  display: flex;
-  align-items: center;
-  gap: calc(6 * var(--u));
-  min-height: calc(26 * var(--u));
-  padding: 0 calc(8 * var(--u));
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.v3-rows > div[aria-selected="true"] {
-  background: var(--st-color-selection-bg);
-  color: var(--st-color-selection-fg);
-}
-
-.v3-found-name {
-  flex: 0 1 auto;
-  min-width: 12ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.v3-found-path {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  color: var(--st-color-text-muted);
-}
-
-.v3-rows > div[aria-selected="true"] .v3-found-path {
-  color: inherit;
-}
-
-/* Under the names, past the icon. */
-.v3-rows > div.is-more {
-  padding-left: calc(30 * var(--u));
-  color: var(--st-color-text-muted);
-}
-
-.v3-rows > div.is-more[aria-selected="true"] {
-  color: var(--st-color-selection-fg);
 }
 
 .v3-card header {
@@ -562,7 +424,7 @@
 .v3-legend {
   position: absolute;
   z-index: 5;
-  bottom: calc(8 * var(--u));
+  top: calc(8 * var(--u));
   left: calc(8 * var(--u));
   display: flex;
   min-width: 0;
@@ -647,7 +509,7 @@
 }
 
 /* Where the row is too long, icons and counts are left; names are in the hints. */
-@media (max-width: 1240px) {
+@container space3d (max-width: 1240px) {
   .v3-legend-text {
     width: auto;
   }
@@ -657,23 +519,10 @@
   }
 }
 
-/* A narrow window: the path goes down beside the camera's buttons, the legend over both. */
-@media (max-width: 690px) {
-  .v3-path {
-    top: auto;
-    bottom: calc(8 * var(--u));
-    max-width: calc(100% - 232 * var(--u));
-  }
-
-  .v3-path:has(button + button) button:first-child > span:last-child {
-    display: none;
-  }
-
-  .v3-path button:first-child {
-    min-width: 0;
-  }
-
+/* A narrow place: the kinds go down, over the path and the camera's buttons. */
+@container space3d (max-width: 820px) {
   .v3-legend {
+    top: auto;
     bottom: calc(48 * var(--u));
     max-width: calc(100% - 16 * var(--u));
   }
@@ -682,43 +531,23 @@
     padding: 0 calc(4 * var(--u));
   }
 
-  .v3-card,
-  .v3-found {
+  .v3-card {
     margin-bottom: calc(40 * var(--u));
   }
 }
 
 /* Narrower than its counts: icons alone, the counts are in the hints. */
-@media (max-width: 440px) {
+@container space3d (max-width: 440px) {
   .v3-legend-n {
     display: none;
   }
+
+  .v3-side {
+    width: calc(100% - 16 * var(--u));
+  }
 }
 
-.v3-said,
-.v3-stats {
-  position: absolute;
-  z-index: 5;
-  left: calc(8 * var(--u));
-  margin: 0;
-  white-space: nowrap;
-  color: var(--st-color-text-muted);
-  pointer-events: none;
-}
-
-.v3-said {
-  top: calc(12 * var(--u));
-}
-
-.v3-stats {
-  top: calc(44 * var(--u));
-}
-
-.v3 .v3-toast {
-  position: absolute;
-  z-index: 6;
-  bottom: calc(52 * var(--u));
-  left: 50%;
-  width: 48ch;
-  translate: -50% 0;
+/* The screen's path keeps off the camera's buttons, as on the canvas off the gecko. */
+.workspace[data-view="3d"] .ws-path {
+  max-width: min(64ch, calc(100% - var(--layers-w) - 256 * var(--u)));
 }

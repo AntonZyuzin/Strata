@@ -5,8 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./map": "./src/map.ts",
-    "./pixel": "./src/pixel.ts"
+    "./map": "./src/map.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

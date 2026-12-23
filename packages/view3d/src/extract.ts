@@ -21,8 +21,10 @@ export const KIND = {
 export function isCluster(kind: number): boolean {
   return kind === KIND.network || kind === KIND.project;
 }
-/** A star's bits: «Ключевая», «Приостановлено» (a status since ADR-0014), «Шаблон» (05 §7). */
-export const FLAG = { key: 1, pause: 2, template: 4 } as const;
+/** An appearance of a folder or a project (05 §5): its figure alone, with no shelves of its own. */
+export const ALIAS = { [KIND.network]: 7, [KIND.project]: 8 } as const;
+/** A body's bits: «Ключевая», «Приостановлено» (a status since ADR-0014), «Шаблон» (05 §7); `here` — an appearance. */
+export const FLAG = { key: 1, pause: 2, template: 4, here: 8 } as const;
 /** 08 §8.3: 0 plain, 1 soon, 2 today, 3 overdue, 4 final status. */
 export const STATE = { plain: 0, soon: 1, today: 2, overdue: 3, closed: 4 } as const;
 

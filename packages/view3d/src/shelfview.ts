@@ -363,6 +363,7 @@ export class ShelfView {
   private scheduled = 0;
   private last = 0;
   private dead = false;
+  private sleeps = false;
   /** The id buffer as it was read, and the view it is of. */
   private ids: Uint8Array = new Uint8Array(4);
   private idsOf = -1;
@@ -520,6 +521,7 @@ export class ShelfView {
     const rows = Math.max(1, Math.ceil(towers / SINK_WIDTH));
     this.sinks = new Float32Array(rows * SINK_WIDTH);
     this.sinkGoal = new Float32Array(rows * SINK_WIDTH);
+    this.dropTables();
     this.sink.value = this.table(this.sinks, SINK_WIDTH, rows, THREE.RedFormat, THREE.FloatType);
     const n = s.model.x.count;
     const high = Math.max(1, Math.ceil(n / ROW));
@@ -542,6 +544,13 @@ export class ShelfView {
     uniform(this.composeMat, 'litTex').value = this.lit;
     this.cam.reach = { r: s.radius, y: s.height };
     this.invalidate();
+  }
+
+  /** The tables of the scene before: a space that changes makes them anew each time. */
+  private dropTables(): void {
+    for (const k of ['groupTex', 'litTex'])
+      (uniform(this.composeMat, k).value as THREE.Texture | null)?.dispose();
+    (this.sink.value as THREE.Texture | null)?.dispose();
   }
 
   private table(
@@ -821,8 +830,26 @@ export class ShelfView {
     return [...best].map(([id, d]) => ({ id, px: d / k }));
   }
 
+  /** Out of sight: nothing is drawn until it is awake again. */
+  set asleep(on: boolean) {
+    if (this.sleeps === on) return;
+    this.sleeps = on;
+    if (on && this.scheduled) {
+      cancelAnimationFrame(this.scheduled);
+      this.scheduled = 0;
+    }
+    if (!on) this.invalidate();
+  }
+
+  /** All of it anew: the graphics card has lost what it had. */
+  redraw(): void {
+    this.view++;
+    this.reading = false;
+    this.invalidate();
+  }
+
   invalidate(): void {
-    if (this.scheduled || this.dead) return;
+    if (this.scheduled || this.dead || this.sleeps) return;
     this.scheduled = requestAnimationFrame(() => {
       this.scheduled = 0;
       this.frame();
@@ -957,9 +984,7 @@ export class ShelfView {
     if (this.scheduled) cancelAnimationFrame(this.scheduled);
     this.setThreads(null);
     for (const m of this.meshes) m.geometry.dispose();
-    for (const k of ['groupTex', 'litTex'])
-      (uniform(this.composeMat, k).value as THREE.Texture | null)?.dispose();
-    (this.sink.value as THREE.Texture | null)?.dispose();
+    this.dropTables();
     this.target.dispose();
     for (const m of [
       this.figureMat,

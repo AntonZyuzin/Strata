@@ -35,6 +35,8 @@ export function roofScale(t: Tower): number {
 export function topOf(t: Tower): number {
   return t.height + (t.top === 0 ? 0 : roofScale(t) * 0.5);
 }
+/** An appearance is a step smaller than the node itself (05 §5). */
+const HERE = 0.78;
 /** A key node stands on a plinth, a step above the others: half its width, and its height. */
 const STAND = { wide: 0.29, high: 0.09, tone: rgb('#8b8b95') };
 
@@ -167,7 +169,7 @@ export function shelfScene(model: SpaceModel): ShelfScene {
     if (!t) continue;
     const roof = (shelves.floor[b] as number) < 0;
     const shape = shapeOf(x, b);
-    scale[b] = b === 0 ? coreOf(t).r : roof ? roofScale(t) : 1;
+    scale[b] = b === 0 ? coreOf(t).r : roof ? roofScale(t) : (x.flags[b] ?? 0) & FLAG.here ? HERE : 1;
     groups[b * 2] = (isCluster(x.kind[b] ?? 1) ? b : Math.max(0, x.primaryNet[b] ?? 0)) + 1;
     groups[b * 2 + 1] = t.top + 1;
     const list = lists.get(shape);

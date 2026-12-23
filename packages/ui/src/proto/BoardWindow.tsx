@@ -424,14 +424,16 @@ export function BoardWindow(props: {
             </button>
           ) : null}
           {roleText ? <span className="srv-role-note">{roleText}</span> : null}
-          <span className="srv-refusal" role="alert" title={alone.refusal?.said}>
-            {alone.refusal?.said}
-          </span>
-          {alone.refusal?.copy ? (
-            <button type="button" onClick={alone.refusal.copy}>
-              {t(locale, 'server.toast.copyMine')}
-            </button>
-          ) : null}
+          <div className="srv-refused">
+            <span className="srv-refusal" role="alert" title={alone.refusal?.said}>
+              {alone.refusal?.said}
+            </span>
+            {alone.refusal?.copy ? (
+              <button type="button" onClick={alone.refusal.copy}>
+                {t(locale, 'server.toast.copyMine')}
+              </button>
+            ) : null}
+          </div>
           {talking}
           {share}
         </header>

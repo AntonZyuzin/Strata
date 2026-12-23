@@ -235,6 +235,15 @@ test('a text being typed on a board as the role is lowered: gone from it, said s
   const said = bob.page.locator('.srv-refusal');
   await expect(said).toContainText('Последние правки не сохранены');
   await expect.poll(() => texts(bob.page)).toEqual(['Общее']);
+  // On a narrow screen it is read whole as well, and the strip’s buttons are all there.
+  await bob.page.setViewportSize({ width: 480, height: 640 });
+  const cut = () => said.evaluate((e) => e.scrollWidth > e.clientWidth);
+  await expect.poll(cut).toBe(false);
+  for (const name of ['Скопировать свой текст', 'Комментарии', 'Поделиться']) {
+    const b = await bob.page.locator('.srv-strip').getByRole('button', { name }).boundingBox();
+    expect(b && b.x >= 0 && b.x + b.width <= 480, name).toBe(true);
+  }
+  await bob.page.setViewportSize({ width: 1280, height: 720 });
   await bob.page.getByRole('button', { name: 'Скопировать свой текст' }).click();
   await expect(said).toHaveText('Скопировано: Моё');
   // A text begun and left empty is nothing lost.
@@ -311,7 +320,7 @@ test('a picture over what a server takes at once is drawn smaller; no picture is
     const at = { bubbles: true, cancelable: true, dataTransfer: files, clientX: 400, clientY: 300 };
     for (const t of ['dragenter', 'dragover', 'drop']) stage?.dispatchEvent(new DragEvent(t, at));
   });
-  await expect(ann.page.locator('.srv-refusal')).toHaveText(/^На доску это не вставить/);
+  await expect(ann.page.locator('.srv-refusal')).toHaveText(/^Не вставить/);
   await expect.poll(kinds).toEqual(['image', 'text']);
 });
 

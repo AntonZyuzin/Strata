@@ -457,13 +457,50 @@
   border-bottom: var(--u) solid var(--st-color-frame);
 }
 
-.srv-refusal {
+.srv-refused {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  min-width: 0;
+}
+
+.srv-refusal {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--st-color-attention);
+}
+
+.srv-refused button {
+  flex: none;
+}
+
+/* On a narrow screen what was refused has lines of its own, whole. */
+@media (max-width: 760px) {
+  .srv-strip:has(.srv-refusal:not(:empty)) {
+    flex-wrap: wrap;
+  }
+
+  /* The rest stays at its ends of the strip. */
+  .srv-strip > :has(+ .srv-refused) {
+    margin-right: auto;
+  }
+
+  .srv-refused:first-child + * {
+    margin-left: auto;
+  }
+
+  .srv-refused:has(.srv-refusal:not(:empty)) {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .srv-refused .srv-refusal {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
 }
 
 /* What one may here, said where the tools would be. */

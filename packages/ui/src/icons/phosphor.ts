@@ -6,6 +6,7 @@ import book from '@phosphor-icons/core/regular/book-open.svg';
 import briefcase from '@phosphor-icons/core/regular/briefcase.svg';
 import calendar from '@phosphor-icons/core/regular/calendar-blank.svg';
 import chalkboard from '@phosphor-icons/core/regular/chalkboard-simple.svg';
+import cube from '@phosphor-icons/core/regular/cube.svg';
 import download from '@phosphor-icons/core/regular/download-simple.svg';
 import file from '@phosphor-icons/core/regular/file.svg';
 import html from '@phosphor-icons/core/regular/file-html.svg';
@@ -23,7 +24,6 @@ import link from '@phosphor-icons/core/regular/link.svg';
 import list from '@phosphor-icons/core/regular/list-checks.svg';
 import music from '@phosphor-icons/core/regular/music-note.svg';
 import rename from '@phosphor-icons/core/regular/pencil-simple.svg';
-import planet from '@phosphor-icons/core/regular/planet.svg';
 import plus from '@phosphor-icons/core/regular/plus.svg';
 import sound from '@phosphor-icons/core/regular/speaker-high.svg';
 import trash from '@phosphor-icons/core/regular/trash.svg';
@@ -38,9 +38,9 @@ import type { IconFile } from './Icon';
 export const PHOSPHOR = {
   hourglass,
   board: chalkboard,
+  cube,
   'app-calendar': calendar,
   'app-sound-player': sound,
-  'app-starfield': planet,
   'app-video-player': film,
   book,
   'filetype-folder': folder,

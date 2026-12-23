@@ -2,11 +2,11 @@ import { type AssetType, assetType, type NodeAttrs, type NodeKind } from '@strat
 import type { CSSProperties } from 'react';
 import { useReadableMode } from '../readable';
 import board from './board.png';
+import cube from './cube.png';
 import hourglass from './hourglass.png';
 import { PHOSPHOR } from './phosphor';
 import calendar from './serenity/app-calendar.png';
 import sound from './serenity/app-sound-player.png';
-import starfield from './serenity/app-starfield.png';
 import video from './serenity/app-video-player.png';
 import book from './serenity/book.png';
 import folder from './serenity/filetype-folder.png';
@@ -42,12 +42,13 @@ import close from './serenity/window-close.png';
  */
 const FILES = {
   // Strata's own, drawn to match (owner, 2026-10-24: a task is an hourglass;
-  // SerenityOS's crayons stood out of the set as a board).
+  // SerenityOS's crayons stood out of the set as a board). The cube is the
+  // space in 3D: its core with the accent's belt (ADR-0020).
   hourglass,
   board,
+  cube,
   'app-calendar': calendar,
   'app-sound-player': sound,
-  'app-starfield': starfield,
   'app-video-player': video,
   book,
   'filetype-folder': folder,
@@ -98,7 +99,7 @@ const NAMED = {
   forward: 'go-forward',
   plus: 'plus',
   close: 'window-close',
-  map: 'app-starfield',
+  space3d: 'cube',
   settings: 'gear',
 } as const satisfies Record<string, IconFile>;
 
@@ -130,7 +131,7 @@ export const ASSET_ICONS: readonly IconFile[] = [
 ];
 
 /** Strata's own icons among the files. */
-const OWN: readonly IconFile[] = ['hourglass', 'board'];
+const OWN: readonly IconFile[] = ['hourglass', 'board', 'cube'];
 
 /** SerenityOS's files that ship, for «Благодарности»: all but Strata's own. */
 export const ICON_FILES = Object.keys(FILES).length - OWN.length;

@@ -342,6 +342,15 @@
   line-height: calc(20 * var(--u));
 }
 
+/* Names that are pressed: the focus's frame stands round one, and what they are is level with them. */
+.v3-card dd:has(.v3-links) {
+  overflow: visible;
+}
+
+.v3-card dt:has(+ dd .v3-links) {
+  line-height: calc(24 * var(--u));
+}
+
 .v3-inside {
   display: flex;
   flex-wrap: wrap;

@@ -161,7 +161,7 @@ export function TabBar(props: {
         />
         <span className="tabbar-gap" aria-hidden="true" />
         <IconButton
-          icon="map"
+          icon="space3d"
           className={props.undo?.map ? 'is-pressed' : undefined}
           label={t(locale, 'proto.view.hint')}
           pressed={props.undo?.map ?? false}

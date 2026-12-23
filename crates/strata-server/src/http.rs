@@ -77,6 +77,7 @@ impl From<SpaceError> for Fail {
             SpaceError::Forbidden | SpaceError::Core(CoreError::Forbidden) => StatusCode::FORBIDDEN,
             SpaceError::OthersBoards => StatusCode::CONFLICT,
             SpaceError::Core(CoreError::Refused("gone", _)) => StatusCode::NOT_FOUND,
+            SpaceError::Core(CoreError::Refused("taken", _)) => StatusCode::CONFLICT,
             SpaceError::Core(CoreError::Refused("too-large", _)) => StatusCode::PAYLOAD_TOO_LARGE,
             SpaceError::Core(CoreError::Depends(_)) => StatusCode::CONFLICT,
             SpaceError::Core(CoreError::Invalid(_) | CoreError::Refused(..)) => {
@@ -317,6 +318,9 @@ async fn server(State(app): Shared, from: From_) -> Answer<Json<Value>> {
         "guests": s.guests,
         "passwordMin": PASSWORD_MIN,
         "uploadMax": UPLOAD_MAX,
+        // A board of a device is brought here whole (05 §17); an earlier
+        // server has no word of it.
+        "boardMax": crate::space::BOARD_MAX,
         // AGPL-3.0 §13 (11 §12): the source of what runs here.
         "source": env!("CARGO_PKG_REPOSITORY"),
     })))
@@ -800,7 +804,7 @@ async fn one_space(State(app): Shared, me: Me, Path(id): Path<String>) -> Answer
     Ok(Json(space_json(&app, &space, role, None)))
 }
 
-fn may_create(app: &App, me: &Me) -> Answer<()> {
+pub fn may_create(app: &App, me: &Me) -> Answer<()> {
     if me.account.admin || app.db.settings()?.creators == Creators::All {
         return Ok(());
     }
@@ -871,7 +875,7 @@ async fn delete_space(State(app): Shared, me: Me, Path(id): Path<String>) -> Ans
 }
 
 /// A file never runs as a page here (11 §8.7), whatever is in it.
-fn file(bytes: Vec<u8>, kind: &'static str, forever: bool) -> Response {
+pub fn file(bytes: Vec<u8>, kind: &'static str, forever: bool) -> Response {
     let cache = if forever {
         "private, max-age=31536000, immutable"
     } else {

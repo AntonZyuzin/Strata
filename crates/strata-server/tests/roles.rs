@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::{Person, Server, Window};
+use axum::body::Body;
+use axum::http::Request;
+use common::{Person, Server, Window, read};
 use serde_json::{Value, json};
 
 /// What became of a request.
@@ -210,6 +212,13 @@ async fn a_role_on_a_board_is_one_on_the_board_alone() {
                 .http("GET", &format!("/boards/{board}/access"), None)
                 .await;
             assert_eq!(access, see, "{at}");
+            // To take a copy of it: whoever looks at it (05 §17 rule 6).
+            let facts = json!({ "call": "boardFacts", "id": board });
+            assert_eq!(c.call(facts).await, see, "{at}");
+            let copy = c
+                .http("GET", &format!("/boards/{board}/archive"), None)
+                .await;
+            assert_eq!(copy, see, "{at}");
             // To draw and to rename: its editors.
             let edit = match role {
                 Some("editor") => Done,
@@ -272,6 +281,58 @@ async fn a_role_on_a_board_is_one_on_the_board_alone() {
     let mut w = c.ann.window(&c.s, &c.space).await;
     let drawn = w.drawn(board).await.expect("hers");
     assert_eq!(drawn.len(), 1 + SPACE.len(), "{drawn:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_is_brought_by_who_may_make_one_there() {
+    // 05 §17 rule 5: an editor of the workspace, whatever they are on the
+    // boards that are in it.
+    let c = Scene::new().await;
+    let mut device = strata_core::Workspace::create(strata_core::MemoryStore::default(), "Свои")
+        .expect("a workspace");
+    let (id, net) = (strata_model::NodeId::new().to_text(), device.root());
+    let make = strata_core::Op::CreateNode {
+        id: Some(id.clone()),
+        kind: strata_model::NodeKind::Board,
+        name: "Принесённая".to_owned(),
+        net,
+        x: 0.0,
+        y: 0.0,
+    };
+    let label = strata_core::Label::new("t");
+    device.apply(&[make], label).expect("a board");
+    let zip = device.board_archive(&id).expect("an archive");
+    for (space, got) in [
+        (None, Closed),
+        (Some("viewer"), Forbidden),
+        (Some("editor"), Done),
+    ] {
+        for role in BOARD {
+            c.give(space, role).await;
+            let id = strata_model::NodeId::new().to_text();
+            let path = format!("/api/v1/spaces/{}/boards/{id}", c.space);
+            let bring = Request::builder()
+                .method("PUT")
+                .uri(path)
+                .header("x-gexogon", "1")
+                .header("authorization", format!("Bearer {}", c.bob.token))
+                .body(Body::from(zip.clone()))
+                .expect("a request");
+            let answer = read(c.s.raw(bring).await).await;
+            assert_eq!(of_http(answer), got, "{space:?} {role:?}");
+        }
+    }
+    let boards = c.bob.get(&c.s, "/boards").await;
+    let mine = boards["boards"].as_array().expect("a list").iter();
+    assert_eq!(mine.filter(|b| b["role"] == "owner").count(), BOARD.len());
+    // Over the line neither goes: they are files, by requests of their own.
+    let mut w = c.bob.window(&c.s, &c.space).await;
+    for req in [
+        json!({ "call": "boardArchive", "id": c.board }),
+        json!({ "call": "takeBoard", "zip": "" }),
+    ] {
+        assert_eq!(w.call(req).await["code"], "unsupported");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -388,6 +449,9 @@ async fn a_link_lets_in_whoever_has_it_till_it_is_replaced() {
     let near = json!({ "call": "tree" });
     assert_eq!(of_call(&guest.call(near).await), Closed);
     assert_eq!(c.s.ask("GET", &link, None).await.1["guest"], true);
+    // A copy is an account's to take (☑ Q-11-20).
+    let copy = format!("/spaces/{}/boards/{}/archive", c.space, c.board);
+    assert_eq!(c.s.ask("GET", &copy, None).await.0, 401);
 
     // Off and on again it is the same link; a new one lets the old in no more.
     c.ann.done(&c.s, "PUT", &path, set(Value::Null)).await;

@@ -1,16 +1,21 @@
 //! `/api/v1` on the boards (05 §16, 11 §5): the ones a person may open, in
-//! every workspace; whom a board is open to, its owner's to change; its link.
+//! every workspace; whom a board is open to, its owner's to change; its link;
+//! a board brought from a device and a copy of one for a device (05 §17).
 
 use crate::access::{Access, Via};
 use crate::http::{
-    Answer, GivenRole, Json, Me, NewOwner, Shared, blocking, fail, invited, one_owner, person,
+    Answer, GivenRole, Json, Me, NewOwner, Shared, blocking, fail, file, invited, may_create,
+    named, one_owner, person,
 };
 use crate::space::{Hub, SpaceError};
 use crate::{App, auth};
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post, put};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -20,6 +25,8 @@ pub fn router() -> Router<Arc<App>> {
     let of = "/spaces/{id}/boards/{node}";
     Router::new()
         .route("/boards", get(boards))
+        .route(of, put(bring))
+        .route(&format!("{of}/archive"), get(archive))
         .route(&format!("{of}/access"), get(access))
         .route(
             &format!("{of}/people/{{account}}"),
@@ -67,6 +74,57 @@ async fn boards(State(app): Shared, me: Me) -> Answer<Json<Value>> {
         })
         .collect::<Answer<Vec<_>>>()?;
     Ok(Json(json!({ "boards": list })))
+}
+
+#[derive(Deserialize)]
+struct Bring {
+    /// The workspace is a new one, of this name.
+    name: Option<String>,
+}
+
+/// A board brought from a device (05 §17, 11 §7.3): a `.strata.zip` that
+/// holds it alone. Its id is the device's to choose, so the same request
+/// after a lost answer brings no second one.
+async fn bring(
+    State(app): Shared,
+    me: Me,
+    Path((id, node)): Path<(String, String)>,
+    Query(new): Query<Bring>,
+    zip: Bytes,
+) -> Answer<Json<Value>> {
+    let name = new.name.map(|n| named(&n)).transpose()?;
+    blocking(&app, move |app| {
+        if name.is_some() && !app.db.knows_space(&id)? {
+            may_create(app, &me)?;
+        }
+        let taken = app
+            .hub
+            .take_board(&me.account, &id, &node, &zip, name.as_deref())?;
+        if !taken.again {
+            let what = format!("{id}/{}", taken.id);
+            app.db
+                .log(Some(&me.account.id), "board-brought", Some(&what), None);
+        }
+        Ok(Json(json!({ "again": taken.again })))
+    })
+    .await
+}
+
+/// A copy of the board for a device, or for a file (05 §17, 11 §7.4): for
+/// any account it is shown to; its comments and access stay here.
+async fn archive(
+    State(app): Shared,
+    me: Me,
+    Path((id, node)): Path<(String, String)>,
+) -> Answer<Response> {
+    blocking(&app, move |app| {
+        let by = &me.account.id;
+        let zip = app.hub.board_archive(by, &id, &node)?;
+        let what = format!("{id}/{node}");
+        app.db.log(Some(by), "board-copied", Some(&what), None);
+        Ok(file(zip, "application/zip", false))
+    })
+    .await
 }
 
 /// Whom the board is open to: for anyone with a role on it (11 §5). The

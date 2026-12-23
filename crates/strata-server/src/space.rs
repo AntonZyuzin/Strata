@@ -19,11 +19,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use strata_core::api::{self, Request, Response};
-use strata_core::sqlite::{SqliteStore, create_folder, import_folder, open_folder};
-use strata_core::{
-    Changes, CoreError, Label, Noticed, Op, OwnedNode, Role, Session, Sight, Workspace, archive,
+use strata_core::sqlite::{
+    SqliteStore, create_folder, create_folder_as, import_folder, open_folder,
 };
-use strata_model::NodeId;
+use strata_core::{
+    Changes, CoreError, Label, Noticed, Op, OwnedNode, Role, Session, Sight, Taken, Workspace,
+    archive,
+};
+use strata_model::{NodeId, WorkspaceId};
 use tokio::sync::{Notify, mpsc};
 
 /// A workspace nobody has a window on leaves memory after this long (10 §6.2).
@@ -172,6 +175,10 @@ impl Seer {
 
 /// What an archive may unpack to: a server has everyone's memory in its hands.
 const UNPACKED_MOST: u64 = 1 << 30;
+
+/// The largest document of a board brought from a device: what one call to
+/// the server may be (11 §8.4).
+pub const BOARD_MAX: usize = crate::live::MESSAGE_MAX;
 
 #[derive(Default)]
 struct Core {
@@ -1225,6 +1232,104 @@ impl Hub {
             let _ = std::fs::remove_dir_all(tmp);
         }
         placed
+    }
+
+    /// A board of a device (05 §17, 11 §7.3) as node `board` of the root of
+    /// `space`: `by`'s, and closed to the rest. Asked again, the same
+    /// transfer finds it there. `new` — the name of a workspace that may not
+    /// be there yet: it is made with the board in it, or not at all; its id
+    /// is the sender's choice too, and one that is not theirs is `taken`.
+    pub fn take_board(
+        &self,
+        by: &Account,
+        space: &str,
+        board: &str,
+        zip: &[u8],
+        new: Option<&str>,
+    ) -> Result<Taken> {
+        // One at a time: each may take that much memory while it comes in.
+        let _one = lock(&self.unpacking);
+        let from = archive::unpack_within(zip, UNPACKED_MOST)?;
+        if from.docs.iter().any(|(_, bytes)| bytes.len() > BOARD_MAX) {
+            let why = format!("the board is over {BOARD_MAX} bytes");
+            return Err(CoreError::Refused("too-large", why).into());
+        }
+        let Some(name) = new else {
+            return self.board_into(by, space, board, &from);
+        };
+        if self.db.knows_space(space)? {
+            return match self.board_into(by, space, board, &from) {
+                Err(SpaceError::Closed) => {
+                    let why = format!("workspace {space} is not to be had");
+                    Err(CoreError::Refused("taken", why).into())
+                }
+                done => done,
+            };
+        }
+        let id = WorkspaceId::parse(space)
+            .map_err(|_| CoreError::Invalid(format!("workspace id {space}")))?;
+        let tmp = self.fresh_folder();
+        let mut taken = None;
+        let made = create_folder_as(&tmp, &id, name).and_then(|mut ws| {
+            let own = Arc::new(Sight {
+                space: Some(Role::Owner),
+                ..Sight::default()
+            });
+            let (done, _) = ws.with_session(&by.id, &own, &mut Session::default(), |ws| {
+                ws.take_board(&from, Some(board))
+            });
+            taken = Some(done?);
+            Ok(ws)
+        });
+        self.adopt(by, &tmp, made)?;
+        taken.ok_or(SpaceError::Closed)
+    }
+
+    fn board_into(
+        &self,
+        by: &Account,
+        space: &str,
+        board: &str,
+        from: &archive::Unpacked,
+    ) -> Result<Taken> {
+        let room = self.room(space)?;
+        let mut core = lock(&room.core);
+        let core = &mut *core;
+        self.ready(space, &room, core)?;
+        let seer = self.seer(core, space, &Person::Account(by.id.clone()))?;
+        roles::may(&seer.sight, Action::Edit)?;
+        let mut undo = Session::default();
+        let (done, changes) = core
+            .ws()?
+            .with_session(&by.id, &seer.sight, &mut undo, |ws| {
+                ws.take_board(from, Some(board))
+            });
+        let taken = done?;
+        if changes.graph || !changes.docs.is_empty() {
+            self.spread(core, space, &by.id, &changes, None)?;
+        }
+        Ok(taken)
+    }
+
+    /// One board as an archive (05 §17 rule 6): for an account it is shown
+    /// to, a viewer's too. For anyone else it is not there.
+    pub fn board_archive(&self, account: &str, space: &str, board: &str) -> Result<Vec<u8>> {
+        let room = self.room(space)?;
+        let mut core = lock(&room.core);
+        let core = &mut *core;
+        self.ready(space, &room, core)?;
+        let seer = self.seer(core, space, &Person::Account(account.to_owned()))?;
+        let mut undo = Session::default();
+        let (zip, _) = core
+            .ws()?
+            .with_session(account, &seer.sight, &mut undo, |ws| {
+                ws.board_archive(board)
+            });
+        // As every address of a board one does not see (11 §5).
+        zip.map_err(|e| match e.code() {
+            Some("gone") => SpaceError::Closed,
+            _ => e.into(),
+        })
     }
 
     /// The whole workspace as an archive (10 §3.5): for whoever sees all of

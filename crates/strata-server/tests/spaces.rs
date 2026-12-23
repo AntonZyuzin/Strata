@@ -7,6 +7,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{Person, Server, read};
 use serde_json::{Value, json};
+use strata_core::{Label, MemoryStore, Op, Workspace, archive};
+use strata_model::{NodeId, NodeKind, WorkspaceId};
 
 /// Bytes sent and bytes got back.
 async fn bytes(
@@ -306,6 +308,289 @@ async fn the_web_client_is_one_page_for_every_address_of_its() {
     let (status, v) = s.ask("GET", "/nothing", None).await;
     assert_eq!((status.as_u16(), &v["error"]), (404, &json!("no-such")));
     let _ = std::fs::remove_dir_all(web);
+}
+
+/// A device's workspace with a board that has `text` in its drawing.
+struct Device {
+    w: Workspace<MemoryStore>,
+    board: String,
+}
+
+impl Device {
+    fn new(name: &str) -> Self {
+        let mut w = Workspace::create(MemoryStore::default(), "Компьютер").expect("a workspace");
+        let board = NodeId::new().to_text();
+        let make = Op::CreateNode {
+            id: Some(board.clone()),
+            kind: NodeKind::Board,
+            name: name.to_owned(),
+            net: w.root(),
+            x: 0.0,
+            y: 0.0,
+        };
+        w.apply(&[make], Label::new("t")).expect("a board");
+        let mut d = Self { w, board };
+        d.draw("дома", "нарисовано");
+        d
+    }
+
+    fn draw(&mut self, what: &str, text: &str) {
+        let doc = loro::LoroDoc::new();
+        let elements = doc.get_map("elements");
+        elements.insert(what, text).expect("drawn");
+        doc.commit();
+        let update = doc.export(loro::ExportMode::all_updates()).expect("export");
+        self.w
+            .doc_push(&format!("content/{}", self.board), &update)
+            .expect("pushed");
+    }
+
+    fn zip(&mut self) -> Vec<u8> {
+        self.w.board_archive(&self.board).expect("an archive")
+    }
+}
+
+async fn bring(s: &Server, who: &Person, at: &str, zip: Vec<u8>) -> (u16, Value) {
+    let (status, _, v) = bytes(s, who, "PUT", at, zip).await;
+    (status.as_u16(), serde_json::from_slice(&v).expect("JSON"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_comes_from_a_device_once_and_is_its_bringers() {
+    // 05 §17 rules 2, 3 and 5, 11 §7.3.
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let bob = s.register("bob").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let member = format!("/spaces/{space}/members/{}", bob.id);
+    let role = Some(json!({ "role": "editor" }));
+    ann.done(&s, "PUT", &member, role).await;
+    let mut hers = ann.window(&s, &space).await;
+    let mut his = bob.window(&s, &space).await;
+    let root = hers.root().await;
+    let mut device = Device::new("Эскиз");
+    let id = NodeId::new().to_text();
+    let at = format!("/spaces/{space}/boards/{id}");
+    hers.told().await;
+    his.told().await;
+    let done = bring(&s, &ann, &at, device.zip()).await;
+    assert_eq!(done, (200, json!({ "again": false })));
+    // Her open window shows it, with her role on it; Bob is told nothing of
+    // it, in a window or in a list.
+    let told = hers.told().await;
+    let access = told.iter().find(|e| e["t"] == "access").expect("her role");
+    assert_eq!(access["boards"][&id], "owner", "{access}");
+    assert!(
+        told.iter()
+            .any(|e| e["t"] == "changed" && e["graph"] == true)
+    );
+    assert_eq!(hers.names(&root).await, ["Эскиз"]);
+    assert_eq!(hers.drawn(&id).await, Ok(vec!["дома".to_owned()]));
+    let told = json!(his.told().await).to_string();
+    assert!(!told.contains(&id) && !told.contains("Эскиз"), "{told}");
+    assert!(his.names(&root).await.is_empty());
+    assert_eq!(bob.get(&s, "/boards").await["boards"], json!([]));
+    let row = ann.get(&s, "/boards").await["boards"][0].clone();
+    assert_eq!(
+        [&row["id"], &row["name"], &row["role"]],
+        [id.as_str(), "Эскиз", "owner"]
+    );
+    let closed = json!({ "people": 0, "everyone": null, "link": null });
+    assert_eq!(row["shared"], closed);
+
+    // The answer was lost, and it is asked again; a line was drawn between.
+    let again = json!({ "again": true });
+    assert_eq!(
+        bring(&s, &ann, &at, device.zip()).await,
+        (200, again.clone())
+    );
+    device.draw("ещё", "дома");
+    assert_eq!(bring(&s, &ann, &at, device.zip()).await, (200, again));
+    assert_eq!(hers.names(&root).await, ["Эскиз"]);
+    let both = ["дома".to_owned(), "ещё".to_owned()];
+    assert_eq!(hers.drawn(&id).await, Ok(both.to_vec()));
+
+    // Bob cannot come upon it by its id, and brings his own under another.
+    let (status, v) = bring(&s, &bob, &at, device.zip()).await;
+    assert_eq!((status, &v["error"]), (409, &json!("taken")));
+    let own = format!("/spaces/{space}/boards/{}", NodeId::new().to_text());
+    assert_eq!(bring(&s, &bob, &own, device.zip()).await.0, 200);
+    assert_eq!(his.names(&root).await, ["Эскиз"]);
+    assert_eq!(hers.names(&root).await, ["Эскиз"], "each sees one's own");
+
+    // The log says who brought what, and not its name (11 §8.3).
+    let log = ann.get(&s, "/admin/audit").await;
+    let rows: Vec<_> = log["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|r| r["event"] == "board-brought")
+        .collect();
+    assert_eq!(rows.len(), 2, "a repeat is no news");
+    let subject = format!("{space}/{id}");
+    assert_eq!(rows[1]["subject"], subject.as_str());
+    assert!(!log.to_string().contains("Эскиз"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_comes_with_a_new_workspace_or_not_at_all() {
+    // ADR-0021 item 4: one request, the ids of both the sender's.
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let bob = s.register("bob").await;
+    let mut device = Device::new("Эскиз");
+    let (space, id) = (WorkspaceId::new().to_text(), NodeId::new().to_text());
+    let into = |space: &str| format!("/spaces/{space}/boards/{id}?name=%D0%9C%D0%BE%D1%91");
+    let at = into(&space);
+
+    // What does not come leaves no workspace and no folder.
+    let folders =
+        || std::fs::read_dir(s.data.join("workspaces")).map_or(0, |list| list.flatten().count());
+    let mut other = Workspace::create(MemoryStore::default(), "Два").expect("a workspace");
+    let note = Op::CreateNode {
+        id: None,
+        kind: NodeKind::Note,
+        name: "Заметка".to_owned(),
+        net: other.root(),
+        x: 0.0,
+        y: 0.0,
+    };
+    other.apply(&[note], Label::new("t")).expect("a note");
+    let whole = archive::export(&other).expect("an archive");
+    for (zip, error) in [(b"no zip".to_vec(), "not-archive"), (whole, "not-a-board")] {
+        let (status, v) = bring(&s, &bob, &at, zip).await;
+        assert_eq!((status, &v["error"]), (422, &json!(error)));
+    }
+    let odd = bring(&s, &bob, &into("..%2Fout"), device.zip()).await;
+    assert_eq!(odd.0, 422, "{odd:?}");
+    assert_eq!(bob.get(&s, "/spaces").await["spaces"], json!([]));
+    assert_eq!(folders(), 0);
+
+    // It comes, and again: one workspace, one board.
+    for again in [false, true] {
+        let done = bring(&s, &bob, &at, device.zip()).await;
+        assert_eq!(done, (200, json!({ "again": again })));
+    }
+    let list = bob.get(&s, "/spaces").await["spaces"].clone();
+    assert_eq!(list.as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        [&list[0]["id"], &list[0]["name"], &list[0]["role"]],
+        [space.as_str(), "Моё", "owner"]
+    );
+    assert_eq!(ann.get(&s, "/spaces").await["spaces"], json!([]));
+    let mut w = bob.window(&s, &space).await;
+    let root = w.root().await;
+    assert_eq!(w.names(&root).await, ["Эскиз"]);
+    assert_eq!(w.drawn(&id).await, Ok(vec!["дома".to_owned()]));
+    // Its history names who brought it (05 §17 rule 5).
+    let journal = w.call(json!({ "call": "journal" })).await["journal"].clone();
+    let steps = journal["entries"].as_array().expect("steps").iter();
+    let brought: Vec<_> = steps
+        .filter(|e| e["label"]["key"] == "core.change.board")
+        .map(|e| (e["author"].clone(), e["label"]["params"]["name"].clone()))
+        .collect();
+    assert_eq!(brought, [(json!(bob.id), json!("Эскиз"))]);
+    // Another's workspace is not told of: the id is just not free.
+    let (status, v) = bring(&s, &ann, &at, device.zip()).await;
+    assert_eq!((status, &v["error"]), (409, &json!("taken")));
+    // Nor is one deleted since.
+    let path = format!("/spaces/{space}");
+    bob.done(&s, "DELETE", &path, None).await;
+    let (status, v) = bring(&s, &bob, &at, device.zip()).await;
+    assert_eq!((status, &v["error"]), (409, &json!("taken")));
+    // With no name asked, a workspace that is not there is not there.
+    let none = format!("/spaces/{}/boards/{id}", WorkspaceId::new().to_text());
+    let (status, v) = bring(&s, &bob, &none, device.zip()).await;
+    assert_eq!((status, &v["error"]), (404, &json!("closed")));
+
+    // Where only administrators make workspaces, a board comes into one
+    // that is there (11 §5).
+    let set = Some(json!({ "creators": "admins" }));
+    ann.done(&s, "PUT", "/admin/settings", set).await;
+    let new = WorkspaceId::new().to_text();
+    let (status, v) = bring(&s, &bob, &into(&new), device.zip()).await;
+    assert_eq!((status, &v["error"]), (403, &json!("forbidden")));
+    assert_eq!(bring(&s, &ann, &into(&new), device.zip()).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_goes_to_a_device_and_stays() {
+    // 05 §17, the table: the drawing goes, the comments and the access stay.
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let mut w = ann.window(&s, &space).await;
+    let root = w.root().await;
+    let board = w.make(&root, "board", "План").await;
+    let note = w.make(&root, "note", "Заметка").await;
+    w.draw(&board, "hers").await;
+    let wire = json!([{ "op": "connect", "from": note, "to": board }]);
+    w.apply(wire).await;
+    let said = w
+        .call(json!({
+            "call": "startThread", "canvas": board, "text": "Тихо",
+            "at": { "x": 1.0, "y": 2.0, "w": null, "h": null },
+        }))
+        .await;
+    assert_ne!(said["type"], "error", "{said}");
+    let facts = w.call(json!({ "call": "boardFacts", "id": board })).await;
+    assert_eq!(
+        [&facts["facts"]["name"], &facts["facts"]["wires"]],
+        [&json!("План"), &json!(1)]
+    );
+    let path = format!("/spaces/{space}/boards/{board}/archive");
+    let (status, headers, zip) = bytes(&s, &ann, "GET", &path, vec![]).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+    let from = archive::unpack(&zip).expect("an archive");
+    let mut device = Workspace::create(MemoryStore::default(), "Компьютер").expect("a workspace");
+    let copy = device.take_board(&from, None).expect("taken").id;
+    let all = archive::export(&device).expect("an archive");
+    let mut told = String::new();
+    for (_, bytes) in archive::unpack(&all).expect("unpacked").docs {
+        let doc = loro::LoroDoc::new();
+        doc.import(&bytes).expect("a document");
+        told += &serde_json::to_string(&doc.get_deep_value()).expect("JSON");
+    }
+    assert!(told.contains("План") && told.contains("hers"));
+    for stays in ["Заметка", "Дело", "Тихо", ann.id.as_str()] {
+        assert!(!told.contains(stays), "{stays}");
+    }
+    assert_eq!(device.board_facts(&copy).expect("facts").wires, 0);
+    // Where it was it stays, comments and all.
+    assert_eq!(w.names(&root).await, ["Заметка", "План"]);
+    let threads = w.call(json!({ "call": "threads", "canvas": board })).await;
+    assert!(threads.to_string().contains("Тихо"), "{threads}");
+    let log = ann.get(&s, "/admin/audit").await;
+    assert_eq!(log["rows"][0]["event"], "board-copied");
+    assert!(!log.to_string().contains("План"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_too_large_is_refused_and_the_limit_is_told() {
+    // 11 §8.4: what one call may be.
+    let s = Server::start().await;
+    let ann = s.admin("ann").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let info = s.ask("GET", "/server", None).await.1;
+    let most = info["boardMax"].as_u64().expect("the limit");
+    assert_eq!(most, 32 << 20);
+    let mut device = Device::new("Эскиз");
+    // A picture as a board keeps it, and no zip makes less of it.
+    let mut seed = 7u64;
+    let picture: String = (0..=most)
+        .map(|_| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            char::from(b'0' + u8::try_from(seed >> 58).expect("six bits"))
+        })
+        .collect();
+    device.draw("photo", &picture);
+    let size = device.w.board_facts(&device.board).expect("facts").size;
+    assert!(size as u64 > most, "{size}: known before anything is sent");
+    let at = format!("/spaces/{space}/boards/{}", NodeId::new().to_text());
+    let (status, v) = bring(&s, &ann, &at, device.zip()).await;
+    assert_eq!((status, &v["error"]), (413, &json!("too-large")));
+    assert_eq!(ann.get(&s, "/boards").await["boards"], json!([]));
 }
 
 #[tokio::test]

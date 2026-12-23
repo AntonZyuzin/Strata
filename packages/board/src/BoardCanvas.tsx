@@ -54,8 +54,11 @@ const PICTURE_TYPES = new Set([
 /** How long a side, px, a picture that is too large is drawn anew: the first that fits. */
 const SMALLER = [3200, 1600];
 
-/** `bmp` at most `side` px long, written as `type`: as a PNG where the browser does not write it. */
-function drawn(bmp: ImageBitmap, side: number, type: string): Promise<Blob | null> {
+/**
+ * `bmp` at most `side` px long: a JPEG, or, where something is seen through
+ * it, a WebP — a PNG in a WebKit, which does not write those.
+ */
+function drawn(bmp: ImageBitmap, side: number): Promise<Blob | null> {
   const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bmp.width * k);
@@ -64,7 +67,10 @@ function drawn(bmp: ImageBitmap, side: number, type: string): Promise<Blob | nul
   if (!g) return Promise.resolve(null);
   g.imageSmoothingQuality = 'high';
   g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  return new Promise((done) => canvas.toBlob(done, type, 0.9));
+  const { data } = g.getImageData(0, 0, canvas.width, canvas.height);
+  let solid = true;
+  for (let i = 3; solid && i < data.length; i += 4) solid = data[i] === 255;
+  return new Promise((done) => canvas.toBlob(done, solid ? 'image/jpeg' : 'image/webp', 0.9));
 }
 
 /**
@@ -80,11 +86,9 @@ async function pictureOf(
   if (!bmp) return null;
   const { width, height } = bmp;
   let bytes: Blob | null = file;
-  // A photo stays one; the rest may have something seen through.
-  const type = file.type === 'image/jpeg' ? file.type : 'image/webp';
   for (const side of SMALLER) {
     if (bytes && bytes.size <= max) break;
-    bytes = await drawn(bmp, side, type);
+    bytes = await drawn(bmp, side);
   }
   bmp.close();
   return bytes && bytes.size <= max ? { bytes, width, height } : null;

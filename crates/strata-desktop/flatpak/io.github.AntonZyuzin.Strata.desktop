@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Gexogon
+Comment=Node-based notes and projects
+Comment[ru]=Заметки, задачи и доски нодами на холсте
+Exec=gexogon
+Icon=io.github.AntonZyuzin.Strata
+Categories=Office;ProjectManagement;
+Keywords=notes;tasks;boards;graph;canvas;
+Keywords[ru]=заметки;задачи;доски;граф;холст;
+StartupWMClass=strata-desktop
+StartupNotify=true
+Terminal=false

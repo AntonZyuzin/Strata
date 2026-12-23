@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.AntonZyuzin.Strata</id>
+  <launchable type="desktop-id">io.github.AntonZyuzin.Strata.desktop</launchable>
+  <name>Gexogon</name>
+  <summary>Node-based notes and projects</summary>
+  <summary xml:lang="ru">Заметки, задачи и доски нодами на холсте</summary>
+  <developer id="io.github.antonzyuzin">
+    <name>Gexogon contributors</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <description>
+    <p>Notes, tasks, boards and files are nodes on one canvas, wired into a graph. The whole space can be seen in 3D, too.</p>
+    <p xml:lang="ru">Заметки, задачи, доски и файлы — ноды на одном холсте, связанные нитями. Всё пространство видно и в 3D.</p>
+    <p>Spaces lie in folders on this computer, a vault of Obsidian can be brought in, and with a server of one's own several people work on the same boards.</p>
+    <p xml:lang="ru">Пространства лежат папками на этом компьютере, vault из Obsidian можно перенести, а на своём сервере над одними досками работают несколько человек.</p>
+  </description>
+  <url type="homepage">https://github.com/AntonZyuzin/Strata</url>
+  <url type="bugtracker">https://github.com/AntonZyuzin/Strata/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.0.1" date="2026-12-23"/>
+  </releases>
+</component>

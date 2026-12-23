@@ -25,9 +25,14 @@ use tauri_plugin_updater::UpdaterExt;
 /// and never asks the network for one (NFR-94).
 const UPDATER_PUBKEY: Option<&str> = option_env!("STRATA_UPDATER_PUBKEY");
 
-/// This build can update itself: its key is baked in.
+/// This build can update itself: its key is baked in, and it does not run as
+/// a Flatpak, which Flatpak keeps up to date (15 §8.6).
 fn update_key() -> Option<&'static str> {
-    UPDATER_PUBKEY.filter(|k| !k.trim().is_empty())
+    own_update_key(UPDATER_PUBKEY, std::env::var_os("FLATPAK_ID").is_some())
+}
+
+fn own_update_key(key: Option<&str>, flatpak: bool) -> Option<&str> {
+    key.filter(|k| !flatpak && !k.trim().is_empty())
 }
 
 /// The home screen's list and the workspaces open in tabs.
@@ -499,6 +504,23 @@ mod update_tests {
             refused(data.clone(), &Key::new().sign(&data, "9.9.9")).contains("different key"),
             "an artifact signed by another key"
         );
+    }
+
+    #[test]
+    fn a_flatpak_leaves_its_updates_to_flatpak() {
+        assert_eq!(super::own_update_key(Some("key"), false), Some("key"));
+        assert_eq!(super::own_update_key(Some("key"), true), None);
+        assert_eq!(super::own_update_key(Some(" "), false), None);
+        assert_eq!(super::own_update_key(None, false), None);
+    }
+
+    #[test]
+    fn the_flatpak_tells_the_version_shipped() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let version = conf["version"].as_str().expect("a version");
+        let told = include_str!("../flatpak/io.github.AntonZyuzin.Strata.metainfo.xml");
+        assert!(told.contains(&format!("<release version=\"{version}\"")));
     }
 
     #[test]

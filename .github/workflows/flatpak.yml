@@ -1,0 +1,49 @@
+name: Flatpak
+
+# Gexogon for Linux in one `.flatpak` file (15 §8.6): the program the Linux
+# job has built, in GNOME's runtime. Called by ci.yml and release.yml once
+# that job has put `linux-program` among the run's artifacts.
+on:
+  workflow_call:
+
+jobs:
+  flatpak:
+    name: Build and start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ID: io.github.AntonZyuzin.Strata
+      FROM: crates/strata-desktop/flatpak
+      FLATHUB: https://dl.flathub.org/repo/flathub.flatpakrepo
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-program
+          path: ${{ env.FROM }}
+      - name: Flatpak, its builder and a display to start the app on
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream xvfb x11-utils imagemagick dbus-daemon
+          flatpak remote-add --user --if-not-exists flathub "$FLATHUB"
+      - name: Build
+        run: |
+          appstreamcli validate --no-net "$FROM/$ID.metainfo.xml"
+          flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo build "$FROM/$ID.yml"
+          flatpak build-bundle --runtime-repo="$FLATHUB" repo Gexogon.flatpak "$ID" stable
+          ls -la Gexogon.flatpak
+      - name: It installs, starts and draws its window
+        run: $FROM/try.sh Gexogon.flatpak
+      - uses: actions/upload-artifact@v7
+        with:
+          name: strata-flatpak
+          path: Gexogon.flatpak
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: flatpak-window
+          path: flatpak-window.png
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,5 +1,7 @@
 # Спайк 2. Звёздная карта — часть 1: физика
 
+> Карта заменена «Станом» 2026-12-23 ([ADR-0020](../adr/0020-stan.md)): код, на который ссылается отчёт, — в истории git, коммит `075df63`.
+>
 > Статус: **часть 1 из 3 готова** (2026-10-22, WASM — 2026-10-23). Проверена физика раскладки: четыре кандидата, одна силовая модель [08](../08-view-3d.md) §3.2, синтетическое пространство на 20 000 нод и 30 000 нитей. Свой Барнс — Хат на Rust в WASM держит NFR-16 и NFR-17 в V8. Части 2 и 3 — рендер three.js (NFR-12) и замеры в WKWebView и WebView2 на машинах владельца — дальше, в том же харнессе бенчмарка, вместе со спайком 3 («камера-мост»). Связано: [ADR-0005](../adr/0005-rendering.md), [08](../08-view-3d.md) §3, §8, [14](../14-nfr.md) NFR-16, NFR-17, [16](../16-roadmap.md) §3.2, шаг 0.3b.
 >
 > Код: [`packages/view3d`](../../packages/view3d) — выписка, начальная раскладка, кандидаты; [`crates/strata-layout`](../../crates/strata-layout) — физика на Rust, [`crates/strata-layout-wasm`](../../crates/strata-layout-wasm) и [`packages/layout`](../../packages/layout) — WASM и воркер. Замер: `pnpm wasm`, затем `STRATA_BENCH=1 pnpm --filter @strata/view3d exec vitest run physics.bench --silent=false`; нативно — `cargo run --release -p strata-layout --example force3d_speed`.

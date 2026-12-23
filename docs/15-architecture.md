@@ -26,11 +26,11 @@ flowchart TB
   subgraph SPA["TypeScript SPA — одна сборка Vite"]
     UI["React 19 + Compiler<br/>окна Хрома, панели, Tab-меню, палитра"]
     CV["Холст 2D<br/>PixiJS 8, нити-шейдеры, rbush"]
-    V3["Звёздная карта<br/>three.js, DOM-карточки"]
+    V3["3D-вид «Стан»<br/>three.js, DOM-карточка"]
     ED["Заметки<br/>CM6 + Lezer OFM + loro-codemirror"]
     BD["Доски<br/>BoardEngine → Excalidraw"]
     SA["Общий ассет-слой<br/>атлас иконок, MSDF"]
-    WK["Воркеры: поиск и раскладка (WASM),<br/>физика 3D, конвейер картинок"]
+    WK["Воркеры: поиск и раскладка (WASM),<br/>конвейер картинок"]
     BE["Интерфейс Backend"]
   end
   UI --> CV
@@ -95,8 +95,7 @@ flowchart LR
 | UI-фреймворк | React 19 + React Compiler | 19.3.0, Compiler 1.0 | [R4](research/R4-app-shell-rendering.md) §5 | [0004](adr/0004-app-shell.md) |
 | Холст 2D | PixiJS 8: WebGL, Canvas-фолбэк с 8.16 | 8.22.0, MIT | [R4](research/R4-app-shell-rendering.md) §2.3 | [0005](adr/0005-rendering.md) |
 | Хит-тест | rbush (живой холст), flatbush (статичные слои) | 4.0.1 MIT; 4.6.2 ISC | [R4](research/R4-app-shell-rendering.md) §2.8 | [0005](adr/0005-rendering.md) |
-| 3D | three.js `WebGLRenderer`, Points / InstancedMesh | 0.186.1, MIT | [R4](research/R4-app-shell-rendering.md) §3.1 | [0005](adr/0005-rendering.md) |
-| Физика 3D | ngraph.forcelayout или d3-force-3d в воркере — спайк | 3.3.1 BSD-3-Clause; 3.0.6 MIT | [R4](research/R4-app-shell-rendering.md) §3.5 | [0005](adr/0005-rendering.md) |
+| 3D | three.js `WebGLRenderer`, InstancedMesh | 0.186.1, MIT | [R4](research/R4-app-shell-rendering.md) §3.1 | [0005](adr/0005-rendering.md) |
 | Редактор заметок | CodeMirror 6 + `lang-markdown` + свои Lezer-расширения | `@codemirror/view` 6.43.14, MIT | [R4](research/R4-app-shell-rendering.md) §6 | [0007](adr/0007-text-editor.md) |
 | Доски | Excalidraw, закреплённый снапшот `next` | 0.18.0-43a92e6, MIT | [R5](research/R5-board-engine.md) | [0006](adr/0006-board-engine.md) |
 | CRDT | Loro: crate в ядре, `loro-crdt` (WASM) в UI; `loro-codemirror` | 1.16.x, MIT; 0.3.3 | [R3](research/R3-crdt-sync.md) §4, §8 | [0003](adr/0003-sync-engine.md) |
@@ -151,13 +150,13 @@ strata/
 │   ├── design-tokens          JSON токенов → CSS-переменные и константы для Pixi и three (07 §2.9)
 │   ├── backend                Backend, TauriBackend, RemoteBackend, DocHandle (loro-crdt + комната); типы из strata-model
 │   ├── canvas                 PixiJS 8: SceneStore, баблы, нити-шейдеры, rbush, слой ввода, жесты, LOD, анимации
-│   ├── view3d                 three.js: сцена, камера, DOM-карточки; «камера-мост» вместе с canvas
+│   ├── view3d                 three.js: «Стан» — расстановка, фигуры, сцена, камера, нити (ADR-0020)
 │   ├── scene-assets           атлас иконок и масок, MSDF-атласы, загрузка текстур — общие для 2D и 3D
 │   ├── editor                 CM6 + Lezer OFM + live preview + loro-codemirror; лёгкий режим для виджетов
 │   ├── board                  BoardEngine, адаптер Excalidraw, виджеты, биндинг Loro
 │   ├── checklist              редактор списка (LoroTree + LoroText)
 │   ├── media                  просмотрщики картинок, PDF, видео, аудио (библиотеки не исследовались)
-│   ├── workers                воркеры: поиск и раскладка (WASM), физика 3D, конвейер картинок
+│   ├── workers                воркеры: поиск и раскладка (WASM), конвейер картинок
 │   ├── i18n                   каталоги RU и EN, плюральные правила
 │   └── testkit                генератор наборов W-*, N-*, B-*, T-* (14 §1.3), харнесс бенчмарков, фикстуры
 ├── corpus/                    V-synth, образцы .excalidraw.md, XSS-образцы, пространства прошлых версий
@@ -192,7 +191,7 @@ strata/
 | `chrome`, `design-tokens`, `i18n` | Ретро-компоненты, токены, строки | друг друга | `canvas`, `view3d`, `backend` |
 | `backend` | Контракт данных и две реализации | `strata-model` (типы) | React, Pixi, three |
 | `canvas` | Холст | `backend` (типы), `scene-assets`, `design-tokens`, `workers` | React, Excalidraw, CM6 |
-| `view3d` | Карта | то же, что `canvas`, плюс `canvas` (только для «камеры-моста») | React, Excalidraw, CM6 |
+| `view3d` | 3D-вид | `design-tokens` | React, Excalidraw, CM6, `canvas` |
 | `scene-assets` | Атласы | `design-tokens` | — |
 | `editor` | Редактор заметок | `backend`, `design-tokens`, `i18n` | `canvas`, `view3d` |
 | `board` | Доски | `backend`, `editor` (лёгкий режим), `chrome`, `design-tokens` | `canvas`, `view3d` |
@@ -470,7 +469,6 @@ sequenceDiagram
 | Главный поток UI | React (Хром), рендер Pixi и three, CM6, Excalidraw, слой ввода | `SceneStore` |
 | Воркер поиска | `strata-search` в WASM: индекс имён, запросы Tab-меню, `Ctrl+O`, `Ctrl+F` | Выписка имён и дельты (transfer) → номера нод |
 | Воркер раскладки | `strata-layout` в WASM: `L`, предпросмотр `A`-drag, автоместо | Подграф сети → `Float32Array` позиций |
-| Воркер физики | ngraph или d3-force-3d: раскладка карты, локальная физика | 3D-выписка → позиции, transferable `Float32Array` ([R4](research/R4-app-shell-rendering.md) §3.5) |
 | Воркер картинок | Декод, санитизированный SVG → растр, стилизация иконок, блюр и нормализация фонов, WebP | `ImageBitmap` → маски и WebP ([07](07-design-system.md) §6–7) |
 | Ядро: актор пространства | Доменные операции, запись `store` | Команды, апдейты |
 | Ядро: проектор | Проекция, выписки, дельты | События ключей |
@@ -570,7 +568,7 @@ flowchart LR
 | Критерий | Порог |
 |---|---|
 | Холст N-5k | NFR-01: p95 ≤ 16,7 мс на MO-mac и MO-win |
-| Карта 20 000 звёзд | NFR-12: p95 ≤ 16,7 мс там же |
+| 3D, 20 000 нод | NFR-12: p95 ≤ 16,7 мс там же |
 | Стабильность | 30 мин без пустого окна, мерцания, падения при ресайзе и потери WebGL-контекста |
 | Окружение | На обеих ОС: щипок трекпада, `Alt`-жесты, `strata://` и один экземпляр, хранилище ключей ОС |
 
@@ -744,7 +742,7 @@ Electron остаётся только **ступенью 2 лестницы о�
 | [0002](adr/0002-multi-placement.md) | Одна нода — много размещений, вложенность без циклов | Предложено | 05 §5 |
 | [0003](adr/0003-sync-engine.md) | Источник правды — CRDT Loro, проекция SQLite; план Б — Yjs | Предложено, до спайка 4 | [10](10-storage-sync-collab.md) |
 | [0004](adr/0004-app-shell.md) | Оболочка: Tauri 2 + Rust-ядро + одна TS SPA через `Backend` | Предложено, до спайка 1; B2 отвечен — план А (✅ R2) | §1, §5, §6 |
-| [0005](adr/0005-rendering.md) | Рендер: PixiJS 8 для холста, three.js для карты, «камера-мост» | Предложено, до спайков 1–3 | §4, [08](08-view-3d.md) |
+| [0005](adr/0005-rendering.md) | Рендер: PixiJS 8 для холста, three.js для 3D (карта и «камера-мост» заменены [0020](adr/0020-stan.md)) | Предложено, до спайков 1–3 | §4, [08](08-view-3d.md) |
 | [0006](adr/0006-board-engine.md) | Доски: Excalidraw `next` за адаптером `BoardEngine` | Предложено, до спайка 5 | [06](06-canvas-ux.md) §13.2 |
 | [0007](adr/0007-text-editor.md) | Редактор: CodeMirror 6 + live preview + Lezer OFM + `loro-codemirror` | Принято (☑ Q-15-4); детали проверяет спайк 6 | [13](13-interop.md) |
 | [0008](adr/0008-mcp-architecture.md) | MCP в Rust-ядре: `strata mcp` и `/mcp`, две ревизии | Предложено, до спайка 7 | [12](12-mcp-ai.md) |

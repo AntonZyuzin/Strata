@@ -10,7 +10,7 @@
 | Доменная модель (Rust, без IO) | `crates/strata-model/src/lib.rs` | высокий |
 | Ядро (Loro, SQLite, бэкапы, импорт, журнал) | `crates/strata-core/src/workspace.rs`, `crates/strata-core/src/api.rs` | высокий |
 | WASM-ядро для браузера | `crates/strata-core-wasm/src/lib.rs` | высокий |
-| Раскладки (Barnes-Hut 3D, 2D сети) | `crates/strata-layout/src/lib.rs` | средний |
+| Раскладки сети (`L`) | `crates/strata-layout/src/lib.rs` | средний |
 | Markdown / Поиск | `crates/strata-markdown/src/lib.rs`, `crates/strata-search/src/lib.rs` | средний |
 | Свой сервер: права, комментарии, живая линия | `crates/strata-server/src/lib.rs`, `crates/strata-server/src/roles.rs`, `crates/strata-server/src/space.rs` | высокий |
 | Серверы на устройстве | `crates/strata-client/src/lib.rs`, `packages/backend/src/connection.ts`, `packages/ui/src/server/ServerShell.tsx` | высокий |
@@ -18,7 +18,7 @@
 | Синхронизация и бэкенд-клиент | `packages/backend/src/sync.ts` | высокий |
 | UI (React 19 + Vite, панели, окна, e2e) | `packages/ui/src/Shell.tsx` | средний |
 | 2D-холст Pixi (вне React, шейдеры) | `packages/canvas/src/looks.ts` | высокий |
-| 3D звёздная карта (three.js) | `packages/view3d/src/starmap.ts` | средний |
+| 3D-вид «Стан» (three.js) | `packages/view3d/src/shelfview.ts`, на экране — `packages/ui/src/workspace/space3d/space3d.ts` | средний |
 | Редактор заметок / Доска / Компаньон | `packages/editor/src/embeds.ts`, `packages/board/src/binding.ts`, `packages/gecko/src/geckoEngine.ts` | средний |
 | Локализация RU + EN | `packages/i18n/src/index.ts` | низкий |
 

@@ -3528,21 +3528,31 @@ button.is-danger {
   margin-bottom: calc(-1 * var(--u));
 }
 
-/* «+» stands with the tabs, flat, on the same line: a square of a tab's height. */
+/* «+» stands with the tabs, flat, on the same line: a square of a tab's
+   height; however many tabs there are, it stays in sight over them. */
 .tab-new {
+  position: sticky;
+  right: 0;
+  z-index: 2;
   align-self: flex-end;
   width: calc(var(--st-size-control) + 5 * var(--u));
   min-width: calc(var(--st-size-control) + 5 * var(--u));
   height: calc(var(--st-size-control) + 5 * var(--u));
+  margin-bottom: var(--u);
   color: var(--st-color-text-muted);
-  background: transparent;
+  background: var(--st-color-bg);
   border-color: transparent;
   box-shadow: none;
 }
 
 .tab-new:hover:not(:disabled) {
   color: var(--st-color-accent);
-  background: transparent;
+  background: var(--st-color-bg);
+}
+
+/* The strip cuts what stands out of it: the ring is inside. */
+.tab-new:focus-visible {
+  outline-offset: calc(-3 * var(--u));
 }
 
 .tabbar-logo .kind-icon {
@@ -3681,6 +3691,20 @@ button.is-danger {
   color: var(--st-color-attention);
 }
 
+/* A window narrower than the desktop's (06 §2.1), in a browser: the bar gives
+   up its name, then the tools, so that the tabs and the way out are at hand. */
+@media (max-width: 700px) {
+  .tabbar-logo > span:last-child {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .tabbar-tools {
+    display: none;
+  }
+}
+
 /* A toggle that is on stays pressed in, as in Windows 98 (07 §8.2). */
 .tabbar-tools .icon-button[aria-pressed="true"] {
   background: var(--st-color-surface-sunken);
@@ -3699,6 +3723,13 @@ button.is-danger {
   gap: calc(2 * var(--u));
   min-width: 0;
   align-self: stretch;
+  /* More tabs than there is room for scroll here, never under the bar's right
+     end; the strip takes in the bar's bottom line, which the tab in front
+     opens into the screen below. */
+  margin-bottom: calc(-1 * var(--u));
+  overflow: auto hidden;
+  scrollbar-width: none;
+  scroll-padding: 0 calc(var(--st-size-control) + 9 * var(--u)) 0 calc(7 * var(--u));
   padding-left: calc(7 * var(--u));
   background:
     repeating-linear-gradient(
@@ -3710,13 +3741,19 @@ button.is-danger {
     no-repeat;
 }
 
+.tabbar-tabs::-webkit-scrollbar {
+  display: none;
+}
+
 .tab {
   display: flex;
   flex: 0 1 28ch;
   align-items: center;
-  min-width: 10ch;
+  /* Enough of the name to tell «Доска 1» from «Доска 2»; then the strip scrolls. */
+  min-width: 14ch;
   /* The same shape as the active tab: only its colour says it is behind. */
   height: calc(var(--st-size-control) + 5 * var(--u));
+  margin-bottom: var(--u);
   padding-left: calc(4 * var(--u));
   color: var(--st-color-text-muted);
   background: var(--st-color-surface);
@@ -3732,7 +3769,7 @@ button.is-danger {
   position: relative;
   z-index: 1;
   height: calc(var(--st-size-control) + 6 * var(--u));
-  margin-bottom: calc(-1 * var(--u));
+  margin-bottom: 0;
   /* The accent along the top: which workspace is in front. */
   box-shadow: inset 0 calc(2 * var(--u)) 0 var(--st-color-accent);
   color: var(--st-color-text);
@@ -4581,6 +4618,29 @@ button.ws-path-step:active:not(:disabled) {
   text-decoration: underline dotted;
 }
 
+/* Not one's to change (05 §16): the words, and nothing that says «press». */
+.ins-title-name.is-fixed {
+  cursor: inherit;
+}
+
+.ins-title-name.is-fixed:hover {
+  text-decoration: none;
+}
+
+.ins-fixed {
+  display: block;
+  overflow: hidden;
+  min-height: var(--st-size-row);
+  line-height: var(--st-size-row);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+span.ins-chip {
+  min-height: var(--st-size-row);
+  border: var(--u) solid var(--st-color-divider);
+}
+
 .ins-title-field {
   flex: 1 1 auto;
   min-width: 0;
@@ -4623,7 +4683,11 @@ button.ws-path-step:active:not(:disabled) {
   gap: calc(6 * var(--u));
 }
 
-.ins-section + .ins-section {
+.ins-section[hidden] {
+  display: none;
+}
+
+.ins-section:not([hidden]) ~ .ins-section {
   border-top: var(--u) solid var(--st-color-divider);
 }
 
@@ -4744,9 +4808,24 @@ button.ws-path-step:active:not(:disabled) {
   font: var(--st-font-ui-size) / var(--st-font-ui-line) var(--st-font-ui);
 }
 
+/* Read, not typed into (05 §16): no field round it. */
+.ins-description.is-fixed,
+.ins-description.is-fixed .cm-editor {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
 .ins-description .cm-editor .cm-content {
   padding: calc(3 * var(--u)) calc(4 * var(--u));
   line-height: var(--st-font-ui-line);
+}
+
+.ins-description.is-fixed .cm-editor .cm-content,
+.ins-description.is-fixed .cm-editor .cm-line {
+  padding: 0;
 }
 
 /* The pixel font has no bold: one more pixel unit of ink to the right. */
@@ -4852,6 +4931,14 @@ button.ws-path-step:active:not(:disabled) {
 
 .list-text:hover {
   border-color: var(--st-color-divider);
+}
+
+.list-text.is-fixed {
+  overflow: hidden;
+  line-height: var(--st-size-control);
+  border-color: transparent;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* The item one types in: a frame, not the 2u ring of controls (07 §11.3). */

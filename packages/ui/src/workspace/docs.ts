@@ -35,6 +35,13 @@ export class CoreDocs {
     private readonly core: Core,
     private readonly onWires: () => void,
     private readonly onError: (e: unknown) => void,
+    /**
+     * What was typed is refused: one's role on a server was lowered meanwhile
+     * (05 §16). `mine` is on this device alone, and all typed after it would
+     * lean on what the server has not: the document is let go, to be opened
+     * as the server has it. None — `onError` as for any refusal.
+     */
+    private readonly onRefused?: (id: string, mine: LoroDoc) => void,
   ) {}
 
   /** The node's content document, from the core on first use. */
@@ -79,7 +86,16 @@ export class CoreDocs {
       .then((wires) => {
         if (wires) this.onWires();
       })
-      .catch((err: unknown) => this.onError(err));
+      .catch((err: unknown) => {
+        if (!this.onRefused || !(err instanceof CoreError && err.code === 'forbidden')) {
+          this.onError(err);
+          return;
+        }
+        // Batches of one text are refused one by one: it is told of once.
+        if (this.open.get(id) !== e) return;
+        this.forget([id]);
+        this.onRefused(id, e.doc);
+      });
   }
 
   /**

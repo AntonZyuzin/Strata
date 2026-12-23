@@ -7,7 +7,6 @@
 export const serverRu = {
   // Signing in
   'sign.in': 'Вход',
-  'sign.inTitle': 'Вход: {name}',
   'sign.up': 'Регистрация',
   'sign.mode': 'Вход или регистрация',
   'sign.login': 'Логин',
@@ -17,7 +16,6 @@ export const serverRu = {
   'sign.passwordPlaceholder': 'Не короче {n} знаков',
   'sign.serverPassword': 'Пароль сервера',
   'sign.serverPasswordPlaceholder': 'Его знает администратор',
-  'sign.serverPasswordAsk': 'Сервер защищён паролем: введите его один раз',
   'sign.do': 'Войти',
   'sign.upDo': 'Зарегистрироваться',
   'sign.closed': 'Новых учёток здесь не регистрируют: попросите администратора завести вашу',
@@ -27,7 +25,9 @@ export const serverRu = {
     'Администратора создают в первые полчаса после запуска, и они прошли. Перезапустите сервер и откройте страницу снова',
   'sign.setupDo': 'Создать',
   'sign.serverName': 'Название сервера',
-  'sign.serverPasswordOptional': 'Необязательно: спросят при регистрации',
+  'sign.optional': 'Необязательно',
+  'sign.serverPasswordOptional':
+    'Спросят при регистрации. Без него учётку заведёт любой, кто знает адрес',
   'sign.newPassword': 'Новый пароль',
   'sign.newPasswordTitle': 'Новый пароль',
   'sign.newPasswordText': 'Администратор сбросил ваш пароль. Придумайте свой',
@@ -41,6 +41,8 @@ export const serverRu = {
   'sign.retry': 'Повторить',
   'sign.show': 'Показать пароль',
   'sign.again': 'Вход на этом устройстве закончился: введите пароль',
+  'sign.putOut':
+    'Вход закончился: войдите снова. Если пароль не подходит, спросите новый у администратора',
 
   // The servers of a device
   'servers.title': 'Серверы',
@@ -117,12 +119,9 @@ export const serverRu = {
     'Здесь будут ваши доски и те, что вам откроют. Свою видите только вы, пока не поделитесь',
   'server.ownerIs': 'Хозяин: {name}',
   'server.you': 'вы',
-  'server.mine': 'Ваша',
-  'server.where': 'Где',
   'server.inSpace': 'Пространство',
   'server.inNewSpace': 'Новое пространство',
   'server.mySpace': 'Моё пространство',
-  'server.edited': 'Изменена {when}',
   'server.spaceEdited': 'Изменено {when}',
   'server.columns.name': 'Название',
   'server.columns.owner': 'Хозяин',
@@ -142,7 +141,6 @@ export const serverRu = {
   'server.boardTrashed': 'Доска «{name}» в корзине',
   'server.removeText':
     'Пространство удалится у всех, с досками всех участников. Администратор сможет вернуть его в течение 30 дней',
-  'server.shared': 'Доступ открыт',
   'server.closed': 'Видите только вы',
 
   'server.welcomeWhere':
@@ -166,7 +164,6 @@ export const serverRu = {
   'link.offline': 'Нет связи',
   'link.offlineHint': 'Нет связи с сервером. Изменения отправятся, когда она вернётся',
   'link.unsaved': ['Не отправлено: {n}', 'Не отправлено: {n}', 'Не отправлено: {n}'],
-  'link.here': 'Здесь: {names}',
 
   // Roles
   'role.viewer': 'Зритель',
@@ -231,7 +228,6 @@ export const serverRu = {
   'members.passAsk': 'Передать пространство «{name}»?',
   'members.passText': 'Хозяином станет {person}. Вы останетесь редактором',
   'members.remove': 'Убрать из пространства',
-  'members.boardsNote': 'Доски остаются закрытыми: каждую открывает её хозяин',
 
   // A board of its own
   'boardTab.back': 'К пространству',
@@ -244,6 +240,8 @@ export const serverRu = {
   'boardTab.noLinkHint': 'Хозяин доски отозвал её или заменил: попросите новую',
   'server.toast.netGone': 'Папку убрали: вы уровнем выше',
   'server.toast.spaceGone': 'Пространство для вас закрыто',
+  'server.toast.notTaken': 'Последние правки не сохранены: у вас больше нет права менять',
+  'server.toast.copyMine': 'Скопировать свой текст',
   'core.change.member': 'Участник пространства',
   'core.change.partly': '{label} — частично',
 
@@ -286,7 +284,6 @@ export const serverRu = {
   'admin.account.mustChange': 'Ждёт нового пароля',
   'admin.account.active': 'Работает',
   'admin.account.never': 'Ещё не входила',
-  'admin.account.seen': 'Была {when}',
   'admin.account.actions': 'Действия: {name}',
   'admin.account.reset': 'Сбросить пароль…',
   'admin.account.makeAdmin': 'Сделать администратором',
@@ -318,7 +315,6 @@ export const serverRu = {
   'admin.handOverText': 'Пространства и доски получат нового хозяина',
   'admin.handOverTo': 'Кому',
   'admin.handOverDo': 'Передать',
-  'admin.handedOver': 'Передано: {n}',
   'admin.space.deleted': 'Удалено {when}',
   'admin.space.restore': 'Вернуть',
   'admin.space.remove': 'Удалить…',
@@ -437,7 +433,6 @@ type Texts = {
 
 export const serverEn: Texts = {
   'sign.in': 'Sign in',
-  'sign.inTitle': 'Sign in: {name}',
   'sign.up': 'Register',
   'sign.mode': 'Sign in or register',
   'sign.login': 'Login',
@@ -447,7 +442,6 @@ export const serverEn: Texts = {
   'sign.passwordPlaceholder': '{n} characters or more',
   'sign.serverPassword': 'Server password',
   'sign.serverPasswordPlaceholder': 'The administrator knows it',
-  'sign.serverPasswordAsk': 'The server has a password: enter it once',
   'sign.do': 'Sign in',
   'sign.upDo': 'Register',
   'sign.closed': 'Registration is closed here: ask the administrator for an account',
@@ -457,7 +451,9 @@ export const serverEn: Texts = {
     'The administrator is made in the first half an hour after the start, and it has passed. Restart the server and open this page again',
   'sign.setupDo': 'Create',
   'sign.serverName': 'Server name',
-  'sign.serverPasswordOptional': 'Optional: asked at registration',
+  'sign.optional': 'Optional',
+  'sign.serverPasswordOptional':
+    'Asked at registration. Without it anyone who knows the address may register',
   'sign.newPassword': 'New password',
   'sign.newPasswordTitle': 'New password',
   'sign.newPasswordText': 'The administrator has reset your password. Make up your own',
@@ -472,6 +468,8 @@ export const serverEn: Texts = {
   'sign.retry': 'Try again',
   'sign.show': 'Show the password',
   'sign.again': 'You are signed out on this device: enter the password',
+  'sign.putOut':
+    'You were signed out: sign in again. If the password does not fit, ask the administrator for a new one',
 
   // The servers of a device
   'servers.title': 'Servers',
@@ -546,12 +544,9 @@ export const serverEn: Texts = {
     'Your boards and those opened to you will be here. Yours are only yours until you share them',
   'server.ownerIs': 'Owner: {name}',
   'server.you': 'you',
-  'server.mine': 'Yours',
-  'server.where': 'Where',
   'server.inSpace': 'Workspace',
   'server.inNewSpace': 'A new workspace',
   'server.mySpace': 'My workspace',
-  'server.edited': 'Edited {when}',
   'server.spaceEdited': 'Edited {when}',
   'server.columns.name': 'Name',
   'server.columns.owner': 'Owner',
@@ -571,7 +566,6 @@ export const serverEn: Texts = {
   'server.boardTrashed': 'The board “{name}” is in the trash',
   'server.removeText':
     'The workspace is deleted for everyone, with the boards of all its members. The administrator can bring it back within 30 days',
-  'server.shared': 'Shared',
   'server.closed': 'Only you see it',
 
   'server.welcomeWhere':
@@ -593,7 +587,6 @@ export const serverEn: Texts = {
   'link.offline': 'Offline',
   'link.offlineHint': 'No connection to the server. Changes go out when it is back',
   'link.unsaved': ['Not sent: {n}', 'Not sent: {n}'],
-  'link.here': 'Here: {names}',
 
   'role.viewer': 'Viewer',
   'role.commenter': 'Commenter',
@@ -655,7 +648,6 @@ export const serverEn: Texts = {
   'members.passAsk': 'Pass the workspace “{name}” on?',
   'members.passText': '{person} becomes the owner. You stay an editor',
   'members.remove': 'Remove from the workspace',
-  'members.boardsNote': 'Boards stay closed: each is opened by its owner',
 
   'boardTab.back': 'To the workspace',
   'boardTab.gone': 'The board is closed to you or deleted',
@@ -667,6 +659,8 @@ export const serverEn: Texts = {
   'boardTab.noLinkHint': 'The owner of the board took it back or replaced it: ask for a new one',
   'server.toast.netGone': 'The folder is gone: you are one level up',
   'server.toast.spaceGone': 'The workspace is closed to you',
+  'server.toast.notTaken': 'Your last edits were not saved: you may no longer change this',
+  'server.toast.copyMine': 'Copy my text',
   'core.change.member': 'A member of the workspace',
   'core.change.partly': '{label} — in part',
 
@@ -708,7 +702,6 @@ export const serverEn: Texts = {
   'admin.account.mustChange': 'To set a new password',
   'admin.account.active': 'Active',
   'admin.account.never': 'Not signed in yet',
-  'admin.account.seen': 'Seen {when}',
   'admin.account.actions': 'Actions: {name}',
   'admin.account.reset': 'Reset password…',
   'admin.account.makeAdmin': 'Make an administrator',
@@ -740,7 +733,6 @@ export const serverEn: Texts = {
   'admin.handOverText': 'The workspaces and boards get a new owner',
   'admin.handOverTo': 'To whom',
   'admin.handOverDo': 'Hand over',
-  'admin.handedOver': 'Handed over: {n}',
   'admin.space.deleted': 'Deleted {when}',
   'admin.space.restore': 'Bring back',
   'admin.space.remove': 'Delete…',

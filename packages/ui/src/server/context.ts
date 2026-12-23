@@ -1,4 +1,4 @@
-import type { Role, ServerHome, SpaceAccess } from '@strata/backend';
+import type { NodeKind, Role, ServerHome, SpaceAccess } from '@strata/backend';
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
 
 /**
@@ -46,12 +46,42 @@ export function useBoardRole(ids: { workspace: string; board: string } | undefin
   return access?.boards[ids.board] ?? null;
 }
 
-/** One may only look at the open workspace: its notes and fields are not typed into. */
-export function useOnlyLooks(): boolean {
+/** What one may do in the open workspace; null — it is the device's, all of it one's own. */
+function useOwnAccess(): SpaceAccess | null {
   const live = useServer()?.home.live;
   const subscribe = useCallback(
     (turn: () => void) => (live ? live.subscribe(() => turn()) : never()),
     [live],
   );
-  return useSyncExternalStore(subscribe, () => live?.access?.role === 'viewer');
+  return useSyncExternalStore(subscribe, () => live?.access ?? null);
+}
+
+/** One may only look at the open workspace: its notes and fields are not typed into. */
+export function useOnlyLooks(): boolean {
+  return useOwnAccess()?.role === 'viewer';
+}
+
+/** The open workspace is one's own: its trash is one's to empty, its people to choose. */
+export function useOwns(): boolean {
+  const role = useOwnAccess()?.role;
+  return role === undefined || role === 'owner';
+}
+
+/**
+ * Which nodes one may only look at (05 §16): their names and fields are shown
+ * and not offered to change. For a viewer of the workspace — all; for anyone,
+ * a board they are no editor of.
+ */
+export function useFixed(): (node: { id: string; kind: NodeKind }) => boolean {
+  const access = useOwnAccess();
+  return useCallback(
+    ({ id, kind }) => {
+      if (!access) return false;
+      if (access.role === 'viewer') return true;
+      const role = kind === 'board' ? access.boards[id] : access.role;
+      // A board seen and not told of yet is the one just made here.
+      return role !== undefined && role !== 'editor' && role !== 'owner';
+    },
+    [access],
+  );
 }

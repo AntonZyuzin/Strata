@@ -71,6 +71,53 @@ describe('content documents to the core (10 §2.4)', () => {
     expect(pulled).toEqual(['content/kept']);
     docs.destroy();
   });
+  it('lets go of what is typed as the role is lowered, tells of it once and reads it anew (05 §16)', async () => {
+    const there = new LoroDoc();
+    there.getText('text').insert(0, 'Общее');
+    there.commit();
+    let role = true;
+    const core = {
+      openDoc: async () => there.export({ mode: 'snapshot' }),
+      pushDoc: async (_: string, update: Uint8Array) => {
+        if (!role) throw new CoreError('the role is not enough', true, 'forbidden');
+        there.import(update);
+        return false;
+      },
+    } as unknown as Core;
+    const errors: unknown[] = [];
+    const lost: string[] = [];
+    const docs = new CoreDocs(
+      core,
+      () => undefined,
+      (e) => errors.push(e),
+      (id, mine) => lost.push(`${id}: ${mine.getText('text').toString()}`),
+    );
+    const mine = await docs.doc('n');
+    const type = async (text: string) => {
+      mine.getText('text').insert(mine.getText('text').length, text);
+      mine.commit();
+      await Promise.resolve();
+    };
+    role = false;
+    // Two batches on their way: one word of it.
+    await type(' и моё');
+    const first = docs.flush();
+    await type(', и ещё');
+    await Promise.all([first, docs.flush()]);
+    expect(lost).toEqual(['n: Общее и моё, и ещё']);
+    expect(errors).toEqual([]);
+    // A role given back: what is typed from here on stands on what the server has.
+    role = true;
+    const again = await docs.doc('n');
+    expect(again.getText('text').toString()).toBe('Общее');
+    again.getText('text').insert(0, 'Наше ');
+    again.commit();
+    await Promise.resolve();
+    await docs.flush();
+    expect(there.getText('text').toString()).toBe('Наше Общее');
+    docs.destroy();
+  });
+
   it('lets go of a document the core refuses, its node in the trash, and reads the others (06 §2.2)', async () => {
     const there = new LoroDoc();
     there.getText('text').insert(0, 'Новое');

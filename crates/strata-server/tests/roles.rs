@@ -435,6 +435,31 @@ async fn guests_are_the_administrators_to_turn_away() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn access_is_outside_undo_and_the_history() {
+    // 05 §16 п. 7: who may what is no change of the workspace.
+    let c = Scene::new().await;
+    c.give(None, Some("editor")).await;
+    let mut ann = c.ann.window(&c.s, &c.space).await;
+    ann.apply(json!([{ "op": "rename", "id": c.board, "name": "План 2" }]))
+        .await;
+    let journal = json!({ "call": "journal", "limit": 50 });
+    let before = ann.call(journal.clone()).await;
+    c.give(None, Some("commenter")).await;
+    assert_eq!(
+        ann.call(journal).await,
+        before,
+        "nothing of it in the history"
+    );
+    let undone = ann.call(json!({ "call": "undo" })).await;
+    assert_eq!(undone["type"], "reverted", "{undone}");
+    let boards = c.bob.get(&c.s, "/boards").await;
+    assert_eq!(
+        (&boards["boards"][0]["name"], &boards["boards"][0]["role"]),
+        (&json!("План"), &json!("commenter"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_board_leaves_ones_list_when_one_leaves_it() {
     let c = Scene::new().await;
     c.give(None, Some("editor")).await;

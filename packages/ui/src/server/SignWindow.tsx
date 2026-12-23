@@ -304,8 +304,9 @@ export function SignWindow(props: {
               autoComplete="off"
               placeholder={t(
                 locale,
-                mode === 'setup' ? 'sign.serverPasswordOptional' : 'sign.serverPasswordPlaceholder',
+                mode === 'setup' ? 'sign.optional' : 'sign.serverPasswordPlaceholder',
               )}
+              title={mode === 'setup' ? t(locale, 'sign.serverPasswordOptional') : undefined}
               invalid={wrong === 'server'}
               describedBy={wrong === 'server' ? `${id}-failure` : undefined}
               inputRef={at.server}

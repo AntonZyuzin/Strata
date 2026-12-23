@@ -34,8 +34,6 @@ export type ServerEvent =
   /** To be read again; `docs` null — every open document, one may have missed some. */
   | { type: 'changed'; ws: string; by: string | null; graph: boolean; docs: string[] | null }
   | { type: 'access'; ws: string; access: SpaceAccess }
-  /** The members with a window on the workspace. */
-  | { type: 'here'; ws: string; people: string[] }
   /** The lists of workspaces and boards changed. */
   | { type: 'lists' }
   /** The comments on a board changed (05 §15); null — on any of the workspace. */
@@ -345,9 +343,6 @@ export class Connection {
         return;
       case 'access':
         this.told(ws, m);
-        return;
-      case 'here':
-        this.emit({ type: 'here', ws, people: m.people as string[] });
         return;
       case 'lists':
         this.emit({ type: 'lists' });

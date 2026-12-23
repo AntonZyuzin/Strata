@@ -183,6 +183,31 @@ export function MoreButton(props: {
   );
 }
 
+const buttonOf = (at: EventTarget) => (at instanceof Element ? at.closest('button') : null);
+
+/**
+ * A pressed button has the keys, as in Chromium: WebKit takes them from
+ * where they were and gives them to nobody, and a window the button opened
+ * would not know whom to give them back. For the element all of it is in.
+ */
+export function usePressedFocus() {
+  const pressed = useRef<Element | null>(null);
+  return {
+    // A press that is to leave the keys where they are says so itself.
+    onMouseDown: (e: React.MouseEvent) => {
+      pressed.current = e.defaultPrevented ? null : buttonOf(e.target);
+    },
+    onClickCapture: (e: React.MouseEvent) => {
+      const b = buttonOf(e.target);
+      const now = document.activeElement;
+      if (b && b === pressed.current && b !== now && (now === null || now.contains(b))) {
+        b.focus({ preventScroll: true });
+      }
+      pressed.current = null;
+    },
+  };
+}
+
 /** A label over its field; the field takes the row's width. */
 export function Field(props: { label: string; children: ReactNode }) {
   return (
@@ -202,6 +227,7 @@ export function PasswordField(props: {
   onValue: (v: string) => void;
   autoComplete: string;
   placeholder?: string | undefined;
+  title?: string | undefined;
   invalid?: boolean | undefined;
   describedBy?: string | undefined;
   inputRef?: React.Ref<HTMLInputElement> | undefined;
@@ -217,6 +243,7 @@ export function PasswordField(props: {
           type={shown ? 'text' : 'password'}
           value={props.value}
           placeholder={props.placeholder}
+          title={props.title}
           autoComplete={props.autoComplete}
           aria-invalid={props.invalid || undefined}
           aria-describedby={props.describedBy}

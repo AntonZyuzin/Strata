@@ -244,18 +244,6 @@ async fn one_taken_out_is_out_at_once() {
     let c = scene().await;
     let mut ann = c.ann.window(&c.s, &c.space).await;
     let mut bob = c.bob.window(&c.s, &c.space).await;
-    let here = |who: &[&Person]| {
-        let mut ids: Vec<&str> = who.iter().map(|p| p.id.as_str()).collect();
-        ids.sort_unstable();
-        json!(ids)
-    };
-    let mut last = Value::Null;
-    for v in ann.told().await {
-        if v["t"] == "here" {
-            last = v["people"].clone();
-        }
-    }
-    assert_eq!(last, here(&[&c.ann, &c.bob]));
     let path = format!("/spaces/{}/members/{}", c.space, c.bob.id);
     c.ann.done(&c.s, "DELETE", &path, None).await;
     let access = bob.event("access").await;
@@ -263,7 +251,6 @@ async fn one_taken_out_is_out_at_once() {
         (&access["role"], &access["boards"]),
         (&Value::Null, &json!({}))
     );
-    assert_eq!(ann.event("here").await["people"], here(&[&c.ann]));
     bob.told().await;
     // What goes on there he hears no more, and his call is refused.
     ann.make(&c.root, "note", "Без Боба").await;

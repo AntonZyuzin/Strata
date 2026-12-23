@@ -114,7 +114,8 @@ test('from the first start to a board shared and a password reset', async ({ bro
   await expect(b.getByRole('heading', { name: 'Новый пароль' })).toBeVisible();
   await b.getByRole('textbox', { name: 'Новый пароль' }).fill(`${PASSWORD}-2`);
   await b.keyboard.press('Enter');
-  await expect(b.getByRole('button', { name: /^План/ })).toBeVisible();
+  // In again, where he was.
+  await boardShown(b);
 });
 
 /** Whether a board of the open workspace is met where it may be: `other` is one that is. */
@@ -437,6 +438,92 @@ test('two in one workspace: steps and undo of each, a viewer changes nothing', a
   await bob.page.keyboard.press('Escape');
   expect(await names(bob.page)).toEqual(['Зима']);
   expect(await names(ann.page)).toEqual(['Зима']);
+});
+
+test('one who only looks moves nothing, and the panel and «Ноды» offer nothing to change', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { id: space } = await ann.ask<{ id: string }>('POST', '/spaces', { name: 'Дело' });
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'viewer' });
+  await ann.page.goto(`${server.url}/healthz`);
+  const { root } = (await call(ann.page, space, { call: 'workspace' })) as { root: string };
+  const [task, part, gone] = [newId(), newId(), newId()];
+  const make = (id: string, kind: string, name: string, x: number) => ({
+    op: 'createNode',
+    id,
+    kind,
+    name,
+    net: root,
+    x,
+    y: 0,
+  });
+  await call(ann.page, space, {
+    call: 'apply',
+    ops: [
+      make(task, 'task', 'Меню на осень', 0),
+      make(part, 'task', 'Выбрать супы', 200),
+      make(gone, 'note', 'Черновик', 400),
+      { op: 'connect', from: task, to: part },
+      { op: 'setAttr', id: task, key: 'status', value: 'doing' },
+      { op: 'setAttr', id: task, key: 'deadline', value: '2027-03-08' },
+    ],
+    label: { key: 'create' },
+  });
+  const page = bob.page;
+  await page.goto(`${server.url}/w/${space}?plain`);
+  await page.waitForFunction(() => window.__strataWs?.graph()?.nodes.size === 3);
+
+  // The bubble stays under the hand, and it is said why.
+  const drawn = () =>
+    page.evaluate((id) => {
+      const ws = window.__strataWs;
+      const at = ws?.view.nodeAt(id);
+      if (!ws || !at) throw new Error('not drawn');
+      const s = ws.view.camera.toScreen(at.x, at.y);
+      const r = ws.view.canvas.getBoundingClientRect();
+      return { x: r.left + s.x, y: r.top + s.y };
+    }, task);
+  const from = await drawn();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 90, { steps: 6 });
+  expect(await drawn()).toEqual(from);
+  await page.mouse.up();
+  await expect(page.locator('.toast')).toHaveText(['Вы здесь зритель: изменить нельзя']);
+  expect(await drawn()).toEqual(from);
+
+  // The panel has the values, and nothing to press but what leads elsewhere.
+  await page.mouse.click(from.x, from.y);
+  const panel = page.locator('.ws-inspector');
+  await expect(panel.locator('.ins-fixed')).toHaveText(['В работе', '—', '08/03/2027', '—', '—']);
+  const typed = 'select, input:not(:disabled), [contenteditable="true"]';
+  await expect(panel.locator(typed).filter({ visible: true })).toHaveCount(0);
+  // No description, no heading of one either.
+  await expect(panel.locator('.ins-heading').filter({ visible: true })).toHaveText([/^Подзадачи/]);
+  await expect(panel.getByRole('button')).toHaveText(['×', 'Выбрать супы']);
+
+  // «Ноды»: a double click on a name opens, the menu has no renaming.
+  const row = page.locator(`[data-layer="${task}"] .layer-name`);
+  await row.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Открыть' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Переименовать' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await row.locator('.layer-label').dblclick();
+  await expect(page.locator('.layer-row input')).toHaveCount(0);
+
+  // An editor changes them, and leaves the trash to the owner to empty.
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
+  await expect(panel.locator('select').first()).toBeVisible();
+  await call(ann.page, space, {
+    call: 'apply',
+    ops: [{ op: 'trash', ids: [gone] }],
+    label: { key: 'delete' },
+  });
+  await expect(page.locator('.layers-trash')).toBeVisible();
+  await expect(page.locator('.layers-trash-empty')).toHaveCount(0);
 });
 
 test('a link opens the board to one without an account, till it is taken back', async ({

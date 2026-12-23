@@ -236,6 +236,13 @@
   text-overflow: ellipsis;
 }
 
+/* The tabs need the room: whose account it is stays in the button's tooltip. */
+@media (max-width: 900px) {
+  .srv-account-name {
+    display: none;
+  }
+}
+
 .srv-offline {
   display: flex;
   flex: none;
@@ -271,7 +278,7 @@
 
 .srv-guest-name {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 8ch;
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -299,6 +306,13 @@
   flex: none;
 }
 
+/* Little room: the board's name before all else, and «Войти» says the rest. */
+@media (max-width: 640px) {
+  .srv-guest-note {
+    display: none;
+  }
+}
+
 /* --- the home */
 
 .srv-home {
@@ -308,6 +322,12 @@
 
 .srv-group + .srv-group {
   margin-top: calc(24 * var(--u));
+}
+
+/* The keys begin at a heading, or come back to it: nothing there to press. */
+.srv-group-top .home-group:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .srv-group-top {

@@ -939,10 +939,7 @@ impl Hub {
     }
 
     pub fn disconnect(&self, id: u64) {
-        let gone = lock(&self.windows).remove(&id);
-        for space in gone.map(|w| w.spaces).unwrap_or_default() {
-            self.tell_people(&space);
-        }
+        lock(&self.windows).remove(&id);
     }
 
     /// Guests with a window now: all of them, those by `link` and those from
@@ -963,35 +960,30 @@ impl Hub {
     /// changes. A member joins the workspace's people (05 §10). The roles
     /// the window has there.
     pub fn open(&self, id: u64, person: &Person, space: &str) -> Result<Value> {
-        let told = {
-            let room = self.room(space)?;
-            let mut core = lock(&room.core);
-            let core = &mut *core;
-            self.ready(space, &room, core)?;
-            let seer = self.seer(core, space, person)?;
-            if seer.out() {
-                return Err(SpaceError::Closed);
+        let room = self.room(space)?;
+        let mut core = lock(&room.core);
+        let core = &mut *core;
+        self.ready(space, &room, core)?;
+        let seer = self.seer(core, space, person)?;
+        if seer.out() {
+            return Err(SpaceError::Closed);
+        }
+        if let (Some(a), Some(_)) = (person.account(), seer.sight.space) {
+            if let Some(account) = self.db.account(a)? {
+                self.join(core, space, &account)?;
             }
-            if let (Some(a), Some(_)) = (person.account(), seer.sight.space) {
-                if let Some(account) = self.db.account(a)? {
-                    self.join(core, space, &account)?;
-                }
-                self.db.opened(space, a)?;
-            }
-            if let Some(w) = lock(&self.windows).get_mut(&id) {
-                w.spaces.insert(space.to_owned());
-            }
-            seer.told()
-        };
-        self.tell_people(space);
-        Ok(told)
+            self.db.opened(space, a)?;
+        }
+        if let Some(w) = lock(&self.windows).get_mut(&id) {
+            w.spaces.insert(space.to_owned());
+        }
+        Ok(seer.told())
     }
 
     pub fn leave(&self, id: u64, space: &str) {
         if let Some(w) = lock(&self.windows).get_mut(&id) {
             w.spaces.remove(space);
         }
-        self.tell_people(space);
     }
 
     /// The account as a person of the workspace, named as it is now.
@@ -1032,29 +1024,6 @@ impl Hub {
             .into_iter()
             .map(|p| Ok((p.clone(), self.seer(core, space, &p)?)))
             .collect()
-    }
-
-    /// The members who have a window on `space`, each once: «Кто здесь». To
-    /// the members: one let in to a board only is not told who is around it,
-    /// nor the others of them.
-    fn tell_people(&self, space: &str) {
-        let Ok(room) = self.room(space) else { return };
-        let mut core = lock(&room.core);
-        let mut here = BTreeSet::new();
-        let mut to = Vec::new();
-        for (_, who, out) in self.windows_on(space) {
-            let member = self
-                .seer(&mut core, space, &who.person)
-                .is_ok_and(|s| s.sight.space.is_some());
-            if member && let Some(a) = who.person.account() {
-                here.insert(a.to_owned());
-                to.push(out);
-            }
-        }
-        let e = json!({ "t": "here", "ws": space, "people": here });
-        for out in to {
-            out.tell(&e);
-        }
     }
 
     fn tell_window(&self, who: &Who, e: &Value) {
@@ -1111,24 +1080,20 @@ impl Hub {
         f: impl FnOnce(&Db) -> Result<T>,
     ) -> Result<T> {
         let room = self.room(space)?;
-        let out = {
-            let mut core = lock(&room.core);
-            let core = &mut *core;
-            self.ready(space, &room, core)?;
-            let before = self.seers_here(core, space)?;
-            let out = f(&self.db)?;
-            core.seers.clear();
-            let changes = self.close_names(space, core, by)?;
-            self.retell(core, space, &before)?;
-            if changes.graph || !changes.docs.is_empty() {
-                self.spread(core, space, by, &changes, None)?;
-            }
-            if let Some(canvas) = board.and_then(|b| NodeId::parse(b).ok()) {
-                self.tell_board(core, space, &canvas, |_| true)?;
-            }
-            out
-        };
-        self.tell_people(space);
+        let mut core = lock(&room.core);
+        let core = &mut *core;
+        self.ready(space, &room, core)?;
+        let before = self.seers_here(core, space)?;
+        let out = f(&self.db)?;
+        core.seers.clear();
+        let changes = self.close_names(space, core, by)?;
+        self.retell(core, space, &before)?;
+        if changes.graph || !changes.docs.is_empty() {
+            self.spread(core, space, by, &changes, None)?;
+        }
+        if let Some(canvas) = board.and_then(|b| NodeId::parse(b).ok()) {
+            self.tell_board(core, space, &canvas, |_| true)?;
+        }
         Ok(out)
     }
 

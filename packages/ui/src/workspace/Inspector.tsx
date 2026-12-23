@@ -12,13 +12,13 @@ import {
   type TaskRow,
 } from '@strata/backend';
 import { glyphUrl, people as palette } from '@strata/design-tokens';
-import { createNoteEditor, type EmbedSource } from '@strata/editor';
+import { createNoteEditor, type EmbedSource, noteText } from '@strata/editor';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { ASSET_ICONS, Icon, nodeIcon } from '../icons/Icon';
-import type { Clock, DateFormat } from '../prefs';
-import { useOnlyLooks } from '../server/context';
+import { type Clock, type DateFormat, showWhen } from '../prefs';
+import { useFixed, useOnlyLooks } from '../server/context';
 import { Glyph, IconButton } from '../TabBar';
 import { viewable } from './AssetWindow';
 import { ListItems } from './ListItems';
@@ -78,6 +78,46 @@ function field(locale: Locale, key: AttrKey): string {
   return t(locale, `ins.${key}` as MessageKey);
 }
 
+/** A field that is not one's to change (05 §16): its value, and nothing to press. */
+function Fixed(props: { text: string }) {
+  return (
+    <span className="ins-fixed" title={props.text}>
+      {props.text}
+    </span>
+  );
+}
+
+/** A value out of a few; not one's to change — the value alone. */
+function Choice(props: {
+  locale: Locale;
+  label: string;
+  value: string | undefined;
+  values: readonly string[];
+  /** The catalog's prefix of the values' names. */
+  names: 'status' | 'priority';
+  fixed: boolean;
+  onChoose: (v: string | null) => void;
+}) {
+  const { locale, value } = props;
+  const name = (v: string) => t(locale, `${props.names}.${v}` as MessageKey);
+  if (props.fixed) return <Fixed text={value ? name(value) : t(locale, 'ins.none')} />;
+  return (
+    <select
+      className="field"
+      aria-label={props.label}
+      value={value ?? ''}
+      onChange={(e) => props.onChoose(e.currentTarget.value || null)}
+    >
+      <option value="">{t(locale, 'ins.none')}</option>
+      {props.values.map((v) => (
+        <option key={v} value={v}>
+          {name(v)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /**
  * A text field that writes on Enter or when it loses focus, and takes the
  * typing back on Esc; a field for a new one empties.
@@ -129,10 +169,25 @@ function Commit(props: {
  * read as a heading), as a window's title names what it shows; a click
  * turns it into a field: Enter or leaving it renames, Esc keeps the name.
  */
-function Title(props: { locale: Locale; name: string; onRename: (name: string) => void }) {
+function Title(props: {
+  locale: Locale;
+  name: string;
+  /** Not one's to rename (05 §16): the words alone. */
+  fixed: boolean;
+  onRename: (name: string) => void;
+}) {
   const { locale } = props;
   const [editing, setEditing] = useState(false);
   const shown = props.name || t(locale, 'note.untitled');
+  if (props.fixed) {
+    return (
+      <h2>
+        <span className="ins-title-name is-fixed" title={shown}>
+          {shown}
+        </span>
+      </h2>
+    );
+  }
   if (editing) {
     return (
       <input
@@ -178,6 +233,9 @@ function Title(props: { locale: Locale; name: string; onRename: (name: string) =
  * editor has no use for (no selection to drop) leaves it: `onEscape`.
  */
 function Description(props: {
+  heading: string;
+  /** Not one's to change (05 §16): the text is read, and with none there is no section. */
+  fixed: boolean;
   load: () => Promise<LoroDoc | null>;
   embeds?: EmbedSource | undefined;
   onEscape: () => void;
@@ -189,7 +247,8 @@ function Description(props: {
   embeds.current = props.embeds;
   const leave = useRef(props.onEscape);
   leave.current = props.onEscape;
-  const readOnly = useOnlyLooks();
+  const readOnly = props.fixed;
+  const [empty, setEmpty] = useState(true);
   // The panel is keyed by its node: the editor is made once, not on every new `load`.
   useEffect(() => {
     let live = true;
@@ -206,7 +265,13 @@ function Description(props: {
     void load.current().then((doc) => {
       if (!live || !doc || !el) return;
       const ed = createNoteEditor({ parent: el, doc, embeds: embeds.current, readOnly });
-      destroy = () => ed.destroy();
+      const look = () => setEmpty(noteText(doc).length === 0);
+      const off = doc.subscribe(look);
+      look();
+      destroy = () => {
+        off();
+        ed.destroy();
+      };
     });
     return () => {
       live = false;
@@ -215,8 +280,21 @@ function Description(props: {
     };
   }, [readOnly]);
   return (
-    // The canvas leaves keys typed into an editable field alone.
-    <div className="ins-description" ref={host} />
+    <section className="ins-section" hidden={readOnly && empty}>
+      <h3 className="ins-heading">{props.heading}</h3>
+      {/* The canvas leaves keys typed into an editable field alone. */}
+      <div className={readOnly ? 'ins-description is-fixed' : 'ins-description'} ref={host} />
+    </section>
+  );
+}
+
+/** A person as the panel names them: their colour and the name. */
+function PersonName(props: { color: number | undefined; name: string }) {
+  return (
+    <>
+      <i style={{ background: palette[props.color ?? 0] }} aria-hidden="true" />
+      {props.name}
+    </>
   );
 }
 
@@ -225,6 +303,8 @@ function Rows(props: {
   locale: Locale;
   rows: TaskRow[];
   ticked: (r: TaskRow) => boolean;
+  /** Not one's to tick (05 §16). */
+  fixed: boolean;
   onTick: (r: TaskRow, on: boolean) => void;
   onFocus: (id: string) => void;
 }) {
@@ -239,6 +319,7 @@ function Rows(props: {
                 className="ins-tick"
                 aria-label={r.name}
                 checked={props.ticked(r)}
+                disabled={props.fixed}
                 onChange={(e) => props.onTick(r, e.currentTarget.checked)}
               />
             ) : (
@@ -275,6 +356,7 @@ function Places(props: {
   onFocused: () => void;
 }) {
   const { locale, node: n, actions: a } = props;
+  const looks = useOnlyLooks();
   const list = useRef<HTMLUListElement>(null);
   const focused = useRef(props.onFocused);
   focused.current = props.onFocused;
@@ -308,7 +390,7 @@ function Places(props: {
             </button>
             {/* Two columns in every row, an empty cell where a row has no
                 such step: the house always left of the ×. */}
-            {p.primary ? (
+            {p.primary || looks ? (
               <span className="place-slot" />
             ) : (
               <button
@@ -321,7 +403,7 @@ function Places(props: {
                 <Glyph name="home" />
               </button>
             )}
-            {here ? (
+            {here || looks ? (
               <span className="place-slot" />
             ) : (
               <IconButton
@@ -342,7 +424,7 @@ function Links(props: {
   locale: Locale;
   links: Linked[];
   onFocus: (id: string) => void;
-  onUnlink?: (l: Linked) => void;
+  onUnlink?: ((l: Linked) => void) | undefined;
 }) {
   const { locale } = props;
   return (
@@ -392,6 +474,7 @@ export function Inspector(props: {
   edge?: ReactNode;
 }) {
   const { locale, node: n, people, actions: a } = props;
+  const fixed = useFixed()(n);
   const [adding, setAdding] = useState(false);
   /**
    * Ticks just made, shown at once on the preview they were made on: every
@@ -408,6 +491,8 @@ export function Inspector(props: {
   const free = people.filter((p) => !assigned.has(p.id));
   const materials = n.outputs.filter((l) => !isTask(l.kind));
   const parents = n.inputs.filter((l) => isTask(l.kind));
+  const when = (v: string | undefined) =>
+    showWhen(v, props.when.date, props.when.clock) || t(locale, 'ins.none');
   const linkable = a.candidates.filter(
     (c) => c.id !== n.id && !n.outputs.some((o) => o.id === c.id),
   );
@@ -428,7 +513,7 @@ export function Inspector(props: {
         <span className="ins-kind" title={kindName} role="img" aria-label={kindName}>
           <Icon name={nodeIcon(n.kind, n)} />
         </span>
-        <Title locale={locale} name={n.name} onRename={a.rename} />
+        <Title locale={locale} name={n.name} fixed={fixed} onRename={a.rename} />
         {/* Icons, not words (owner, 2026-10-24): an eye shows what opens. */}
         {openable ? (
           <button
@@ -456,7 +541,7 @@ export function Inspector(props: {
         </button>
       </header>
       <div className="ins-body">
-        <section className="ins-section">
+        <section className="ins-section" hidden={fixed && n.kind !== 'asset' && !task}>
           {n.kind === 'asset' ? (
             <div className="ins-asset" data-type={type ?? ''}>
               {shown && (type === 'image' || type === 'url') ? (
@@ -474,9 +559,11 @@ export function Inspector(props: {
               {/* Each fact once on the screen (owner, 2026-10-24): the file and the link
                   open by an icon beside their own control, not as a second copy of them. */}
               <div className="ins-asset-row">
-                <button type="button" onClick={() => fileInput.current?.click()}>
-                  {t(locale, 'ins.pickFile')}
-                </button>
+                {fixed ? null : (
+                  <button type="button" onClick={() => fileInput.current?.click()}>
+                    {t(locale, 'ins.pickFile')}
+                  </button>
+                )}
                 {shown && (type === 'pdf' || type === 'file') ? (
                   <a
                     href={shown}
@@ -503,12 +590,16 @@ export function Inspector(props: {
                 }}
               />
               <div className="ins-asset-row">
-                <Commit
-                  value={n.url ?? ''}
-                  label={t(locale, 'ins.url')}
-                  placeholder="https://"
-                  onCommit={(v) => a.attr('url', linkOf(v) || null)}
-                />
+                {fixed ? (
+                  n.url && <Fixed text={n.url} />
+                ) : (
+                  <Commit
+                    value={n.url ?? ''}
+                    label={t(locale, 'ins.url')}
+                    placeholder="https://"
+                    onCommit={(v) => a.attr('url', linkOf(v) || null)}
+                  />
+                )}
                 {n.url ? (
                   <a
                     href={n.url}
@@ -528,62 +619,66 @@ export function Inspector(props: {
             <dl className="ins-fields">
               <dt className="ins-label">{field(locale, 'status')}</dt>
               <dd className="ins-value">
-                <select
-                  className="field"
-                  aria-label={field(locale, 'status')}
-                  value={n.status ?? ''}
-                  onChange={(e) => a.attr('status', e.currentTarget.value || null)}
-                >
-                  <option value="">{t(locale, 'ins.none')}</option>
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {t(locale, `status.${s}` as MessageKey)}
-                    </option>
-                  ))}
-                </select>
+                <Choice
+                  locale={locale}
+                  label={field(locale, 'status')}
+                  value={n.status}
+                  values={STATUSES}
+                  names="status"
+                  fixed={fixed}
+                  onChoose={(v) => a.attr('status', v)}
+                />
               </dd>
               <dt className="ins-label">{field(locale, 'start')}</dt>
               <dd className="ins-value">
-                <WhenField
-                  locale={locale}
-                  label={field(locale, 'start')}
-                  value={n.start}
-                  {...props.when}
-                  onChange={(v) => a.attr('start', v)}
-                />
+                {fixed ? (
+                  <Fixed text={when(n.start)} />
+                ) : (
+                  <WhenField
+                    locale={locale}
+                    label={field(locale, 'start')}
+                    value={n.start}
+                    {...props.when}
+                    onChange={(v) => a.attr('start', v)}
+                  />
+                )}
               </dd>
               <dt className="ins-label">{field(locale, 'deadline')}</dt>
               <dd className="ins-value">
-                <WhenField
-                  locale={locale}
-                  label={field(locale, 'deadline')}
-                  value={n.deadline}
-                  {...props.when}
-                  onChange={(v) => a.attr('deadline', v)}
-                />
+                {fixed ? (
+                  <Fixed text={when(n.deadline)} />
+                ) : (
+                  <WhenField
+                    locale={locale}
+                    label={field(locale, 'deadline')}
+                    value={n.deadline}
+                    {...props.when}
+                    onChange={(v) => a.attr('deadline', v)}
+                  />
+                )}
               </dd>
               <dt className="ins-label">{field(locale, 'priority')}</dt>
               <dd className="ins-value">
-                <select
-                  className="field"
-                  aria-label={field(locale, 'priority')}
-                  value={n.priority ?? ''}
-                  onChange={(e) => a.attr('priority', e.currentTarget.value || null)}
-                >
-                  <option value="">{t(locale, 'ins.none')}</option>
-                  {PRIORITIES.map((p) => (
-                    <option key={p} value={p}>
-                      {t(locale, `priority.${p}` as MessageKey)}
-                    </option>
-                  ))}
-                </select>
+                <Choice
+                  locale={locale}
+                  label={field(locale, 'priority')}
+                  value={n.priority}
+                  values={PRIORITIES}
+                  names="priority"
+                  fixed={fixed}
+                  onChoose={(v) => a.attr('priority', v)}
+                />
               </dd>
               <dt className="ins-label">{t(locale, 'ins.assignees')}</dt>
               <dd className="ins-value ins-people">
                 {(n.assignees ?? []).map((id) => {
                   const p = people.find((x) => x.id === id);
                   const name = p?.name ?? id;
-                  return (
+                  return fixed ? (
+                    <span key={id} className="ins-chip" title={name}>
+                      <PersonName color={p?.color} name={name} />
+                    </span>
+                  ) : (
                     <button
                       key={id}
                       type="button"
@@ -591,12 +686,13 @@ export function Inspector(props: {
                       title={t(locale, 'ins.unassign', { name })}
                       onClick={() => a.assign(id, false)}
                     >
-                      <i style={{ background: palette[p?.color ?? 0] }} aria-hidden="true" />
-                      {name}
+                      <PersonName color={p?.color} name={name} />
                     </button>
                   );
                 })}
-                {adding ? (
+                {fixed ? (
+                  (n.assignees ?? []).length === 0 && <Fixed text={t(locale, 'ins.none')} />
+                ) : adding ? (
                   <Commit
                     value=""
                     label={t(locale, 'ins.personName')}
@@ -630,7 +726,7 @@ export function Inspector(props: {
               </dd>
             </dl>
           ) : null}
-          {n.kind === 'asset' ? (
+          {n.kind === 'asset' && !fixed ? (
             // A picker of its own: the label above, the choices the panel's width (like Figma).
             <div className="ins-block">
               <span className="ins-label">{t(locale, 'ins.icon')}</span>
@@ -661,55 +757,59 @@ export function Inspector(props: {
               </div>
             </div>
           ) : null}
-          <div className="ins-block">
-            <span className="ins-label">{field(locale, 'color')}</span>
-            <div className="ins-colors">
-              <button
-                type="button"
-                className={
-                  n.color === undefined ? 'ins-swatch is-none is-active' : 'ins-swatch is-none'
-                }
-                aria-label={t(locale, 'ins.noColor')}
-                title={t(locale, 'ins.noColor')}
-                aria-pressed={n.color === undefined}
-                onClick={() => a.attr('color', null)}
-              />
-              {palette.map((c, i) => (
+          {fixed ? null : (
+            <div className="ins-block">
+              <span className="ins-label">{field(locale, 'color')}</span>
+              <div className="ins-colors">
                 <button
-                  key={c}
                   type="button"
-                  className={n.color === i ? 'ins-swatch is-active' : 'ins-swatch'}
-                  style={{ background: c }}
-                  aria-label={`${field(locale, 'color')} ${i + 1}`}
-                  title={`${field(locale, 'color')} ${i + 1}`}
-                  aria-pressed={n.color === i}
-                  onClick={() => a.attr('color', i)}
+                  className={
+                    n.color === undefined ? 'ins-swatch is-none is-active' : 'ins-swatch is-none'
+                  }
+                  aria-label={t(locale, 'ins.noColor')}
+                  title={t(locale, 'ins.noColor')}
+                  aria-pressed={n.color === undefined}
+                  onClick={() => a.attr('color', null)}
                 />
-              ))}
+                {palette.map((c, i) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={n.color === i ? 'ins-swatch is-active' : 'ins-swatch'}
+                    style={{ background: c }}
+                    aria-label={`${field(locale, 'color')} ${i + 1}`}
+                    title={`${field(locale, 'color')} ${i + 1}`}
+                    aria-pressed={n.color === i}
+                    onClick={() => a.attr('color', i)}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </section>
         <Props locale={locale} node={n} />
         {described ? (
-          <section className="ins-section">
-            <h3 className="ins-heading">
-              {t(locale, n.kind === 'note' ? 'ins.text' : 'ins.description')}
-            </h3>
-            <Description load={a.content} embeds={a.embeds} onEscape={a.toCanvas} />
-          </section>
+          <Description
+            heading={t(locale, n.kind === 'note' ? 'ins.text' : 'ins.description')}
+            fixed={fixed}
+            load={a.content}
+            embeds={a.embeds}
+            onEscape={a.toCanvas}
+          />
         ) : null}
         {n.kind === 'checklist' ? (
           <section className="ins-section">
             <ListItems
               locale={locale}
               load={a.content}
+              fixed={fixed}
               focus={props.focusList}
               onFocused={props.onListFocused}
               onCount={a.count}
             />
           </section>
         ) : null}
-        {task ? (
+        {task && !(fixed && n.subtasks.length === 0) ? (
           <section className="ins-section">
             <h3 className="ins-heading">
               {t(locale, project ? 'ins.tasks' : 'ins.subtasks')}
@@ -725,6 +825,7 @@ export function Inspector(props: {
                 locale={locale}
                 rows={n.subtasks}
                 ticked={ticked}
+                fixed={fixed}
                 onTick={(r, on) => {
                   setMade({ on: n.subtasks, ticks: { ...ticks, [r.id]: on } });
                   a.done(r.id, r.name, on);
@@ -732,16 +833,18 @@ export function Inspector(props: {
                 onFocus={a.focus}
               />
             ) : null}
-            <Commit
-              value=""
-              label={t(locale, project ? 'ins.newTask' : 'ins.newSubtask')}
-              placeholder={t(locale, project ? 'ins.newTask' : 'ins.newSubtask')}
-              fresh
-              onCommit={(v) => v && a.subtask(v)}
-            />
+            {fixed ? null : (
+              <Commit
+                value=""
+                label={t(locale, project ? 'ins.newTask' : 'ins.newSubtask')}
+                placeholder={t(locale, project ? 'ins.newTask' : 'ins.newSubtask')}
+                fresh
+                onCommit={(v) => v && a.subtask(v)}
+              />
+            )}
           </section>
         ) : null}
-        {task ? (
+        {task && !(fixed && materials.length === 0) ? (
           <section className="ins-section">
             <h3 className="ins-heading">{t(locale, 'ins.materials')}</h3>
             {materials.length > 0 ? (
@@ -749,10 +852,10 @@ export function Inspector(props: {
                 locale={locale}
                 links={materials}
                 onFocus={a.focus}
-                onUnlink={(l) => a.unlink(n.id, l.id)}
+                onUnlink={fixed ? undefined : (l) => a.unlink(n.id, l.id)}
               />
             ) : null}
-            {linkable.length > 0 ? (
+            {linkable.length > 0 && !fixed ? (
               <select
                 className="field ins-add"
                 aria-label={t(locale, 'ins.addLink')}

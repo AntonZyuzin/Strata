@@ -3,7 +3,7 @@ import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { useEffect, useRef, useState } from 'react';
 import { errorText } from '../errors';
-import { BoardWindow } from '../proto/BoardWindow';
+import { type BoardUndo, BoardWindow } from '../proto/BoardWindow';
 import { CoreDocs } from '../workspace/docs';
 import { WindowGuard } from '../workspace/WindowGuard';
 import { useAccess, useServer } from './context';
@@ -14,6 +14,9 @@ type Shown =
   /** Closed to one, or deleted; or its link taken back. */
   | { t: 'gone' }
   | { t: 'failed'; error: unknown };
+
+/** How long a refusal is said over the board. */
+const REFUSED_MS = 10_000;
 
 /** The board is not there for whoever asks: closed, in the trash or deleted. */
 const isGone = (e: unknown) =>
@@ -33,6 +36,8 @@ export function BoardScreen(props: {
   /** How one came: a link's guest is told of the link, not of the owner. */
   gone?: 'link' | undefined;
   onName?: ((name: string) => void) | undefined;
+  /** The board's undo for the bar; null — nothing was changed here. */
+  onUndo?: ((undo: BoardUndo | null) => void) | undefined;
   /** To its workspace, for one who is in it. */
   onSpace?: ((space: string) => void) | undefined;
   onHome?: (() => void) | undefined;
@@ -46,6 +51,11 @@ export function BoardScreen(props: {
   localeRef.current = locale;
   const named = useRef(props.onName);
   named.current = props.onName;
+  useEffect(() => {
+    if (refusal === null) return;
+    const id = setTimeout(() => setRefusal(null), REFUSED_MS);
+    return () => clearTimeout(id);
+  }, [refusal]);
 
   useEffect(() => {
     if (!home) return;
@@ -55,7 +65,17 @@ export function BoardScreen(props: {
       if (!live) return;
       setRefusal(errorText(localeRef.current, e));
     };
-    const docs = new CoreDocs(core, () => undefined, failed);
+    const docs = new CoreDocs(
+      core,
+      () => undefined,
+      failed,
+      () => {
+        if (!live) return;
+        setRefusal(t(localeRef.current, 'server.toast.notTaken'));
+        setShown({ t: 'opening' });
+        show();
+      },
+    );
     const read = async () => {
       const node = await core.node(board);
       if (!live) return;
@@ -68,10 +88,12 @@ export function BoardScreen(props: {
       const doc = await docs.doc(board);
       if (live && name !== undefined) setShown({ t: 'open', name, doc });
     };
-    void open().catch((e: unknown) => {
-      if (!live) return;
-      setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
-    });
+    const show = () =>
+      void open().catch((e: unknown) => {
+        if (!live) return;
+        setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
+      });
+    show();
     const off = events.subscribe((e) => {
       if (e.type === 'changed') {
         if (e.docs === null || e.docs.includes(`content/${board}`)) {
@@ -139,6 +161,7 @@ export function BoardScreen(props: {
           alone={{
             onSpace: access?.role && props.onSpace ? () => props.onSpace?.(space) : undefined,
             refusal,
+            onUndo: props.onUndo,
           }}
           mode="full"
           thread={props.thread}

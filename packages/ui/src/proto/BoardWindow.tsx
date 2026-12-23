@@ -8,6 +8,7 @@ import {
   type BoardColorName,
   type BoardHandle,
   type BoardTool,
+  LOCAL,
   type PagePoint,
   WIDGET_KINDS,
   type WidgetKind,
@@ -34,6 +35,7 @@ import {
   type WindowMode,
   WindowTitle,
 } from '../workspace/ContentWindow';
+import { onMac } from '../workspace/help';
 import { BoardWidget, widgetUndo } from './BoardWidgets';
 
 /** The widgets' buttons on the toolbar (ADR-0006 item 4). */
@@ -74,6 +76,25 @@ function toggle(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement && (target.type === 'radio' || target.type === 'checkbox')
   );
+}
+
+/** A board's undo and redo for one who presses a button, not the keys. */
+export interface BoardUndo {
+  undo: () => void;
+  redo: () => void;
+}
+
+/** Excalidraw's undo is its keys alone, its API only clears the history: the same press as by hand. */
+function undoPress(back: boolean): KeyboardEvent {
+  return new KeyboardEvent('keydown', {
+    key: 'z',
+    code: 'KeyZ',
+    metaKey: onMac(),
+    ctrlKey: !onMac(),
+    shiftKey: !back,
+    bubbles: true,
+    cancelable: true,
+  });
 }
 
 /**
@@ -129,7 +150,14 @@ export function BoardWindow(props: {
    * strip instead of the title plate, with the way to its workspace for one
    * who is in it.
    */
-  alone?: { onSpace?: (() => void) | undefined; refusal: string | null } | undefined;
+  alone?:
+    | {
+        onSpace?: (() => void) | undefined;
+        refusal: string | null;
+        /** The board's undo for the bar, once something was changed here; null — none any more. */
+        onUndo?: ((undo: BoardUndo | null) => void) | undefined;
+      }
+    | undefined;
   /** The thread to open: named in the address, in a notice (06 §20); a new object asks anew. */
   thread?: { id: string } | undefined;
 }) {
@@ -177,6 +205,36 @@ export function BoardWindow(props: {
   const doc = props.doc;
   const undo = useMemo(() => (doc ? widgetUndo(doc) : null), [doc]);
   useEffect(() => () => undo?.free(), [undo]);
+  // The bar's buttons undo as the keys do: what was changed last says whose
+  // undo it is — the scene's own or the widgets'.
+  const undoing = useRef(alone?.onUndo);
+  undoing.current = alone?.onUndo;
+  useEffect(() => {
+    if (!doc || !undo || viewOnly) return;
+    let widgets = false;
+    let told = false;
+    const turn = (back: boolean) => {
+      if (widgets && (back ? undo.canUndo() : undo.canRedo())) {
+        if (back) undo.undo();
+        else undo.redo();
+        return;
+      }
+      const scene = stage.current?.querySelector<HTMLElement>('.excalidraw');
+      scene?.focus({ preventScroll: true });
+      scene?.dispatchEvent(undoPress(back));
+    };
+    const off = doc.subscribe((e) => {
+      if (e.by !== 'local') return;
+      widgets = e.origin !== LOCAL;
+      if (told) return;
+      told = true;
+      undoing.current?.({ undo: () => turn(true), redo: () => turn(false) });
+    });
+    return () => {
+      off();
+      if (told) undoing.current?.(null);
+    };
+  }, [doc, undo, viewOnly]);
   const ids = props.ids;
   const insert = (kind: WidgetKind, at?: PagePoint) => {
     if (!ids || viewOnly) return;
@@ -224,9 +282,12 @@ export function BoardWindow(props: {
     pictureAt.current = at ?? null;
     picture.current?.click();
   };
-  const roleText = viewOnly
-    ? t(locale, role === 'commenter' ? 'role.onlyComment' : 'role.onlyLook')
-    : null;
+  // A guest is told so once, in the bar over the board.
+  const guest = server !== null && server.home.me === null;
+  const roleText =
+    viewOnly && !guest
+      ? t(locale, role === 'commenter' ? 'role.onlyComment' : 'role.onlyLook')
+      : null;
   const share =
     server?.home.me && ids ? (
       <button

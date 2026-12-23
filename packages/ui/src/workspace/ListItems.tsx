@@ -24,12 +24,14 @@ export function ListItems(props: {
   locale: Locale;
   /** The list's content document, loaded once for the panel's node. */
   load: () => Promise<LoroDoc | null>;
+  /** Not one's to change (05 §16): the items are read, nothing is typed or ticked. */
+  fixed: boolean;
   /** The list was opened (`Enter`, a double click): the keyboard comes here, once. */
   focus: boolean;
   onFocused: () => void;
   onCount: (count: Count) => void;
 }) {
-  const { locale } = props;
+  const { locale, fixed } = props;
   const [list, setList] = useState<Checklist | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [draft, setDraft] = useState('');
@@ -220,28 +222,35 @@ export function ListItems(props: {
               checked={x.done}
               aria-label={x.text || t(locale, 'list.item')}
               title={x.text || t(locale, 'list.item')}
+              disabled={fixed}
               onChange={() => tick(x)}
             />
-            <input
-              ref={(el) => {
-                if (el) fields.current.set(x.id, el);
-                else fields.current.delete(x.id);
-              }}
-              className="list-text"
-              aria-label={t(locale, 'list.item')}
-              title={x.text}
-              value={x.text}
-              spellCheck={false}
-              onChange={(e) => {
-                list.setText(x.id, e.currentTarget.value);
-                refresh(list);
-              }}
-              onKeyDown={(e) => onKey(e, x)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setMenu({ x: e.clientX, y: e.clientY, id: x.id });
-              }}
-            />
+            {fixed ? (
+              <span className="list-text is-fixed" title={x.text}>
+                {x.text}
+              </span>
+            ) : (
+              <input
+                ref={(el) => {
+                  if (el) fields.current.set(x.id, el);
+                  else fields.current.delete(x.id);
+                }}
+                className="list-text"
+                aria-label={t(locale, 'list.item')}
+                title={x.text}
+                value={x.text}
+                spellCheck={false}
+                onChange={(e) => {
+                  list.setText(x.id, e.currentTarget.value);
+                  refresh(list);
+                }}
+                onKeyDown={(e) => onKey(e, x)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ x: e.clientX, y: e.clientY, id: x.id });
+                }}
+              />
+            )}
           </div>
           {x.items.length > 0 ? rows(x.items) : null}
         </li>
@@ -254,29 +263,31 @@ export function ListItems(props: {
     <>
       {heading}
       {items.length > 0 ? rows(items) : null}
-      <input
-        ref={fresh}
-        className="field list-new"
-        aria-label={t(locale, 'list.newItem')}
-        placeholder={t(locale, 'list.newItem')}
-        value={draft}
-        spellCheck={false}
-        onChange={(e) => setDraft(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || common(e)) return;
-          if (e.key === 'Enter' && draft.trim()) {
-            e.preventDefault();
-            list.add(draft.trim());
-            setDraft('');
-            change('new');
-          } else if (e.key === 'ArrowUp' && order.length > 0) {
-            e.preventDefault();
-            const last = order[order.length - 1] as Item;
-            place({ id: last.id, at: last.text.length });
-          }
-        }}
-      />
-      {menu && shown ? (
+      {fixed ? null : (
+        <input
+          ref={fresh}
+          className="field list-new"
+          aria-label={t(locale, 'list.newItem')}
+          placeholder={t(locale, 'list.newItem')}
+          value={draft}
+          spellCheck={false}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || common(e)) return;
+            if (e.key === 'Enter' && draft.trim()) {
+              e.preventDefault();
+              list.add(draft.trim());
+              setDraft('');
+              change('new');
+            } else if (e.key === 'ArrowUp' && order.length > 0) {
+              e.preventDefault();
+              const last = order[order.length - 1] as Item;
+              place({ id: last.id, at: last.text.length });
+            }
+          }}
+        />
+      )}
+      {menu && shown && !fixed ? (
         <ContextMenu
           x={menu.x}
           y={menu.y}

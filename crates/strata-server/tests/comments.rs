@@ -270,6 +270,35 @@ async fn a_thread_lives_by_its_rules() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_talk_is_outside_undo_and_the_history() {
+    // 05 §15 п. 5: comments are no changes of the workspace.
+    let mut c = Scene::new().await;
+    let board = c.board.clone();
+    c.a.apply(json!([{ "op": "rename", "id": board, "name": "План 2" }]))
+        .await;
+    let journal = json!({ "call": "journal", "limit": 50 });
+    let before = c.a.call(journal.clone()).await;
+    let (thread, comment) = ids(&c.a.call(c.start("Вот")).await);
+    let edited = json!({ "call": "editComment", "comment": comment, "text": "Вот так" });
+    assert_ne!(c.a.call(edited).await["type"], "error");
+    let resolve = json!({ "call": "resolveThread", "thread": thread, "on": true });
+    assert_ne!(c.a.call(resolve).await["type"], "error");
+    assert_eq!(
+        c.a.call(journal).await,
+        before,
+        "nothing of it in the history"
+    );
+    // Undo takes back the name, the last change there is; the talk stays.
+    let undone = c.a.call(json!({ "call": "undo" })).await;
+    assert_eq!(undone["type"], "reverted", "{undone}");
+    let node = c.a.call(json!({ "call": "node", "id": board })).await;
+    assert_eq!(node["node"]["name"], "План", "{node}");
+    let threads = c.a.call(c.threads()).await;
+    assert_eq!(said(&threads["threads"][0]), ["Вот так"]);
+    assert_eq!(threads["threads"][0]["resolved"]["by"], c.ann.id.as_str());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn whoever_is_named_or_answered_is_told_if_the_board_is_open_to_them() {
     let mut c = Scene::new().await;
     let eve = c.s.register("eve").await;

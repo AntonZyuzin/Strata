@@ -299,7 +299,7 @@ export function ServerHomeScreen(props: {
       ) : null}
       <section className="srv-group" aria-labelledby="srv-spaces">
         <div className="srv-group-top">
-          <h1 id="srv-spaces" className="home-group">
+          <h1 id="srv-spaces" className="home-group" tabIndex={-1}>
             {t(locale, 'server.spaces')}
           </h1>
           {me.mayCreate ? (

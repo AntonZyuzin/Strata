@@ -47,6 +47,13 @@ describe('the commands of the search window (09 §3.5)', () => {
     expect(deep).not.toContain('map.frame');
   });
 
+  it('leaves the trash of another’s workspace to its owner (11 §5)', () => {
+    const empty = COMMANDS.find((x) => x.id === 'app.emptyTrash');
+    if (!empty) throw new Error('no command');
+    expect(whyNot(empty, ctx({ trash: 2 }))).toBeNull();
+    expect(whyNot(empty, ctx({ trash: 2, anothers: true }))).toBe('cmd.why.anothers');
+  });
+
   it('shows only what can run now', () => {
     const can = (id: string, c: CommandContext) => {
       const command = COMMANDS.find((x) => x.id === id);

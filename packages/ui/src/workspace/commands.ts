@@ -46,6 +46,8 @@ export interface CommandContext {
   clip: boolean;
   /** One only looks at this workspace of a server (05 §16). */
   looks?: boolean | undefined;
+  /** This workspace of a server is another's: its trash is theirs to empty (11 §5). */
+  anothers?: boolean | undefined;
   act(action: CanvasAction): void;
   walk(how: 'back' | 'forward' | 'previous'): void;
   setMark(slot: number): void;
@@ -471,7 +473,7 @@ export const COMMANDS: readonly Command[] = [
     aliases: ['корзина', 'очистить', 'навсегда', 'trash', 'empty', 'purge', 'for good'],
     group: 'app',
     changes: true,
-    why: (c) => (c.trash > 0 ? null : 'ws.trashEmpty'),
+    why: (c) => (c.anothers ? 'cmd.why.anothers' : c.trash > 0 ? null : 'ws.trashEmpty'),
     run: (c) => c.emptyTrash(),
   },
   mapped('create', 'create', 'Tab', ['создать', 'нода', 'create', 'node']),

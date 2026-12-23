@@ -5,6 +5,7 @@ import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu } from '../ContextMenu';
 import { Icon, nodeIcon } from '../icons/Icon';
+import { useFixed, useOnlyLooks, useOwns } from '../server/context';
 import { Glyph, IconButton } from '../TabBar';
 import { dueWord, nearDue } from './due';
 
@@ -64,12 +65,17 @@ export function Layers(props: {
    * primary placements move into `to`, the workspace's root included.
    */
   onMove: (ids: string[], to: string) => void;
+  /** A key asked to change a node that is not one's to change (05 §16): it is said. */
+  onFixed: () => void;
   /** What a network may take (05 §5 rules 3–4); null until the core answers. */
   placeable: (net: string, ids: readonly string[]) => Placeable | null;
   /** Its inner edge, which sizes it (06 §2.1, 07 §8.2). */
   edge?: ReactNode;
 }) {
   const { locale, items, current, selected } = props;
+  const looks = useOnlyLooks();
+  const fixed = useFixed();
+  const owns = useOwns();
   const [drag, setDrag] = useState<RowDrag | null>(null);
   /** The row whose name is being typed (a double click on it). */
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -124,7 +130,7 @@ export function Layers(props: {
 
   /** A press on a row: past 4 px it drags the row, the selection with it when it is chosen. */
   const press = (e: { button: number; clientX: number; clientY: number }, it: TreeItem) => {
-    if (e.button !== 0 || !it.parent) return;
+    if (e.button !== 0 || !it.parent || looks) return;
     const x0 = e.clientX;
     const y0 = e.clientY;
     const ids = selected.has(it.id)
@@ -246,7 +252,7 @@ export function Layers(props: {
                 // On the name — renames it in place; elsewhere on the row — opens.
                 onDoubleClick={(e) => {
                   const onName = (e.target as Element).closest('.layer-label') !== null;
-                  if (onName) setRenaming(it.id);
+                  if (onName && !fixed(it)) setRenaming(it.id);
                   else props.onOpen(it.id, 'float');
                 }}
                 // The canvas leaves plain `F2` and `C` to the row (`takenByFocus`);
@@ -258,6 +264,8 @@ export function Layers(props: {
                   if (e.key === 'Enter' && !e.altKey) {
                     // As on the canvas (06 §13.1): `Shift` — over it, `Ctrl` — docked right.
                     props.onOpen(it.id, e.shiftKey ? 'full' : mod ? 'pinned' : 'float');
+                  } else if (plain && (e.key === 'F2' || e.code === 'KeyC') && fixed(it)) {
+                    props.onFixed();
                   } else if (e.key === 'F2' && plain) setRenaming(it.id);
                   else if (e.code === 'KeyC' && plain) {
                     const r = e.currentTarget.getBoundingClientRect();
@@ -298,6 +306,8 @@ export function Layers(props: {
       );
     });
 
+  const menuItem = menu ? byId.get(menu.id) : undefined;
+  const menuFixed = menuItem !== undefined && fixed(menuItem);
   return (
     <nav className={drag ? 'ws-layers is-dragging' : 'ws-layers'} aria-labelledby="layers-title">
       <h2 className="layers-title" id="layers-title">
@@ -342,12 +352,20 @@ export function Layers(props: {
                   },
                 ]
               : []),
-            { label: t(locale, 'ctx.rename'), hint: 'F2', onSelect: () => setRenaming(menu.id) },
-            {
-              label: t(locale, 'ctx.color'),
-              hint: 'C',
-              onSelect: () => props.onColor(menu.id, menu.x, menu.y),
-            },
+            ...(menuFixed
+              ? []
+              : [
+                  {
+                    label: t(locale, 'ctx.rename'),
+                    hint: 'F2',
+                    onSelect: () => setRenaming(menu.id),
+                  },
+                  {
+                    label: t(locale, 'ctx.color'),
+                    hint: 'C',
+                    onSelect: () => props.onColor(menu.id, menu.x, menu.y),
+                  },
+                ]),
           ]}
           onClose={() => setMenu(null)}
         />
@@ -371,7 +389,7 @@ export function Layers(props: {
             <summary
               onContextMenu={(e) => {
                 e.preventDefault();
-                setTrashMenu({ x: e.clientX, y: e.clientY });
+                if (owns) setTrashMenu({ x: e.clientX, y: e.clientY });
               }}
             >
               {t(locale, 'ws.trash', { n: props.trash.length })}
@@ -392,12 +410,15 @@ export function Layers(props: {
               ))}
             </ul>
           </details>
-          <IconButton
-            icon="trash"
-            className="layers-trash-empty"
-            label={t(locale, 'ws.emptyTrash')}
-            onClick={props.onEmptyTrash}
-          />
+          {/* On a server the workspace's owner empties it (11 §5). */}
+          {owns ? (
+            <IconButton
+              icon="trash"
+              className="layers-trash-empty"
+              label={t(locale, 'ws.emptyTrash')}
+              onClick={props.onEmptyTrash}
+            />
+          ) : null}
         </div>
       ) : null}
       {trashMenu && props.trash.length > 0 ? (

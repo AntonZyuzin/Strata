@@ -1,6 +1,6 @@
 import { type GlyphName, glyphUrl } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
-import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useRef } from 'react';
 import { Icon, type IconName } from './icons/Icon';
 
 /**
@@ -73,16 +73,17 @@ export function TabBar(props: {
   onNew: (() => void) | undefined;
   /**
    * Undo and redo of the open workspace, back and forward over its places
-   * (09 §6.1), its star map; absent on the home screen.
+   * (09 §6.1), its star map; absent on the home screen. A board on its own
+   * has undo and redo only.
    */
   undo:
     | {
         canUndo: boolean;
         canRedo: boolean;
         step: string;
-        map: boolean;
-        canBack: boolean;
-        canForward: boolean;
+        map?: boolean;
+        canBack?: boolean;
+        canForward?: boolean;
       }
     | undefined;
   onUndo: () => void;
@@ -98,6 +99,14 @@ export function TabBar(props: {
 }) {
   const { settings } = props;
   const { locale, active } = props;
+  const strip = useRef<HTMLDivElement>(null);
+  // More tabs than there is room for: the one in front is seen.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as another comes to the front, or its neighbours go
+  useEffect(() => {
+    strip.current
+      ?.querySelector('.tab.is-active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [active, props.tabs.length]);
   return (
     <nav className="tabbar" aria-label={t(locale, 'tabs.label')}>
       <button
@@ -156,11 +165,20 @@ export function TabBar(props: {
           className={props.undo?.map ? 'is-pressed' : undefined}
           label={t(locale, 'proto.view.hint')}
           pressed={props.undo?.map ?? false}
-          disabled={!props.undo}
+          disabled={props.undo?.map === undefined}
           onClick={props.onMap}
         />
       </div>
-      <div className="tabbar-tabs" role="tablist" aria-label={t(locale, 'tabs.label')}>
+      <div
+        ref={strip}
+        className="tabbar-tabs"
+        role="tablist"
+        aria-label={t(locale, 'tabs.label')}
+        // A plain wheel turns them too.
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+        }}
+      >
         {props.tabs.map((tab) => (
           <div key={tab.id} className={tab.id === active ? 'tab is-active' : 'tab'}>
             <button

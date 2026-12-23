@@ -102,7 +102,7 @@ import { NameInput } from '../proto/NameInput';
 import { NoteWindow } from '../proto/NoteWindow';
 import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
-import { useOnlyLooks } from '../server/context';
+import { useOnlyLooks, useOwns } from '../server/context';
 import { followOthers, viewerLock } from '../server/follow';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
@@ -262,7 +262,7 @@ interface Toast {
   params?: Record<string, string | number>;
   undo: boolean;
   /** A step of its own offered by the toast, in place of the undo. */
-  action?: { label: MessageKey; run: () => void };
+  action?: { label: MessageKey; run: () => void; keep?: boolean };
 }
 
 /**
@@ -288,6 +288,8 @@ type MapCalls = Pick<MapNav, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'o
 
 const TOAST_MS = 6_000;
 const TOAST_UNDO_MS = 10_000;
+/** One's own text is at stake: it may be said to one who is away from the screen. */
+const TOAST_KEEP_MS = 60_000;
 /**
  * The bare canvas's menu, in `ch`: «Close the second canvas» and its
  * `Ctrl+\`, the longest item of either language (B6.1, 07 §8).
@@ -498,6 +500,7 @@ export function WorkspaceScreen(props: {
   const core = home.core;
   /** A viewer of a server's workspace (05 §16): nothing here is offered to be made. */
   const onlyLooks = useOnlyLooks();
+  const owns = useOwns();
   /** An asset's bytes from the core: the backgrounds' pictures (07 §7.1). */
   const assetOf = useCallback((sha: string) => core.asset(sha), [core]);
   const host = useRef<HTMLDivElement>(null);
@@ -663,6 +666,9 @@ export function WorkspaceScreen(props: {
   // one of them docked right at a time, one over the canvas.
   const [note, setNote] = useState<WindowState['note']>(null);
   const [board, setBoard] = useState<WindowState['board']>(null);
+  /** The panel's editors open their documents anew as this grows. */
+  const [reread, setReread] = useState(0);
+  const notTakenRef = useRef<(id: string, mine: LoroDoc) => void>(() => undefined);
   const [viewer, setViewer] = useState<WindowState['viewer']>(null);
   /** The windows as now, for answers of the core that come after a render. */
   const windowsRef = useRef<WindowState>({ note, board, viewer });
@@ -1044,7 +1050,7 @@ export function WorkspaceScreen(props: {
       ]);
       setTimeout(
         () => setToasts((ts) => ts.filter((x) => x.id !== id)),
-        undo || action ? TOAST_UNDO_MS : TOAST_MS,
+        action?.keep ? TOAST_KEEP_MS : undo || action ? TOAST_UNDO_MS : TOAST_MS,
       );
     },
     [],
@@ -2236,6 +2242,7 @@ export function WorkspaceScreen(props: {
           });
         },
         refused,
+        home.live ? (id, mine) => notTakenRef.current(id, mine) : undefined,
       );
     docs.current = makeDocs.current();
 
@@ -4146,6 +4153,42 @@ export function WorkspaceScreen(props: {
   };
   const openBoardRef = useRef(openBoard);
   openBoardRef.current = openBoard;
+  /**
+   * What was typed here is not on the server: one's role was lowered
+   * meanwhile, and one may have typed for long with no connection (05 §16).
+   * The windows show the document as the server has it; the text can be kept.
+   */
+  notTakenRef.current = (id, mine) => {
+    const d = docs.current;
+    if (!d) return;
+    const wait = <W extends { id: string; doc: LoroDoc | null }>(w: W | null) =>
+      w?.id === id ? { ...w, doc: null } : w;
+    setNote(wait);
+    setBoard(wait);
+    setReread((n) => n + 1);
+    d.doc(id).then((doc) => {
+      const show = <W extends { id: string; doc: LoroDoc | null }>(w: W | null) =>
+        w?.id === id && w.doc === null ? { ...w, doc } : w;
+      setNote(show);
+      setBoard(show);
+    }, failed);
+    const text = noteText(mine).toString();
+    toast(
+      'server.toast.notTaken',
+      undefined,
+      false,
+      text
+        ? {
+            label: 'server.toast.copyMine',
+            keep: true,
+            run: () =>
+              void copyText(text).then((ok) =>
+                toast(ok ? 'path.copied' : 'path.uncopied', { text }),
+              ),
+          }
+        : undefined,
+    );
+  };
   /** ◎ ▭ □ of a window (06 §2.2). */
   const setWindowMode = (kind: WindowKind, step: ModeStep) => {
     const now = windowsNow[kind];
@@ -5159,6 +5202,7 @@ export function WorkspaceScreen(props: {
     marks: marks.map((m) => m !== null),
     clip: clipped,
     looks: onlyLooks,
+    anothers: !owns,
     act: (action) => editor.current?.act(action),
     toggleSplit,
     walk,
@@ -5387,6 +5431,7 @@ export function WorkspaceScreen(props: {
                 undefined,
             })
           }
+          onFixed={() => toast('role.viewOnlyToast')}
           onRestore={(item) => void restore(item)}
           onEmptyTrash={() =>
             askEmptyTrash(document.querySelector<HTMLElement>('.layers-trash-empty') ?? undefined)
@@ -5443,7 +5488,7 @@ export function WorkspaceScreen(props: {
         <Inspector
           // Siblings keyed by a node's id alone would collide: the panel and
           // the window of one node are both here.
-          key={`panel:${details.id}`}
+          key={`panel:${details.id}:${reread}`}
           locale={locale}
           node={details}
           people={people}

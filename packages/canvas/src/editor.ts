@@ -1,5 +1,6 @@
 import {
   type AttrKey,
+  type ChangeLabel,
   canInsert,
   type Dot,
   downstream,
@@ -1468,6 +1469,7 @@ export class Editor {
     // Scissors (06 §6.7): hold `Y` and stroke with the left button, or Mod + the right.
     if ((e.button === 0 && this.held.has('KeyY')) || (e.button === 2 && cutMod(e))) {
       e.preventDefault();
+      if (this.graph.refuses()) return;
       this.mode = { t: 'cut', stroke: [{ x: sx, y: sy }], crossed: new Map() };
       this.events.hint('proto.hint.cut');
       this.view.invalidate();
@@ -1476,6 +1478,7 @@ export class Editor {
     // The chain (06 §6.1): hold `J` and stroke through two or more bubbles.
     if (e.button === 0 && this.held.has('KeyJ')) {
       e.preventDefault();
+      if (this.graph.refuses()) return;
       const m: Extract<Mode, { t: 'chain' }> = { t: 'chain', stroke: [], crossed: [] };
       this.mode = m;
       this.chainTo(m, sx, sy);
@@ -1664,6 +1667,7 @@ export class Editor {
       return;
     }
     if (hit.t === 'port') {
+      if (this.graph.refuses()) return;
       // A click on the port without moving: the wire is "in hand" (06 §6.1, two-click mode).
       const w = this.view.camera.toWorld(sx, sy);
       this.mode = {
@@ -1751,6 +1755,13 @@ export class Editor {
     // `S` held: only a selection, whatever the press began on (06 §11).
     if (m.overNodes) {
       this.startMarquee(m, sx, sy, e);
+      return;
+    }
+    // One who only looks (05 §16) moves and wires nothing: it is said as the
+    // hand sets out, and the bubbles stay where they are.
+    const changes = hit.t === 'wire' ? m.shift : hit.t !== 'empty' && hit.t !== 'ghost';
+    if (changes && this.graph.refuses()) {
+      this.mode = { t: 'idle' };
       return;
     }
     // `Shift+A` / `Alt+A` on a bubble: the selection aligned to it or spread (06 §9.1).
@@ -2114,7 +2125,7 @@ export class Editor {
     if (!node) return;
     let result = { inputs: 0, healed: false };
     const label = { key: 'proto.change.shake', params: { name: node.name } };
-    const step = (tx: Parameters<Parameters<Graph['transaction']>[1]>[0]) => {
+    const step = (tx: Tx) => {
       result = shake(this.graph, tx, id);
     };
     if (m.committed) this.graph.amend(step, label);
@@ -2221,7 +2232,7 @@ export class Editor {
         const from = this.graph.nodes.get(c.from)?.name ?? '';
         const to = this.graph.nodes.get(c.to)?.name ?? '';
         const label = { key: 'proto.change.insert', params: { name: node.name, from, to } };
-        const step = (tx: Parameters<Parameters<Graph['transaction']>[1]>[0]) => {
+        const step = (tx: Tx) => {
           tx.move(single, c.x, c.y);
           for (const id of c.shifted) {
             const n = this.graph.nodes.get(id);
@@ -2230,7 +2241,7 @@ export class Editor {
           insertIntoWire(this.graph, tx, single, c.from, c.to, c.piece);
         };
         if (m.committed) this.graph.amend(step, label);
-        else this.graph.transaction(label, step);
+        else this.commitPlaces(m.ids, label, step);
         this.afterGesture();
         return;
       }
@@ -2242,12 +2253,21 @@ export class Editor {
             params: { name: this.graph.nodes.get(m.ids[0] ?? '')?.name ?? '' },
           }
         : { key: 'proto.change.moveMany', params: { n: m.ids.length } };
-    const step = (tx: Parameters<Parameters<Graph['transaction']>[1]>[0]) => {
+    const step = (tx: Tx) => {
       for (const { id, p } of positions) if (p) tx.move(id, p.x, p.y);
     };
     if (m.committed) this.graph.amend(step);
-    else this.graph.transaction(label, step);
+    else this.commitPlaces(m.ids, label, step);
     this.afterGesture();
+  }
+
+  /**
+   * The step of a gesture that has shown the nodes where it puts them. Not
+   * one's to make any more (05 §16: the role was lowered as the hand went) —
+   * they go back.
+   */
+  private commitPlaces(ids: Iterable<string>, label: ChangeLabel, step: (tx: Tx) => void) {
+    if (!this.graph.transaction(label, step)) this.view.settle(ids);
   }
 
   private finishWire(sx: number, sy: number) {
@@ -2583,7 +2603,8 @@ export class Editor {
   private commitArrange(shown: Map<string, { x: number; y: number }>) {
     const moved = [...shown].filter(([id]) => this.graph.nodes.has(id));
     if (moved.length === 0) return;
-    this.graph.transaction({ key: 'proto.change.layout', params: { n: moved.length } }, (tx) => {
+    const label = { key: 'proto.change.layout', params: { n: moved.length } };
+    this.commitPlaces(shown.keys(), label, (tx) => {
       for (const [id, p] of moved) tx.move(id, p.x, p.y);
     });
   }
@@ -2649,7 +2670,7 @@ export class Editor {
         : axis === 'x'
           ? 'proto.change.alignRow'
           : 'proto.change.alignColumn';
-    this.graph.transaction({ key, params: { n: shown.size } }, (tx) => {
+    this.commitPlaces(shown.keys(), { key, params: { n: shown.size } }, (tx) => {
       for (const [id, p] of moved) tx.move(id, p.x, p.y);
     });
   }

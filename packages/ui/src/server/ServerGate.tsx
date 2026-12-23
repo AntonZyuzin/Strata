@@ -18,6 +18,7 @@ import type { DeviceSide } from './DeviceServers';
 import { GuestShell } from './GuestShell';
 import {
   codeText,
+  forgetTabs,
   hostOf,
   keepLogin,
   lastLogin,
@@ -78,6 +79,10 @@ export function ServerGate(props: {
   const last = useRef(device?.account ?? null);
   /** The desktop has gone elsewhere: what is still answered opens nothing. */
   const gone = useRef(false);
+  /** The server put one out, not they themselves: the door says so. */
+  const [putOut, setPutOut] = useState(false);
+  /** One has just come in by the door. */
+  const came = useRef(false);
 
   /** A window of the server, told of what others do; the one before is let go. */
   const enter = useCallback(
@@ -169,13 +174,29 @@ export function ServerGate(props: {
     };
   }, []);
 
-  const out = useCallback(() => {
-    home.current?.line.close();
-    home.current = null;
-    place.current = { t: 'home' };
-    showPlace({ t: 'home' });
-    void ask();
-  }, [ask]);
+  const out = useCallback(
+    (put: boolean) => {
+      home.current?.line.close();
+      home.current = null;
+      setPutOut(put);
+      if (put && !device) {
+        // Signed in again, one goes on where one was.
+        place.current = placeOf(location.pathname, location.hash);
+      } else {
+        place.current = { t: 'home' };
+        showPlace({ t: 'home' });
+      }
+      void ask();
+    },
+    [ask, device],
+  );
+
+  // The keys go on from the home's first heading, not from the page's top.
+  useEffect(() => {
+    if (stage.t !== 'in' || !came.current) return;
+    came.current = false;
+    document.querySelector<HTMLElement>('.srv-home h1')?.focus();
+  }, [stage]);
 
   if (stage.t === 'asking') {
     return (
@@ -237,13 +258,20 @@ export function ServerGate(props: {
             ? t(locale, 'boardTab.noLink')
             : device && last.current
               ? t(locale, 'sign.again')
-              : null
+              : putOut
+                ? t(locale, 'sign.putOut')
+                : null
         }
-        login={device ? (last.current?.login ?? '') : lastLogin()}
+        login={last.current?.login ?? (device ? '' : lastLogin())}
         origin={props.origin}
         onClose={device ? () => device.onLeave() : undefined}
         onIn={(me) => {
-          if (!device) keepLogin(me.login);
+          if (!device) {
+            keepLogin(me.login);
+            forgetTabs((id) => id !== me.id);
+          }
+          setPutOut(false);
+          came.current = true;
           setStage({ t: 'in', info: stage.info, home: enter(me), me });
         }}
         onStale={() => void ask()}

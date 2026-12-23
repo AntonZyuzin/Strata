@@ -158,6 +158,24 @@ export function keepLogin(login: string): void {
   }
 }
 
+/** The tabs an account had open on this device, by its id: they name its boards. */
+const TABS_KEY = 'strata.tabs.';
+
+export const tabsKey = (me: string) => `${TABS_KEY}${me}`;
+
+/** What `whose` had open is not for whoever comes in next to read. */
+export function forgetTabs(whose: (me: string) => boolean): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(TABS_KEY) && whose(key.slice(TABS_KEY.length))) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Private windows may refuse storage: there is nothing kept then.
+  }
+}
+
 /**
  * One as rows, fields and mentions name them: the login with the name where
  * two are called the same. A guest knows no logins: the name alone.

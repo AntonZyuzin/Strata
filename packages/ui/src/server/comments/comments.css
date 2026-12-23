@@ -11,7 +11,8 @@
   gap: calc(4 * var(--u));
 }
 
-.cmt-button.is-active {
+.cmt-button.is-active,
+.cmt-button.is-active:hover:not(:disabled) {
   color: var(--st-color-selection-fg);
   background: var(--st-color-selection-bg);
   box-shadow: var(--st-bevel-sunken);
@@ -35,8 +36,9 @@
   box-shadow: none;
 }
 
-.window-title .cmt-button:hover,
-.window-title .cmt-button.is-active {
+.window-title .cmt-button:hover:not(:disabled),
+.window-title .cmt-button.is-active,
+.window-title .cmt-button.is-active:hover:not(:disabled) {
   color: var(--st-color-title-bg);
   background: var(--st-color-title-fg);
 }

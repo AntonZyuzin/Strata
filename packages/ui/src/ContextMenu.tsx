@@ -38,6 +38,8 @@ export function ContextMenu(props: {
 }) {
   const { items, onClose } = props;
   const box = useRef<HTMLDivElement>(null);
+  /** Who had the keys as it opened. */
+  const [from] = useState(() => document.activeElement);
   const [at, setAt] = useState({ x: props.x, y: props.y });
   const [current, setCurrent] = useState(() => items.findIndex((i) => !i.disabled));
   // Ticks take a column of their own, so every label starts in one line.
@@ -55,13 +57,25 @@ export function ContextMenu(props: {
     el.focus();
   }, [props.x, props.y]);
 
+  /**
+   * The keys go back where they were, and before the row runs: a window it
+   * opens then knows whom to give them back in its turn.
+   */
+  const close = () => {
+    if (from instanceof HTMLElement && from !== document.body && from.isConnected) {
+      from.focus({ preventScroll: true });
+    }
+    onClose();
+  };
+  const closeNow = useRef(close);
+  closeNow.current = close;
   useEffect(() => {
     const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) onClose();
+      if (!box.current?.contains(e.target as Node)) closeNow.current();
     };
     window.addEventListener('pointerdown', away, true);
     return () => window.removeEventListener('pointerdown', away, true);
-  }, [onClose]);
+  }, []);
 
   const step = (d: number) => {
     if (items.length === 0) return;
@@ -76,7 +90,7 @@ export function ContextMenu(props: {
   const choose = (i: number) => {
     const item = items[i];
     if (!item || item.disabled) return;
-    onClose();
+    close();
     item.onSelect();
   };
 
@@ -95,7 +109,7 @@ export function ContextMenu(props: {
         if (e.key === 'ArrowDown') step(1);
         else if (e.key === 'ArrowUp') step(-1);
         else if (e.key === 'Enter') choose(current);
-        else if (e.key === 'Escape') onClose();
+        else if (e.key === 'Escape') close();
         else return;
         e.preventDefault();
       }}

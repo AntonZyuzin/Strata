@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
 import type { Prefs } from '../prefs';
+import type { BoardUndo } from '../proto/BoardWindow';
 import { SettingsScreen } from '../settings/SettingsScreen';
 import { type Tab, TabBar } from '../TabBar';
 import { WelcomeWindow } from '../WelcomeWindow';
@@ -29,8 +30,8 @@ import { ServerContext, type ServerScope, useOnlyLooks } from './context';
 import type { DeviceSide } from './DeviceServers';
 import { LinkStrip } from './LinkStrip';
 import { ProfileWindow } from './ProfileWindow';
-import { calledIn, type Place, placeOf, showPlace } from './page';
-import { Avatar } from './parts';
+import { calledIn, forgetTabs, type Place, placeOf, showPlace, tabsKey } from './page';
+import { Avatar, usePressedFocus } from './parts';
 import { ServerHomeScreen } from './ServerHomeScreen';
 import { saveArchive } from './saveArchive';
 
@@ -47,8 +48,6 @@ const boardTab = (space: string, board: string, name: string): ServerTab => ({
   space,
   board,
 });
-
-const tabsKey = (me: string) => `strata.tabs.${me}`;
 
 function loadTabs(me: string): ServerTab[] {
   try {
@@ -99,8 +98,8 @@ export function ServerShell(props: {
   /** The server is open in the desktop app. */
   device?: DeviceSide | undefined;
   onAbout: () => void;
-  /** Signed out, by oneself or by the server. */
-  onOut: () => void;
+  /** Signed out: `put` — by the server, not by oneself. */
+  onOut: (put: boolean) => void;
 }) {
   const { prefs, home, me, device } = props;
   const locale = prefs.locale;
@@ -113,6 +112,8 @@ export function ServerShell(props: {
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<UndoState | null>(null);
+  /** The undo of the board open on its own. */
+  const [boardUndo, setBoardUndo] = useState<BoardUndo | null>(null);
   const [over, setOver] = useState<Over | null>(null);
   const [shared, setShared] = useState<Shared | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -120,7 +121,6 @@ export function ServerShell(props: {
   const [lists, setLists] = useState(0);
   const bridge = useRef<WorkspaceBridge | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
-  const account = useRef<HTMLButtonElement>(null);
   const picture = useRef<Promise<void>>(Promise.resolve());
   const busy = useRef(false);
   const out = useRef(props.onOut);
@@ -158,7 +158,7 @@ export function ServerShell(props: {
       if (e.type === 'lists') {
         setLists((n) => n + 1);
         void read().catch(() => undefined);
-      } else if (e.type === 'state' && e.state === 'signed-out') out.current();
+      } else if (e.type === 'state' && e.state === 'signed-out') out.current(true);
     });
   }, [home]);
 
@@ -323,6 +323,11 @@ export function ServerShell(props: {
     [home, props.origin],
   );
 
+  /** What one had open here is named by one's tabs: they go as one goes. */
+  const gone = () => {
+    forgetTabs((id) => id === me.id);
+    props.onOut(false);
+  };
   const signOut = () =>
     void act(async () => {
       await away();
@@ -333,8 +338,10 @@ export function ServerShell(props: {
         if (device && e instanceof ServerError && e.code === 'offline') told = false;
         else throw e;
       });
-      if (device) device.onLeave(told ? undefined : t(localeRef.current, 'servers.leftSilently'));
-      else props.onOut();
+      if (device) {
+        forgetTabs((id) => id === me.id);
+        device.onLeave(told ? undefined : t(localeRef.current, 'servers.leftSilently'));
+      } else gone();
     });
 
   /** The accounts of this server one has on this device, one's own among them. */
@@ -386,19 +393,26 @@ export function ServerShell(props: {
     { label: t(locale, 'account.signOut'), separated: !device, onSelect: signOut },
   ];
   const whoAmI = t(locale, 'account.menu', { name: me.name });
+  const pressed = usePressedFocus();
 
   return (
     <ServerContext.Provider value={scope}>
-      <div className="app">
+      <div className="app" {...pressed}>
         <TabBar
           locale={locale}
           tabs={tabs}
           active={pending ?? active}
           settings={over === 'settings'}
           onSettings={() => setOver((o) => (o === 'settings' ? null : 'settings'))}
-          undo={screen.t === 'space' ? (undo ?? undefined) : undefined}
-          onUndo={() => bridge.current?.undo()}
-          onRedo={() => bridge.current?.redo()}
+          undo={
+            screen.t === 'space'
+              ? (undo ?? undefined)
+              : screen.t === 'board' && boardUndo
+                ? { canUndo: true, canRedo: true, step: t(locale, 'proto.undo') }
+                : undefined
+          }
+          onUndo={() => (screen.t === 'board' ? boardUndo?.undo() : bridge.current?.undo())}
+          onRedo={() => (screen.t === 'board' ? boardUndo?.redo() : bridge.current?.redo())}
           onBack={() => bridge.current?.back()}
           onForward={() => bridge.current?.forward()}
           onMap={() => bridge.current?.map()}
@@ -426,7 +440,6 @@ export function ServerShell(props: {
                 }}
               />
               <button
-                ref={account}
                 type="button"
                 className="srv-account"
                 aria-label={whoAmI}
@@ -496,6 +509,7 @@ export function ServerShell(props: {
               board={screen.board}
               thread={screen.thread}
               onName={(name) => addTab(boardTab(screen.space, screen.board, name))}
+              onUndo={setBoardUndo}
               onSpace={(space) => void act(() => openSpace(space))}
               onHome={goHome}
             />
@@ -533,10 +547,7 @@ export function ServerShell(props: {
             y={menu.y}
             label={whoAmI}
             items={entries}
-            onClose={() => {
-              setMenu(null);
-              account.current?.focus();
-            }}
+            onClose={() => setMenu(null)}
           />
         ) : null}
         {shared ? (
@@ -561,7 +572,7 @@ export function ServerShell(props: {
             me={me}
             passwordMin={props.info.passwordMin}
             onMe={props.onMe}
-            onOut={props.onOut}
+            onOut={gone}
             onClose={() => setOver(null)}
           />
         ) : null}

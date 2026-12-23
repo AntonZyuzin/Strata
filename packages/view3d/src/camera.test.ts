@@ -174,6 +174,21 @@ describe('OrbitCamera', () => {
     expect(c.goal.x).toBeCloseTo(mid.x, 6);
   });
 
+  it('goes along with a bookcase that moves on the ground, in a flight too', () => {
+    const c = camera();
+    c.fly({ ...held, dist: 9 }, 0);
+    const before = { ...c.at };
+    c.shift(4, -2);
+    expect(c.moving).toBe(false);
+    expect(c.at).toEqual({ ...before, x: before.x + 4, z: before.z - 2 });
+    c.fly({ x: 0, z: 0, dist: 30 });
+    for (let k = 0; k < 6; k++) c.update(1 / 60);
+    c.shift(1, 1);
+    rest(c);
+    expect(c.at.x).toBeCloseTo(1, 6);
+    expect(c.at.z).toBeCloseTo(1, 6);
+  });
+
   it('jumps with «Меньше движения»', () => {
     const c = camera();
     c.calm = true;

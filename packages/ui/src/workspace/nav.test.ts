@@ -81,4 +81,23 @@ describe('where one has been (09 §6.1)', () => {
     expect(slots[2]).toBeNull();
     expect(loadMarks('nope').every((s) => s === null)).toBe(true);
   });
+
+  it('keeps a place in 3D, and lets one of the star map go (ADR-0020)', () => {
+    const camera3d = { yaw: 0, pitch: 0.4, dist: 9, x: 1, y: 2, z: 3, front: 0, slide: 0 };
+    const now = { mode: '3d', net: 'A', camera3d, at: 0 };
+    // What the map wrote: where its camera stood and what it looked at.
+    const then = {
+      mode: '3d',
+      net: 'A',
+      camera3d: { position: [1, 2, 3], target: [0, 0, 0] },
+      at: 0,
+    };
+    const slots = loadMarks(JSON.stringify([now, then]));
+    expect(slots[0]).toEqual(now);
+    expect(slots[1]).toBeNull();
+    // A place in 3D with no camera of its own is the node's.
+    const h = NavHistory.load(JSON.stringify([then, { mode: '3d', net: 'B', at: 0 }]));
+    expect(h.back(at('x'))?.net).toBe('B');
+    expect(h.canBack).toBe(false);
+  });
 });

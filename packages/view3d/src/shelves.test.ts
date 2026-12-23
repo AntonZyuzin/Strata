@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { type Bodies, isCluster, KIND, STATE, subtreeSizes, syntheticExtract } from './extract';
+import {
+  ALIAS,
+  type Bodies,
+  isCluster,
+  KIND,
+  STATE,
+  subtreeSizes,
+  syntheticExtract,
+} from './extract';
 import {
   BOARD,
   CELL,
@@ -63,6 +71,22 @@ describe('shelvesOf', () => {
     for (let b = 1; b < x.count; b++) if ((lay.floor[b] as number) < 0) roofs.push(b);
     expect(roofs.every((b) => isCluster(x.kind[b] as number) && x.primaryNet[b] === 0)).toBe(true);
     expect(new Set(roofs.map((b) => lay.tower[b])).size).toBe(roofs.length);
+  });
+
+  it('stands a folder that appears elsewhere as one figure, not as a second bookcase (05 §5)', () => {
+    // 1 «Арт» with 2 and 3; 4 «Код» with 5 and «Арт» as it appears there, 6.
+    const { note, network, project } = KIND;
+    const y = space(
+      [network, network, note, note, project, note, ALIAS[network]],
+      [-1, 0, 1, 1, 0, 4, 4],
+    );
+    const at = shelvesOf(y);
+    expect(at.tower[6]).toBe(at.tower[4]);
+    expect(at.floor[6]).toBeGreaterThanOrEqual(0);
+    expect(at.tower[2]).toBe(at.tower[1]);
+    expect(at.tower[1]).not.toBe(at.tower[4]);
+    // The core and two bookcases: the appearance has brought none.
+    expect(at.towers).toHaveLength(3);
   });
 
   it('gives a folder whole sides: no other folder’s nodes on them', () => {

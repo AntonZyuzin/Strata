@@ -11,6 +11,13 @@ const imported = (p95Ms: number, mainGapMs: number, firstMs = 4_000): ScenarioOu
   result: { importMs: 30_000, firstMs, fps: 60, p95Ms, mainGapMs, longTasks: 0 },
 });
 
+/** «Стан» with 20 000 nodes (NFR-12, NFR-15): its frame and its first one. */
+const shown = (p95Ms: number, firstFrameMs: number): ScenarioOutcome => ({
+  ...base,
+  id: 'map-orbit-20k',
+  result: { fps: 60, p95Ms, firstFrameMs },
+});
+
 describe('headline', () => {
   it('summarizes each kind of result', () => {
     const canvas: ScenarioOutcome = {
@@ -43,6 +50,8 @@ describe('headline', () => {
       result: { insert1MbMs: 19, keystrokeMs: summary(1), keystrokeMeanMs: 0.03 },
     };
     expect(headline(text)).toEqual({ kind: 'text', insertMs: 19, keyMean: 0.03, keyMax: 1 });
+    // So has the 3D view: read with its first one.
+    expect(headline(shown(16.7, 76))).toEqual({ kind: 'space3d', p95: 16.7, firstFrame: 76 });
     // An import has frames too: read as an import, not as a canvas.
     expect(headline(imported(16.7, 40))).toEqual({
       kind: 'import',
@@ -80,6 +89,12 @@ describe('verdict', () => {
     expect(verdict(canvas('canvas-pan-zoom-n5k', 22), 1)).toBe('fail');
     expect(verdict(canvas('canvas-pan-zoom-n10k', 33), 1)).toBe('pass');
     expect(verdict(canvas('canvas-pan-zoom-n10k', 40), 1)).toBe('fail');
+  });
+
+  it('judges the 3D view by its frame and its first one (NFR-12, NFR-15)', () => {
+    expect(verdict(shown(17, 990), 1)).toBe('pass');
+    expect(verdict(shown(22, 76), 1)).toBe('fail');
+    expect(verdict(shown(16.7, 1_100), 1)).toBe('fail');
   });
 
   it('judges the index by import time, memory and the mean edit', () => {

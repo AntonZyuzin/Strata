@@ -11,9 +11,19 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use strata_core::Role;
 
+/// The form of `server.sqlite`, kept in it as `user_version`: grows with a
+/// change an older server would not understand (11 §8.1).
+const FORMAT: i64 = 1;
+
 #[derive(Debug, thiserror::Error)]
-#[error("server.sqlite: {0}")]
-pub struct DbError(#[from] rusqlite::Error);
+pub enum DbError {
+    #[error("server.sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// An older server started over the data of a newer one: it would write
+    /// what the newer does not expect.
+    #[error("server.sqlite is of a newer Gexogon (format {0}, this one knows {known}): start the newer one", known = FORMAT)]
+    Newer(i64),
+}
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
@@ -275,12 +285,19 @@ fn drop_sessions(db: &Connection, account: &str, but: Option<&[u8]>) -> rusqlite
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
+        let format: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if format > FORMAT {
+            return Err(DbError::Newer(format));
+        }
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::access::SCHEMA)?;
         db.execute_batch(crate::notices::SCHEMA)?;
+        if format < FORMAT {
+            db.pragma_update(None, "user_version", FORMAT)?;
+        }
         Ok(Self { db: Mutex::new(db) })
     }
 
@@ -810,6 +827,27 @@ mod tests {
             gate: 0,
             created_at: 1,
             seen_at: None,
+        }
+    }
+
+    #[test]
+    fn the_data_of_a_newer_server_is_not_opened() {
+        let file =
+            std::env::temp_dir().join(format!("gexogon-{}.sqlite", crate::auth::new_token().0));
+        drop(Db::open(&file).expect("a new one"));
+        let db = Connection::open(&file).unwrap();
+        let format = |db: &Connection| -> i64 {
+            db.query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(format(&db), FORMAT);
+        db.pragma_update(None, "user_version", FORMAT + 1).unwrap();
+        let refused = Db::open(&file).expect_err("not opened");
+        assert!(matches!(refused, DbError::Newer(n) if n == FORMAT + 1));
+        assert_eq!(format(&db), FORMAT + 1, "and not touched");
+        drop(db);
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", file.display()));
         }
     }
 

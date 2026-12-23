@@ -371,6 +371,11 @@ export class Space3D {
     );
   }
 
+  /** Frames drawn so far: a view at rest draws none (08 §8.1). */
+  get drawn(): number {
+    return this.stage?.view.drawn ?? 0;
+  }
+
   // Keys.
 
   /** The view's own keys while it is shown (08 §5.2). True when the key was the view's. */

@@ -390,6 +390,8 @@ export class ShelfView {
   private fresh = false;
   /** After each frame, `moving` — another one follows: names go with the picture. */
   onFrame: ((moving: boolean) => void) | null = null;
+  /** Frames drawn so far: at rest there are none (08 §8.1). */
+  drawn = 0;
   /** The picture stands and what is where on it is known. */
   onRest: (() => void) | null = null;
   /** The last frames' CPU time, ms. */
@@ -746,7 +748,8 @@ export class ShelfView {
     const towers = this.scene?.shelves.towers ?? [];
     let moved = false;
     towers.forEach((t, i) => {
-      const goal = sunk(i) ? t.height : 0;
+      // As the list keeps it: compared with the height itself it would differ each time, a frame asking for the next.
+      const goal = Math.fround(sunk(i) ? t.height : 0);
       if (this.sinkGoal[i] === goal) return;
       this.sinkGoal[i] = goal;
       moved = true;
@@ -929,6 +932,7 @@ export class ShelfView {
     this.fresh = false;
     this.place();
     this.draw();
+    this.drawn++;
     this.frameMs.push(performance.now() - t);
     if (this.frameMs.length > 240) this.frameMs.shift();
     this.going = moving;

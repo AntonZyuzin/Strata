@@ -17,6 +17,7 @@ test.describe.configure({ mode: 'default' });
 interface View3d {
   state: string;
   still: boolean;
+  drawn: number;
   selectedId(): string | null;
   hoveredId(): string | null;
   focusId(): string | null;
@@ -532,6 +533,26 @@ test.describe('the space in 3D (08)', () => {
     await page.keyboard.press('KeyM');
     await in2d(page);
     expect(await net(page)).toBe(ids.Маркетинг);
+  });
+
+  test('at rest nothing is drawn: from afar, and near a bookcase with others in the way (08 §8.1)', async ({
+    page,
+  }) => {
+    await open(page, 'Игра', STUDIO);
+    await to3d(page);
+    const drawn = async () => (await hook(page)).evaluate((ws) => ws.map()?.drawn ?? -1);
+    const rest = async () => {
+      await still(page);
+      const from = await drawn();
+      expect(from).toBeGreaterThan(0);
+      await page.waitForTimeout(400);
+      expect(await drawn()).toBe(from);
+    };
+    await rest();
+    for (const name of ['Собрать билд', 'Диздок', 'Сайт']) {
+      await flyTo(page, name);
+      await rest();
+    }
   });
 
   test('quick marks and the history keep places in 3D (09 §6)', async ({ page }) => {

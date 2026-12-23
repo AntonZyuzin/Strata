@@ -18,6 +18,9 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 
+# Python (scripts/ai)
+__pycache__/
+
 # Local data
 *.strata/
 /bench-results/

@@ -11,6 +11,7 @@ mod props;
 mod reconcile;
 mod session;
 mod sight;
+mod transfer;
 
 fn ws() -> Workspace<MemoryStore> {
     let mut w = Workspace::create(MemoryStore::default(), "Корень").expect("create");

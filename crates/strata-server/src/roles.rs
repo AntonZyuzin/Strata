@@ -20,7 +20,8 @@ pub enum Action {
 
 /// The action of a core call; none — the server does not take it: an import
 /// writes in the background on a device (13 §3.3), a workspace comes to the
-/// server whole (11 §7.3).
+/// server whole (11 §7.3), a board comes and goes as a file, by requests of
+/// its own (05 §17).
 pub fn action_of(request: &Request) -> Option<Action> {
     use Action::{Edit, Manage, Read};
     Some(match request {
@@ -42,6 +43,7 @@ pub fn action_of(request: &Request) -> Option<Action> {
         | Request::People
         | Request::OwnIcons
         | Request::Asset { .. }
+        | Request::BoardFacts { .. }
         | Request::ImportProgress
         | Request::Interrupted
         | Request::Resolve { .. }
@@ -64,7 +66,9 @@ pub fn action_of(request: &Request) -> Option<Action> {
                 Manage
             }
         }
-        Request::ImportVault { .. }
+        Request::BoardArchive { .. }
+        | Request::TakeBoard { .. }
+        | Request::ImportVault { .. }
         | Request::ImportSynth { .. }
         | Request::ImportStep
         | Request::ImportCancel
@@ -86,6 +90,7 @@ fn on_a_board(request: &Request) -> bool {
             | Request::PullDoc { .. }
             | Request::PushDoc { .. }
             | Request::Node { .. }
+            | Request::BoardFacts { .. }
             | Request::Apply { .. }
             | Request::Undo
             | Request::Redo
@@ -177,6 +182,9 @@ mod tests {
         for space in [None, Some(Role::Viewer)] {
             let open = Request::OpenDoc { doc: doc() };
             assert_eq!(ask(space, Some(Role::Viewer), &open), Ok(()));
+            // A copy of it is anyone's it is shown to (05 §17 rule 6).
+            let facts = Request::BoardFacts { id: "x".to_owned() };
+            assert_eq!(ask(space, Some(Role::Viewer), &facts), Ok(()));
             for role in [Role::Viewer, Role::Commenter] {
                 assert_eq!(ask(space, Some(role), &push), Err(Refusal::Forbidden));
             }

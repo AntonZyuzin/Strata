@@ -21,8 +21,8 @@ use loro::{ExportMode, LoroDoc, LoroValue, ValueOrContainer, VersionVector};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use strata_model::{
-    ChangesetId, ChangesetOrigin, EdgeKey, Flag, NodeId, NodeKind, PAUSE_BIT, PlacementKey, now_ms,
-    shard_of,
+    ChangesetId, ChangesetOrigin, EdgeKey, Flag, NodeId, NodeKind, PAUSE_BIT, PlacementKey,
+    WorkspaceId, now_ms, shard_of,
 };
 
 mod dots;
@@ -38,6 +38,7 @@ mod refs;
 mod session;
 mod sight;
 mod structure;
+mod transfer;
 
 pub use dots::ViewDot;
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub use purge::TRASH_DAYS;
 pub use reconcile::Reconciled;
 pub use session::{Changes, Session};
 pub use sight::{Noticed, OWNED, OwnedNode, Role, Sight};
+pub use transfer::{BoardFacts, Taken};
 
 /// Version of the documents' layout (10 §13).
 pub const SCHEMA: i64 = 1;
@@ -199,6 +201,15 @@ fn is_icon_preset(s: &str) -> bool {
 /// An asset's id: the SHA-256 of its bytes, in hex (10 §3.2).
 fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// An asset's id of its bytes.
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The stylization modes of 07 §6.5.
@@ -807,6 +818,20 @@ impl Tx<'_> {
         Ok(true)
     }
 
+    /// Takes another document's history into a content document: it is
+    /// written with the changeset, all of it or none (05 §17 rule 2).
+    fn bring(&mut self, doc: &str, history: &[u8]) -> Result<()> {
+        let d = self
+            .docs
+            .get(doc)
+            .ok_or_else(|| engine(format!("document {doc} is not loaded")))?;
+        self.before
+            .entry(doc.to_owned())
+            .or_insert_with(|| d.oplog_vv());
+        d.import(history).map_err(engine)?;
+        Ok(())
+    }
+
     fn set(&mut self, doc: &str, map: &str, key: &str, value: Option<Val>) -> Result<()> {
         let d = self
             .docs
@@ -838,11 +863,17 @@ impl Tx<'_> {
 impl<S: Store> Workspace<S> {
     /// A new workspace in an empty store: its manifest and the root network (05 §3).
     pub fn create(store: S, root_name: &str) -> Result<Self> {
+        Self::create_as(store, &WorkspaceId::new(), root_name)
+    }
+
+    /// [`Self::create`] under an id someone has chosen already: a workspace
+    /// made on a server with the board it is for (05 §17, ADR-0021 item 4).
+    pub fn create_as(store: S, id: &WorkspaceId, root_name: &str) -> Result<Self> {
         let mut ws = Self {
             store,
             docs: HashMap::new(),
             k: 1,
-            id: strata_model::WorkspaceId::new().to_text(),
+            id: id.to_text(),
             root: NodeId::new(),
             clock: now_ms,
             undo: Vec::new(),
@@ -992,7 +1023,7 @@ impl<S: Store> Workspace<S> {
     /// A new workspace id for a copy (10 §3.6, «Сделать независимой»): the
     /// node ids stay, so links inside keep working.
     pub fn reidentify(&mut self) -> Result<String> {
-        let id = strata_model::WorkspaceId::new().to_text();
+        let id = WorkspaceId::new().to_text();
         let text = id.clone();
         self.write(
             ChangesetOrigin::System,
@@ -2254,6 +2285,18 @@ impl<S: Store> Workspace<S> {
         let node = self.content_node(doc)?;
         self.writes_in(node)?;
         self.unlocked(node)?;
+        if !self.push_into(doc, node, update)? {
+            return Ok(false);
+        }
+        if links::links_from(self.kind(node)) {
+            return self.relink(&BTreeSet::from([node])).map(|c| c.is_some());
+        }
+        Ok(false)
+    }
+
+    /// Stores what `update` has that content document `doc` of `node` has
+    /// not; whether there was anything.
+    fn push_into(&mut self, doc: &str, node: NodeId, update: &[u8]) -> Result<bool> {
         self.ensure_doc(doc)?;
         let d = &self.docs[doc];
         let vv = d.oplog_vv();
@@ -2272,10 +2315,7 @@ impl<S: Store> Workspace<S> {
         }
         self.live.edited(doc);
         self.live.wrote_in(&node.to_text());
-        if links::links_from(self.kind(node)) {
-            return self.relink(&BTreeSet::from([node])).map(|c| c.is_some());
-        }
-        Ok(false)
+        Ok(true)
     }
 
     /// What a content document has that an editor at `since` (an encoded
@@ -2887,11 +2927,7 @@ impl<S: Store> Workspace<S> {
     /// A picture or a file into the workspace's assets (10 §11); its
     /// SHA-256 is its id and the value of a media node's `asset`.
     pub fn put_asset(&mut self, bytes: &[u8]) -> Result<String> {
-        use sha2::Digest;
-        let sha: String = sha2::Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let sha = sha256(bytes);
         self.store.put_asset(&sha, bytes)?;
         Ok(sha)
     }

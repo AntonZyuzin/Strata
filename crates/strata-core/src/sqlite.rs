@@ -10,6 +10,7 @@ use crate::workspace::{CoreError, Result, Workspace};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use strata_model::WorkspaceId;
 
 /// The copy of the store at `path` into the second place `place`. A place
 /// that is not there or refuses the write keeps nothing of this day: the
@@ -702,6 +703,16 @@ fn folder_err(e: impl std::fmt::Display) -> CoreError {
 
 /// A new workspace in an empty or new folder, with its root network.
 pub fn create_folder(dir: &Path, root_name: &str) -> Result<Workspace<SqliteStore>> {
+    create_folder_as(dir, &WorkspaceId::new(), root_name)
+}
+
+/// [`create_folder`] for a workspace whose id someone has chosen already
+/// (05 §17: a board and the new workspace it goes to).
+pub fn create_folder_as(
+    dir: &Path,
+    id: &WorkspaceId,
+    root_name: &str,
+) -> Result<Workspace<SqliteStore>> {
     std::fs::create_dir_all(dir).map_err(folder_err)?;
     let info_path = dir.join("strata.json");
     if info_path.exists() {
@@ -711,7 +722,7 @@ pub fn create_folder(dir: &Path, root_name: &str) -> Result<Workspace<SqliteStor
         )));
     }
     let store = SqliteStore::open(&dir.join("store.sqlite"))?;
-    let ws = Workspace::create(store, root_name)?;
+    let ws = Workspace::create_as(store, id, root_name)?;
     let info = FolderInfo {
         workspace_id: ws.id().to_owned(),
         format_version: FORMAT_VERSION,

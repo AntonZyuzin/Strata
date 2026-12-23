@@ -303,16 +303,22 @@ impl Home {
 
     /// A workspace of the list, opened.
     pub fn open(&mut self, id: &str) -> Result<(Workspace<SqliteStore>, Entry)> {
-        let path = self.entry(id)?.path.clone();
-        let ws = open_folder_with(&path, self.second_place())?;
-        if ws.id() != id {
+        let known = self.entry(id)?.clone();
+        let ws = self.open_folder_of(&known)?;
+        let entry = self.remember(&ws, &known.path, now_ms());
+        self.save()?;
+        Ok((ws, entry))
+    }
+
+    /// The folder of a workspace of the list, with that workspace in it.
+    fn open_folder_of(&self, entry: &Entry) -> Result<Workspace<SqliteStore>> {
+        let ws = open_folder_with(&entry.path, self.second_place())?;
+        if ws.id() != entry.id {
             return Err(invalid(
                 "the folder now holds another workspace: open it with «Открыть…»",
             ));
         }
-        let entry = self.remember(&ws, &path, now_ms());
-        self.save()?;
-        Ok((ws, entry))
+        Ok(ws)
     }
 
     /// A workspace open in a tab comes to the canvas: it is the last opened.
@@ -355,6 +361,43 @@ impl Home {
         let entry = self.remember(&ws, &path, now_ms());
         self.save()?;
         Ok((ws, entry))
+    }
+
+    /// The board of an archive made for it (05 §17) into workspace `id` of
+    /// the list: into its tab, a step of its undo, or opened for the while
+    /// of it — the list keeps its order.
+    fn board_into(
+        &self,
+        desk: &mut Desk,
+        id: &str,
+        from: &crate::archive::Unpacked,
+    ) -> Result<(Entry, String)> {
+        let entry = self.entry(id)?.clone();
+        let taken = if let Some(ws) = desk.get_mut(id) {
+            ws.take_board(from, None)?
+        } else {
+            self.open_folder_of(&entry)?.take_board(from, None)?
+        };
+        Ok((entry, taken.id))
+    }
+
+    /// The same into a new workspace called `name`; a board that does not
+    /// come leaves none behind.
+    fn board_into_new(
+        &mut self,
+        name: &str,
+        from: &crate::archive::Unpacked,
+    ) -> Result<(Entry, String)> {
+        let (mut ws, entry) = self.create(name)?;
+        let taken = ws.take_board(from, None);
+        drop(ws);
+        match taken {
+            Ok(taken) => Ok((entry, taken.id)),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(self.forget(&entry.id)?);
+                Err(e)
+            }
+        }
     }
 
     /// A vault of Obsidian on disk (13 §3, S1) as a new workspace in
@@ -729,6 +772,16 @@ pub enum Request {
     Import {
         path: String,
     },
+    /// A board copied from a server (05 §17, 06 §21.2): the board of the
+    /// archive `zip` (base64) into workspace `into`, or into a new one
+    /// called `name`. No tab opens or closes.
+    TakeBoard {
+        zip: String,
+        #[serde(default)]
+        into: Option<String>,
+        #[serde(default)]
+        name: String,
+    },
     /// The vault of Obsidian at `path` as a new workspace named after its
     /// folder, opened (13 §3, S1); its import goes on in the background
     /// (13 §3.3) and becomes its first step of undo.
@@ -771,6 +824,11 @@ pub enum Response {
     },
     Preview {
         png: Option<String>,
+    },
+    /// The board is in `workspace`, under an id of its own.
+    Taken {
+        workspace: Entry,
+        board: String,
     },
     Backups {
         backups: Vec<crate::backups::Backup>,
@@ -981,6 +1039,15 @@ pub fn handle(
                 .and_then(|b| home.import(&b));
             opened(desk, done)
         }
+        Request::TakeBoard { zip, into, name } => B64
+            .decode(zip)
+            .map_err(|e| invalid(format!("zip: {e}")))
+            .and_then(|b| crate::archive::unpack(&b))
+            .and_then(|from| match into {
+                Some(id) => home.board_into(desk, &id, &from),
+                None => home.board_into_new(&name, &from),
+            })
+            .map(|(workspace, board)| Response::Taken { workspace, board }),
         Request::ImportVault { path, options } => home
             .start_import(Path::new(&path), &options)
             .map(|started| importing(desk, started)),
@@ -1472,6 +1539,104 @@ mod tests {
         assert_eq!(bad["type"], "error");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn a_board_comes_into_a_workspace_open_or_not_or_into_a_new_one() {
+        // 05 §17 rules 2 and 8, 06 §21.2: no tab opens or closes for it.
+        let dir = temp_dir();
+        let mut home = Home::load(&dir);
+        let mut desk = Desk::default();
+        let make = |home: &mut Home, desk: &mut Desk, name: &str| {
+            let w = ask(home, desk, json!({ "call": "create", "name": name }));
+            let id = w["workspace"]["id"].as_str().expect("id").to_owned();
+            (id, w["root"].as_str().expect("root").to_owned())
+        };
+        let core = |desk: &mut Desk, id: &str, v: Value| -> Value {
+            let ws = desk.get_mut(id).expect("open");
+            serde_json::from_str(&crate::api::call(ws, &v.to_string())).expect("json")
+        };
+        let (from, root) = make(&mut home, &mut desk, "Откуда");
+        let board = NodeId::new().to_text();
+        let op = json!({
+            "op": "createNode", "id": board, "kind": "board", "name": "Эскиз",
+            "net": root, "x": 0, "y": 0,
+        });
+        let step = json!({ "call": "apply", "label": { "key": "t" }, "ops": [op] });
+        assert_eq!(core(&mut desk, &from, step)["type"], "applied");
+        let packed = core(
+            &mut desk,
+            &from,
+            json!({ "call": "boardArchive", "id": board }),
+        );
+        let zip = packed["zip"].as_str().expect("an archive").to_owned();
+
+        // Into a tab behind the canvas: a step of its undo.
+        let (open, _) = make(&mut home, &mut desk, "Открытое");
+        make(&mut home, &mut desk, "Впереди");
+        let front = desk.current().map(|w| w.id().to_owned());
+        let take = |v: Value| {
+            let mut v = v;
+            v["call"] = "takeBoard".into();
+            v["zip"] = zip.clone().into();
+            v
+        };
+        let t = ask(&mut home, &mut desk, take(json!({ "into": open })));
+        assert_eq!(t["type"], "taken", "{t}");
+        assert_eq!(t["workspace"]["id"], open.as_str());
+        let id = t["board"].as_str().expect("its id").to_owned();
+        assert_ne!(id, board);
+        let node = core(&mut desk, &open, json!({ "call": "node", "id": id }));
+        assert_eq!(node["node"]["name"], "Эскиз");
+        let steps = core(&mut desk, &open, json!({ "call": "history" }));
+        assert_eq!(steps["history"]["undo"]["key"], "core.change.board");
+        assert_eq!(desk.current().map(|w| w.id().to_owned()), front);
+
+        // Into one that is not open: its folder is free again, and the list
+        // keeps its order.
+        ask(
+            &mut home,
+            &mut desk,
+            json!({ "call": "release", "id": from }),
+        );
+        let order = |home: &Home| home.list().into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let was = order(&home);
+        let t = ask(&mut home, &mut desk, take(json!({ "into": from })));
+        assert_eq!(t["type"], "taken", "{t}");
+        assert_eq!(order(&home), was);
+        assert!(!desk.is_open(&from));
+        ask(&mut home, &mut desk, json!({ "call": "open", "id": from }));
+        let tree = core(&mut desk, &from, json!({ "call": "tree" }));
+        assert_eq!(tree["items"].as_array().map(Vec::len), Some(3), "{tree}");
+
+        // Into a new one, named as asked.
+        let t = ask(&mut home, &mut desk, take(json!({ "name": "Для эскиза" })));
+        assert_eq!(t["workspace"]["name"], "Для эскиза", "{t}");
+        let new = t["workspace"]["id"].as_str().expect("id").to_owned();
+        assert!(!desk.is_open(&new));
+        ask(&mut home, &mut desk, json!({ "call": "open", "id": new }));
+        let id = t["board"].as_str().expect("its id").to_owned();
+        let node = core(&mut desk, &new, json!({ "call": "node", "id": id }));
+        assert_eq!(node["node"]["name"], "Эскиз");
+
+        // What is no board leaves nothing behind.
+        let folders = || {
+            std::fs::read_dir(dir.join("Workspaces"))
+                .expect("folders")
+                .count()
+        };
+        let was = (order(&home), folders());
+        let whole = crate::archive::export(desk.get_mut(&from).expect("open")).expect("export");
+        let mut call = take(json!({ "name": "Лишнее" }));
+        call["zip"] = B64.encode(whole).into();
+        let e = ask(&mut home, &mut desk, call.clone());
+        assert_eq!(e["code"], "not-a-board", "{e}");
+        call["zip"] = "?".into();
+        assert_eq!(ask(&mut home, &mut desk, call)["type"], "error");
+        let e = ask(&mut home, &mut desk, take(json!({ "into": "nobody" })));
+        assert_eq!(e["type"], "error");
+        assert_eq!((order(&home), folders()), was);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

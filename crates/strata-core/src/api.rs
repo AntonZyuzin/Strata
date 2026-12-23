@@ -8,7 +8,7 @@ use crate::store::Store;
 use crate::vault::{Vault, VaultFile};
 pub use crate::workspace::CopyAt;
 use crate::workspace::{
-    Edited, ExternalWire, History, ImportOptions, ImportProgress, Journal, LinkTargets,
+    BoardFacts, Edited, ExternalWire, History, ImportOptions, ImportProgress, Journal, LinkTargets,
     NetworkView, NodeDetails, Person, Placeable, Resolved, TrashItem, TrashPreview, TreeItem,
     WireEnds, Workspace,
 };
@@ -135,6 +135,22 @@ pub enum Request {
     },
     Asset {
         sha: String,
+    },
+    /// What the window says of a board before it goes to a server or is
+    /// copied from one (05 §17, 06 §21).
+    BoardFacts {
+        id: String,
+    },
+    /// A board as an archive that holds it alone, in base64 (05 §17 rule 1).
+    BoardArchive {
+        id: String,
+    },
+    /// The board of such an archive into the root, one step of undo (05 §17
+    /// rule 2); `id` — the sender's choice, a new one when none.
+    TakeBoard {
+        zip: String,
+        #[serde(default)]
+        id: Option<String>,
     },
     /// A vault of Obsidian (13 §2–3) into network `net`, the root when
     /// none: its files, bytes in base64 — what a browser's folder picker
@@ -288,6 +304,20 @@ pub enum Response {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bytes: Option<String>,
     },
+    BoardFacts {
+        facts: BoardFacts,
+    },
+    /// `.strata.zip` in base64.
+    BoardArchive {
+        zip: String,
+    },
+    /// The board is in the root as `id`; `again` — the same transfer had
+    /// brought it before (05 §17 rule 3).
+    Taken {
+        id: String,
+        again: bool,
+        history: History,
+    },
     /// Where the import stands (13 §3.3): none when there is none; its
     /// report (13 §3.6) once the last batch is in. The undo and redo steps.
     Importing {
@@ -428,6 +458,22 @@ pub fn handle<S: Store>(ws: &mut Workspace<S>, request: Request) -> Response {
             }),
             None => Err(crate::CoreError::Invalid(format!("no asset {sha}"))),
         }),
+        Request::BoardFacts { id } => ws
+            .board_facts(&id)
+            .map(|facts| Response::BoardFacts { facts }),
+        Request::BoardArchive { id } => ws
+            .board_archive(&id)
+            .map(|b| Response::BoardArchive { zip: B64.encode(b) }),
+        Request::TakeBoard { zip, id } => B64
+            .decode(zip)
+            .map_err(|e| crate::CoreError::Invalid(format!("zip: {e}")))
+            .and_then(|b| crate::archive::unpack(&b))
+            .and_then(|u| ws.take_board(&u, id.as_deref()))
+            .map(|t| Response::Taken {
+                id: t.id,
+                again: t.again,
+                history: ws.history(),
+            }),
         Request::History => Ok(Response::History {
             history: ws.history(),
         }),
@@ -809,6 +855,45 @@ mod tests {
         assert_eq!(trash["items"], json!([]));
         let again = ask(&mut ws, json!({ "call": "purgeTrash", "dry": false }));
         assert_eq!(again["gone"], json!([]));
+    }
+
+    #[test]
+    fn a_board_goes_out_and_comes_in_through_json() {
+        // 05 §17: what the windows ask of a board, its archive, and the
+        // board of an archive into a workspace, once and again.
+        let mut ws = Workspace::create(MemoryStore::default(), "Root").expect("create");
+        let (root, id) = (ws.root(), strata_model::NodeId::new().to_text());
+        let board = json!({
+            "op": "createNode", "id": id, "kind": "board", "name": "A", "net": root, "x": 1, "y": 2,
+        });
+        ask(
+            &mut ws,
+            json!({ "call": "apply", "label": { "key": "t" }, "ops": [board] }),
+        );
+        let facts = ask(&mut ws, json!({ "call": "boardFacts", "id": id }));
+        assert_eq!(facts["type"], "boardFacts");
+        assert_eq!(facts["facts"]["name"], "A");
+        assert_eq!(facts["facts"]["wires"], 0);
+        assert_eq!(facts["facts"]["locked"], false);
+        assert!(facts["facts"]["size"].as_u64() > Some(0));
+        let out = ask(&mut ws, json!({ "call": "boardArchive", "id": id }));
+        assert_eq!(out["type"], "boardArchive");
+
+        let mut other = Workspace::create(MemoryStore::default(), "Other").expect("create");
+        let own = strata_model::NodeId::new().to_text();
+        for again in [false, true] {
+            let t = ask(
+                &mut other,
+                json!({ "call": "takeBoard", "zip": out["zip"], "id": own }),
+            );
+            assert_eq!(t["type"], "taken", "{t}");
+            assert_eq!((&t["id"], &t["again"]), (&json!(own), &json!(again)));
+            assert_eq!(t["history"]["undo"]["key"], "core.change.board");
+        }
+        let note = json!({ "call": "takeBoard", "zip": "bm8gemlw" });
+        assert_eq!(ask(&mut other, note)["code"], "not-archive");
+        let broken = json!({ "call": "takeBoard", "zip": "!" });
+        assert_eq!(ask(&mut other, broken)["type"], "error");
     }
 
     #[test]

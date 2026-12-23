@@ -19,8 +19,8 @@ struct Access {
 }
 
 /// A workspace of several people; the server's part of 05 §16 is done here.
-struct Space {
-    w: Workspace<MemoryStore>,
+pub(super) struct Space {
+    pub(super) w: Workspace<MemoryStore>,
     members: BTreeMap<&'static str, Role>,
     boards: BTreeMap<String, Access>,
     windows: BTreeMap<&'static str, Session>,
@@ -28,7 +28,7 @@ struct Space {
 
 impl Space {
     /// Ann's space: Bob edits it, Eve looks; Gus is no member.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             w: ws(),
             members: BTreeMap::from([
@@ -71,7 +71,7 @@ impl Space {
         self.w.set_closed(closed).expect("closed");
     }
 
-    fn act<T>(
+    pub(super) fn act<T>(
         &mut self,
         who: &'static str,
         f: impl FnOnce(&mut Workspace<MemoryStore>) -> T,
@@ -90,7 +90,7 @@ impl Space {
         (out, changes)
     }
 
-    fn share(&mut self, board: &str, who: &'static str, role: Option<Role>) {
+    pub(super) fn share(&mut self, board: &str, who: &'static str, role: Option<Role>) {
         let people = &mut self.boards.get_mut(board).expect("a board").people;
         match role {
             Some(r) => people.insert(who, r),
@@ -110,7 +110,13 @@ impl Space {
         serde_json::from_str(&out).expect("an answer")
     }
 
-    fn make(&mut self, who: &'static str, net: &str, kind: NodeKind, name: &str) -> String {
+    pub(super) fn make(
+        &mut self,
+        who: &'static str,
+        net: &str,
+        kind: NodeKind,
+        name: &str,
+    ) -> String {
         let id = NodeId::new().to_text();
         let op = Op::CreateNode {
             id: Some(id.clone()),
@@ -125,7 +131,7 @@ impl Space {
     }
 
     /// The code of a refusal, or its message when it has none.
-    fn apply(&mut self, who: &'static str, op: Op) -> Result<(), String> {
+    pub(super) fn apply(&mut self, who: &'static str, op: Op) -> Result<(), String> {
         self.act(who, |w| w.apply(&[op], Label::new("t")))
             .0
             .map(drop)
@@ -143,7 +149,7 @@ impl Space {
     }
 
     /// `(id, name)` of what `who` sees in `net`, and the ghosts' names.
-    fn view(&mut self, who: &'static str, net: &str) -> (Vec<String>, Vec<String>) {
+    pub(super) fn view(&mut self, who: &'static str, net: &str) -> (Vec<String>, Vec<String>) {
         let v = self.ask(who, &json!({"call": "view", "net": net}));
         let list = |k: &str, f: &str| -> Vec<String> {
             v["view"][k]

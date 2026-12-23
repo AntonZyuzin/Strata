@@ -102,8 +102,10 @@ export function App() {
   }, [served]);
   const [visit, setVisit] = useState<{ n: number; to: ServerPlace } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [starting, setStarting] = useState(true);
   const goTo = useCallback((to: ServerPlace) => {
     setNote(null);
+    setStarting(false);
     setVisit((v) => ({ n: (v?.n ?? 0) + 1, to }));
   }, []);
   const way = useMemo(
@@ -199,6 +201,7 @@ export function App() {
         desk={desk}
         onServer={goTo}
         note={note}
+        starting={starting}
       />
     );
   }

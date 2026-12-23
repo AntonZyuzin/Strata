@@ -63,6 +63,8 @@ export function Shell(props: {
   onServer: (p: ServerPlace) => void;
   /** Said as one comes back from a server. */
   note: string | null;
+  /** The app starts: the welcome and the updates are for then, not for a return from a server. */
+  starting: boolean;
 }) {
   const { prefs, home, desk } = props;
   const locale = prefs.locale;
@@ -80,7 +82,7 @@ export function Shell(props: {
    * «Добро пожаловать» (06 §17.2): at the start unless told otherwise, and
    * from the palette any time; «Клавиши» over it from its «Все клавиши…».
    */
-  const [welcome, setWelcome] = useState(() => prefs.welcome === 'show');
+  const [welcome, setWelcome] = useState(() => props.starting && prefs.welcome === 'show');
   const [keys, setKeys] = useState(false);
   /** The servers this device knows; null till the shell says. */
   const [servers, setServers] = useState<KnownServer[] | null>(null);
@@ -134,11 +136,11 @@ export function Shell(props: {
     checkUpdate().then(setOffer, () => undefined);
   }, []);
   useEffect(() => {
-    if (!props.updates || askedAtStart.current) return;
+    if (!props.starting || !props.updates || askedAtStart.current) return;
     askedAtStart.current = true;
     if (prefs.updates === 'ask') setAsking(true);
     else if (prefs.updates === 'check') check();
-  }, [props.updates, prefs.updates, check]);
+  }, [props.starting, props.updates, prefs.updates, check]);
 
   // The second place for copies (10 §3.5, ☑ Q-14-9): asked once, at the
   // first start of a home that has one to choose — the desktop's.

@@ -104,6 +104,24 @@ test('an address once, a password once: then a server is one press away', async 
   expect(kept).not.toContain(PASSWORD);
 });
 
+test('the welcome is for the start of the app, not for a return from a server', async ({
+  browser,
+  server,
+}) => {
+  await join(browser, server, 'Анна', 'anna');
+  const device = await Device.make(browser, { storageState: { cookies: [], origins: [] } });
+  const app = await device.open();
+  const welcome = app.getByRole('dialog', { name: 'Добро пожаловать' });
+  await expect(welcome).toBeVisible();
+  await app.keyboard.press('Escape');
+  await reach(app, server.url);
+  await signIn(app, 'anna');
+  await app.getByRole('button', { name: 'На этом устройстве' }).click();
+  await expect(rows(app)).toHaveCount(1);
+  await expect(welcome).toHaveCount(0);
+  await device.stop();
+});
+
 test('two accounts of one server: a row each, and one goes from one to the other', async ({
   browser,
   server,

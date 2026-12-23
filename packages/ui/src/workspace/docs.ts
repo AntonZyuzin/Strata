@@ -1,4 +1,5 @@
 import { type Core, CoreError } from '@strata/backend';
+import type { MessageKey } from '@strata/i18n';
 import { LoroDoc } from 'loro-crdt';
 
 /**
@@ -11,6 +12,18 @@ import { LoroDoc } from 'loro-crdt';
  */
 
 const BATCH_MS = 200;
+
+/** Why the server did not take what was typed. */
+export type Refused = 'forbidden' | 'too-large';
+
+/** What is said of it. */
+export const REFUSED_SAID = {
+  forbidden: 'server.toast.notTaken',
+  'too-large': 'server.toast.tooLarge',
+} as const satisfies Record<Refused, MessageKey>;
+
+const refused = (e: unknown): Refused | null =>
+  e instanceof CoreError && (e.code === 'forbidden' || e.code === 'too-large') ? e.code : null;
 
 interface Open {
   doc: LoroDoc;
@@ -36,12 +49,14 @@ export class CoreDocs {
     private readonly onWires: () => void,
     private readonly onError: (e: unknown) => void,
     /**
-     * What was typed is refused: one's role on a server was lowered meanwhile
-     * (05 §16). `mine` is on this device alone, and all typed after it would
-     * lean on what the server has not: the document is let go, to be opened
-     * as the server has it. None — `onError` as for any refusal.
+     * What was typed is refused, `why` by its code: `forbidden` — one's role
+     * on a server was lowered meanwhile (05 §16), `too-large` — it is over
+     * what the server takes at once. `mine` is on this device alone, and all
+     * typed after it would lean on what the server has not: the document is
+     * let go, to be opened as the server has it. None — `onError` as for any
+     * refusal.
      */
-    private readonly onRefused?: (id: string, mine: LoroDoc) => void,
+    private readonly onRefused?: (id: string, mine: LoroDoc, why: Refused) => void,
   ) {}
 
   /** The node's content document, from the core on first use. */
@@ -87,14 +102,15 @@ export class CoreDocs {
         if (wires) this.onWires();
       })
       .catch((err: unknown) => {
-        if (!this.onRefused || !(err instanceof CoreError && err.code === 'forbidden')) {
+        const why = refused(err);
+        if (!this.onRefused || !why) {
           this.onError(err);
           return;
         }
         // Batches of one text are refused one by one: it is told of once.
         if (this.open.get(id) !== e) return;
         this.forget([id]);
-        this.onRefused(id, e.doc);
+        this.onRefused(id, e.doc, why);
       });
   }
 

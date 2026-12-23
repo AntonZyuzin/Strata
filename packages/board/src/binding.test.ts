@@ -6,9 +6,11 @@ import {
   readElements,
   readFiles,
   reconcile,
+  textBeyond,
   writeFiles,
   writeLocal,
 } from './binding';
+import { createWidget, setNoteText } from './widgets';
 
 function rng(seed: number) {
   let x = seed | 0 || 1;
@@ -130,6 +132,26 @@ describe('board binding: Excalidraw ↔ LoroMap (ADR-0006 item 7, 10 §15 item 2
         expect(mine && newer(mine, el)).toBeFalsy();
       }
     }
+  });
+});
+
+describe('what the server did not take (05 §16)', () => {
+  it('is the texts typed here since: new, changed and in widgets', () => {
+    const theirs = new LoroDoc();
+    const text = (id: string, words: string, version = 1) =>
+      ({ id, type: 'text', version, versionNonce: 1, text: words }) as BoardElement;
+    writeLocal(theirs, [text('a', 'Общее'), text('b', 'Было')]);
+    createWidget(theirs, 'w', 'note');
+    setNoteText(theirs, 'w', 'Заметка');
+    const mine = new LoroDoc();
+    mine.import(theirs.export({ mode: 'snapshot' }));
+    expect(textBeyond(mine, theirs)).toBe('');
+    writeLocal(mine, [text('b', 'Стало', 2), text('c', 'Новое'), rect('d', 1)]);
+    setNoteText(mine, 'w', 'Заметка дальше');
+    expect(textBeyond(mine, theirs)).toBe('Стало\n\nНовое\n\nЗаметка дальше');
+    // What someone else has written after it is theirs.
+    writeLocal(theirs, [text('b', 'Чужое', 3)]);
+    expect(textBeyond(mine, theirs)).toBe('Новое\n\nЗаметка дальше');
   });
 });
 

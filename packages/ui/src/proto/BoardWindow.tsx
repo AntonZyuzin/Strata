@@ -41,6 +41,13 @@ import { BoardWidget, widgetUndo } from './BoardWidgets';
 /** The widgets' buttons on the toolbar (ADR-0006 item 4). */
 const WIDGET_GLYPH: Record<WidgetKind, GlyphName> = { note: 'note', todo: 'checklist' };
 
+/**
+ * A picture lies in the board's document, and a server takes that in
+ * messages of a limited size (11 §8.4): one over this is drawn smaller first.
+ * Excalidraw keeps the same limit for the files let go on it.
+ */
+const SERVER_PICTURE = 4 * 1024 * 1024;
+
 /** The toolbar's icons (07 §6.2): own 1-bit glyphs, drawn in the text colour. */
 const TOOL_GLYPH: Record<BoardTool, GlyphName> = {
   selection: 'select',
@@ -139,6 +146,8 @@ export function BoardWindow(props: {
   frameKey?: string | undefined;
   /** A picture's link let go on the board: its file, fetched; null — none had (it says why). */
   onPictureLink?: ((url: string) => Promise<File | null>) | undefined;
+  /** A file chosen, pasted or let go here that the board does not take. */
+  onNotTaken?: (() => void) | undefined;
   onChange: () => void;
   onFocus: (inside: boolean) => void;
   /** `Esc` Excalidraw has no use for, or `U`: out of the board (06 §13.1). */
@@ -153,7 +162,8 @@ export function BoardWindow(props: {
   alone?:
     | {
         onSpace?: (() => void) | undefined;
-        refusal: string | null;
+        /** What was refused, said in the strip; `copy` — of the text one typed, lost with it. */
+        refusal: { said: string; copy?: (() => void) | undefined } | null;
         /** The board's undo for the bar, once something was changed here; null — none any more. */
         onUndo?: ((undo: BoardUndo | null) => void) | undefined;
       }
@@ -414,9 +424,14 @@ export function BoardWindow(props: {
             </button>
           ) : null}
           {roleText ? <span className="srv-role-note">{roleText}</span> : null}
-          <span className="srv-refusal" role="alert" title={alone.refusal ?? undefined}>
-            {alone.refusal}
+          <span className="srv-refusal" role="alert" title={alone.refusal?.said}>
+            {alone.refusal?.said}
           </span>
+          {alone.refusal?.copy ? (
+            <button type="button" onClick={alone.refusal.copy}>
+              {t(locale, 'server.toast.copyMine')}
+            </button>
+          ) : null}
           {talking}
           {share}
         </header>
@@ -556,6 +571,8 @@ export function BoardWindow(props: {
                 doc={doc}
                 tool={viewOnly ? 'hand' : tool}
                 viewOnly={viewOnly}
+                pictureMax={server ? SERVER_PICTURE : undefined}
+                onNotTaken={props.onNotTaken}
                 onChange={props.onChange}
                 onReady={(h) => {
                   board.current = h;

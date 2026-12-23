@@ -1349,9 +1349,11 @@ button:focus-visible {
   min-height: calc(var(--st-size-row) - 4 * var(--u));
 }
 
-/* Toasts (07 §8.2): above the status bar, 1u frame, hard 2u shadow, ≤ 3 in a stack. */
+/* Toasts (07 §8.2): above the status bar, 1u frame, hard 2u shadow, ≤ 3 in a
+   stack; over the content windows, under the menus and dialogs. */
 .toasts {
   position: absolute;
+  z-index: 18;
   bottom: calc(var(--st-size-bar) + 6 * var(--u));
   left: 50%;
   transform: translateX(-50%);

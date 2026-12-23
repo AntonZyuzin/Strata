@@ -1,4 +1,5 @@
 import type { LoroDoc, LoroMap } from 'loro-crdt';
+import { widgetsOf, widgetText } from './widgets';
 
 /**
  * The board's scene in its content document (ADR-0006 items 6–7, 10 §8.4),
@@ -111,6 +112,22 @@ export function readElements(doc: LoroDoc): BoardElement[] {
     if (ia !== ib) return ia < ib ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
+}
+
+/**
+ * The texts of the board `mine` that `theirs` has not, or has older: what
+ * was typed here and the server did not take (05 §16).
+ */
+export function textBeyond(mine: LoroDoc, theirs: LoroDoc): string {
+  const there = new Map(readElements(theirs).map((e) => [e.id, e]));
+  const typed = readElements(mine)
+    .filter((e) => e.type === 'text' && !e.isDeleted && newer(e, there.get(e.id)))
+    .map((e) => String(e.originalText ?? e.text ?? ''));
+  const widgets = Object.keys(widgetsOf(mine).toJSON() as Record<string, unknown>)
+    .map((id) => ({ text: widgetText(mine, id), was: widgetText(theirs, id) }))
+    .filter((w) => w.text !== w.was)
+    .map((w) => w.text);
+  return [...typed, ...widgets].filter(Boolean).join('\n\n');
 }
 
 export interface Reconciled {

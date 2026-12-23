@@ -183,7 +183,9 @@ pub async fn serve(app: Arc<App>, me: Option<Me>, ip: IpAddr, socket: WebSocket)
                     line.answer(refused).await;
                     break;
                 }
-                Some(json!({ "t": "welcome", "me": account, "epoch": app.epoch }).to_string())
+                let welcome = json!({ "t": "welcome", "me": account, "epoch": app.epoch,
+                    "max": MESSAGE_MAX });
+                Some(welcome.to_string())
             }
             (In::Open { ws }, Some((id, who))) => {
                 let (id, person) = (*id, who.person.clone());

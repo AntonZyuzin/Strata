@@ -182,7 +182,9 @@ test('typed as the role is lowered: the note is as all have it, one’s own text
   await bob.page.waitForFunction(() => window.__strataWs?.graph()?.nodes.size === 1);
   await bob.page.locator('.proto-canvas').first().focus();
   await bob.page.keyboard.press('ControlOrMeta+KeyA');
-  await bob.page.keyboard.press('Enter');
+  // Over the whole canvas: what is said is over the window too.
+  await bob.page.keyboard.press('Shift+Enter');
+  await expect(bob.page.locator('.note-window')).toHaveAttribute('data-mode', 'full');
   const text = bob.page.locator('.note-window .cm-content');
   await text.click();
   await bob.page.keyboard.type('Было. ');
@@ -200,6 +202,117 @@ test('typed as the role is lowered: the note is as all have it, one’s own text
   await expect(text).toHaveText('Было. ');
   await bob.page.getByRole('button', { name: 'Скопировать свой текст' }).click();
   await expect(bob.page.locator('.toast')).toContainText('Было. Моё');
+});
+
+test('a text being typed on a board as the role is lowered: gone from it, said so, and can be kept', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { space, board } = await plainBoard(ann, server, 'План');
+  const role = (r: string) =>
+    ann.ask('PUT', `/spaces/${space}/boards/${board}/people/${bob.id}`, { role: r });
+  await role('editor');
+  for (const p of [ann.page, bob.page]) {
+    await p.goto(`${server.url}/w/${space}/n/${board}`);
+    await boardShown(p);
+  }
+  await write(bob.page, 300, 150, 'Общее');
+  // The server has this much.
+  await expect.poll(() => texts(ann.page)).toEqual(['Общее']);
+  const at = await box(bob.page, '.board-stage');
+  const begin = async () => {
+    await bob.page.locator('.board-window').focus();
+    await bob.page.keyboard.press('KeyT');
+    await bob.page.mouse.click(at.x + 300, at.y + 300);
+    await bob.page.locator('.excalidraw-wysiwyg').waitFor();
+  };
+  await begin();
+  await bob.page.keyboard.type('Моё');
+  await role('viewer');
+  await expect(bob.page.getByText('Только просмотр')).toBeVisible();
+  const said = bob.page.locator('.srv-refusal');
+  await expect(said).toContainText('Последние правки не сохранены');
+  await expect.poll(() => texts(bob.page)).toEqual(['Общее']);
+  await bob.page.getByRole('button', { name: 'Скопировать свой текст' }).click();
+  await expect(said).toHaveText('Скопировано: Моё');
+  // A text begun and left empty is nothing lost.
+  await bob.page.reload();
+  await role('editor');
+  await expect(bob.page.getByText('Только просмотр')).toHaveCount(0);
+  await boardShown(bob.page);
+  await begin();
+  await role('viewer');
+  await expect(bob.page.getByText('Только просмотр')).toBeVisible();
+  await expect(bob.page.locator('.excalidraw-wysiwyg')).toHaveCount(0);
+  await bob.page.waitForTimeout(600);
+  await expect(said).toBeEmpty();
+});
+
+test('a picture over what a server takes at once is drawn smaller; no picture is said so', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const { space, board } = await plainBoard(ann, server, 'План');
+  const largest: number[] = [];
+  let lines = 0;
+  ann.page.on('websocket', (ws) => {
+    lines++;
+    ws.on('framesent', (f) => largest.push(String(f.payload).length));
+  });
+  await ann.page.goto(`${server.url}/w/${space}/n/${board}`);
+  await boardShown(ann.page);
+  // Noise, the least a PNG can press: some 6 MB.
+  const size = await ann.page.evaluate(async () => {
+    const side = 1400;
+    const canvas = document.createElement('canvas');
+    canvas.width = side;
+    canvas.height = side;
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error('no canvas');
+    const noise = g.createImageData(side, side);
+    const px = new Uint32Array(noise.data.buffer);
+    for (let i = 0; i < px.length; i++) px[i] = (Math.random() * 0xffffff) | 0xff000000;
+    g.putImageData(noise, 0, 0);
+    const png = await new Promise<Blob | null>((done) => canvas.toBlob(done));
+    if (!png) throw new Error('no picture');
+    const files = new DataTransfer();
+    files.items.add(new File([png], 'photo.png', { type: 'image/png' }));
+    const input = document.querySelector<HTMLInputElement>('.board-stage input[type="file"]');
+    if (!input) throw new Error('no input');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return png.size;
+  });
+  expect(size).toBeGreaterThan(4 * 1024 * 1024);
+  const kinds = () =>
+    ann.page.evaluate(() =>
+      (window as unknown as { __strataBoard?: { elements(): { type: string }[] } }).__strataBoard
+        ?.elements()
+        .map((e) => e.type),
+    );
+  await expect.poll(kinds, { timeout: 15_000 }).toEqual(['image']);
+  await write(ann.page, 200, 60, 'После неё');
+  await expect.poll(() => ann.page.locator('.srv-waiting').count()).toBe(0);
+  // In base64 twice, and still under a third of the limit; the line never ended.
+  expect(Math.max(...largest)).toBeGreaterThan(100_000);
+  expect(Math.max(...largest)).toBeLessThan(10 * 1024 * 1024);
+  expect(lines).toBe(1);
+  await ann.page.reload();
+  await boardShown(ann.page);
+  await expect.poll(kinds).toEqual(['image', 'text']);
+  // Let go on the board, what is no picture is told of.
+  await ann.page.evaluate(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['%PDF-1.7'], 'plan.pdf', { type: 'application/pdf' }));
+    const stage = document.querySelector('.board-stage canvas');
+    const at = { bubbles: true, cancelable: true, dataTransfer: files, clientX: 400, clientY: 300 };
+    for (const t of ['dragenter', 'dragover', 'drop']) stage?.dispatchEvent(new DragEvent(t, at));
+  });
+  await expect(ann.page.locator('.srv-refusal')).toHaveText(/^На доску это не вставить/);
+  await expect.poll(kinds).toEqual(['image', 'text']);
 });
 
 test('a guest on a narrow screen reads the board’s name, and one word of what they may', async ({

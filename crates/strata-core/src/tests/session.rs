@@ -137,6 +137,36 @@ fn undo_keeps_what_someone_else_has_worked_in() {
     rename(&mut w, "bob", &mut bob, &id, "Боб назвал");
     kept(&mut w, "ann", &mut ann, "Боб назвал");
 
+    // So is a place of it in Bob's folder: it would go from there too, now
+    // and after the workspace was opened again.
+    let mut w = ws();
+    let root = w.root();
+    let (mut ann, mut bob) = (Session::default(), Session::default());
+    let id = node(&mut w, "ann", &mut ann, "Размещённая");
+    let made = w.journal(None, 1).expect("journal").entries[0].id.clone();
+    let place = |w: &mut Workspace<MemoryStore>| {
+        let folder = create(w, &root, NodeKind::Network, "Папка Боба");
+        let (id, net) = (id.clone(), folder.clone());
+        let op = Op::Place {
+            net,
+            id,
+            x: 0.0,
+            y: 0.0,
+        };
+        w.apply(&[op], Label::new("t.place")).expect("place");
+        folder
+    };
+    let folder = w.with_session("bob", &ALL, &mut bob, place).0;
+    let (r, _) = w.with_session("ann", &ALL, &mut ann, |w| w.undo());
+    assert_eq!(r.expect_err("it lies in Bob's").code(), Some("depends"));
+    let store = MemoryStore::from_bytes(&w.store().to_bytes()).expect("store");
+    let mut w = Workspace::open(store).expect("open");
+    let (r, _) = w.with_session("ann", &ALL, &mut Session::default(), |w| {
+        w.revert_changeset(&made)
+    });
+    assert_eq!(r.expect_err("it lies in Bob's").code(), Some("depends"));
+    assert_eq!(names(&mut w, &folder), ["Размещённая"]);
+
     // So is a comment on it, which the server alone knows of.
     let mut w = ws();
     let mut ann = Session::default();

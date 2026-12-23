@@ -41,6 +41,7 @@ import {
   type TrashPreview,
   type TreeItem,
 } from '@strata/backend';
+import { textBeyond } from '@strata/board';
 import {
   BACKDROP_SIDE,
   CanvasView,
@@ -131,7 +132,7 @@ import {
 import { changeText } from './changes';
 import type { AppActions, CommandContext } from './commands';
 import { DeleteDialog } from './DeleteDialog';
-import { CoreDocs } from './docs';
+import { CoreDocs, REFUSED_SAID, type Refused } from './docs';
 import { dueWord } from './due';
 import { EmptyTrashDialog } from './EmptyTrashDialog';
 import { ExternalList } from './ExternalList';
@@ -682,7 +683,7 @@ export function WorkspaceScreen(props: {
   const [board, setBoard] = useState<WindowState['board']>(null);
   /** The panel's editors open their documents anew as this grows. */
   const [reread, setReread] = useState(0);
-  const notTakenRef = useRef<(id: string, mine: LoroDoc) => void>(() => undefined);
+  const notTakenRef = useRef<(id: string, mine: LoroDoc, why: Refused) => void>(() => undefined);
   const [viewer, setViewer] = useState<WindowState['viewer']>(null);
   /** The windows as now, for answers of the core that come after a render. */
   const windowsRef = useRef<WindowState>({ note, board, viewer });
@@ -2256,7 +2257,7 @@ export function WorkspaceScreen(props: {
           });
         },
         refused,
-        home.live ? (id, mine) => notTakenRef.current(id, mine) : undefined,
+        home.live ? (id, mine, why) => notTakenRef.current(id, mine, why) : undefined,
       );
     docs.current = makeDocs.current();
 
@@ -4169,12 +4170,20 @@ export function WorkspaceScreen(props: {
   openBoardRef.current = openBoard;
   /**
    * What was typed here is not on the server: one's role was lowered
-   * meanwhile, and one may have typed for long with no connection (05 §16).
-   * The windows show the document as the server has it; the text can be kept.
+   * meanwhile, and one may have typed for long with no connection (05 §16);
+   * or it is more than the server takes at once. The windows show the
+   * document as the server has it; the text can be kept.
    */
-  notTakenRef.current = (id, mine) => {
+  notTakenRef.current = (id, mine, why) => {
     const d = docs.current;
     if (!d) return;
+    const text = noteText(mine).toString();
+    const tell = (typed: string) => {
+      const copied = (ok: boolean) => toast(ok ? 'path.copied' : 'path.uncopied', { text: typed });
+      const run = () => void copyText(typed).then(copied);
+      const copy = { label: 'server.toast.copyMine', keep: true, run } as const;
+      toast(REFUSED_SAID[why], undefined, false, typed ? copy : undefined);
+    };
     const wait = <W extends { id: string; doc: LoroDoc | null }>(w: W | null) =>
       w?.id === id ? { ...w, doc: null } : w;
     setNote(wait);
@@ -4185,23 +4194,10 @@ export function WorkspaceScreen(props: {
         w?.id === id && w.doc === null ? { ...w, doc } : w;
       setNote(show);
       setBoard(show);
+      // Of a board — what the server's has not.
+      if (!text) tell(textBeyond(mine, doc));
     }, failed);
-    const text = noteText(mine).toString();
-    toast(
-      'server.toast.notTaken',
-      undefined,
-      false,
-      text
-        ? {
-            label: 'server.toast.copyMine',
-            keep: true,
-            run: () =>
-              void copyText(text).then((ok) =>
-                toast(ok ? 'path.copied' : 'path.uncopied', { text }),
-              ),
-          }
-        : undefined,
-    );
+    if (text) tell(text);
   };
   /** ◎ ▭ □ of a window (06 §2.2). */
   const setWindowMode = (kind: WindowKind, step: ModeStep) => {
@@ -5973,6 +5969,7 @@ export function WorkspaceScreen(props: {
             onLocate={() => locateWindow('board', board.id)}
             onDock={dockWidth}
             onPictureLink={pictureLink}
+            onNotTaken={() => toast('board.notTaken')}
             onChange={() => undefined}
             onFocus={setBoardFocus}
             onEscape={() => escapeWindow('board')}

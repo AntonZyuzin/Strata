@@ -107,6 +107,12 @@ const LONGEST_WAIT = 15_000;
 /** The server ends a connection silent for 70 s; proxies, for a minute. */
 const PING = 20_000;
 
+/** Whether `text` is over `max` bytes as it goes: counted only when it may be. */
+function over(text: string, max: number): boolean {
+  if (text.length > max) return true;
+  return text.length * 3 > max && new TextEncoder().encode(text).length > max;
+}
+
 /** The answer's own words: `{"t":"answer","n":7,"res":…}`, `res` as the core said it. */
 const ANSWER = /^\{"t":"answer","n":(\d+),"res":/;
 
@@ -116,6 +122,8 @@ export class Connection {
   private tries = 0;
   private now: LinkState = 'connecting';
   private epoch: string | null = null;
+  /** The largest message the server hears, bytes: a longer one ends the line. */
+  private largest = Number.POSITIVE_INFINITY;
   private last = 0;
   private readonly calls = new Map<number, Call>();
   private readonly spaces = new Map<string, SpaceAccess | null>();
@@ -249,9 +257,17 @@ export class Connection {
   }
 
   private send(c: Call): void {
-    c.sent = true;
     // The request is JSON already: not read and written once more.
-    this.line?.send(`{"t":"call","n":${c.n},"ws":${JSON.stringify(c.ws)},"req":${c.request}}`);
+    const text = `{"t":"call","n":${c.n},"ws":${JSON.stringify(c.ws)},"req":${c.request}}`;
+    if (over(text, this.largest)) {
+      // The line would end on it, and on it again each time it is mended.
+      this.calls.delete(c.n);
+      this.count();
+      c.fail(new CoreError(`a call over ${this.largest} bytes`, true, 'too-large'));
+      return;
+    }
+    c.sent = true;
+    this.line?.send(text);
   }
 
   private count(): void {
@@ -324,6 +340,7 @@ export class Connection {
     const ws = m.ws as string;
     switch (m.t) {
       case 'welcome':
+        this.largest = (m.max as number | undefined) ?? Number.POSITIVE_INFINITY;
         this.welcome(m.me as string | null, m.epoch as string);
         return;
       case 'refused':

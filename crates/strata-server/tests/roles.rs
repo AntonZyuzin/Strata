@@ -316,6 +316,13 @@ async fn a_changeset_of_anothers_is_the_owners_to_revert() {
     let his = bob.apply(rename("Боб")).await["changeset"].clone();
     assert_eq!(of_call(&ann.call(revert(&his)).await), Done);
     assert_eq!(ann.names(&c.root).await, ["Анна", "План"]);
+    // A node he has made and done nothing in since (05 §16 rule 11).
+    let make = json!([{ "op": "createNode", "kind": "note", "name": "Лишняя",
+        "net": c.root, "x": 0, "y": 0 }]);
+    let his = bob.apply(make).await["changeset"].clone();
+    assert_eq!(ann.names(&c.root).await, ["Анна", "Лишняя", "План"]);
+    assert_eq!(of_call(&ann.call(revert(&his)).await), Done);
+    assert_eq!(ann.names(&c.root).await, ["Анна", "План"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -522,11 +529,18 @@ async fn a_linked_board() -> (Server, Person, Person, String) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_turned_off_lets_nobody_in_by_its_links() {
     let (s, admin, ann, token) = a_linked_board().await;
+    let space = ann.get(&s, "/spaces").await["spaces"][0]["id"].clone();
+    let space = space.as_str().expect("a workspace");
+    let mut inside = Window::connect(&s, None, Some(&token)).await.expect("in");
+    let opened = inside.open(space).await["boards"].clone();
+    assert_ne!(opened, json!({}));
     let link = format!("/links/{token}");
     let account = format!("/admin/accounts/{}", ann.id);
     let turn = |off: bool| Some(json!({ "disabled": off }));
     assert_eq!(s.ask("GET", &link, None).await.0, 200);
     admin.done(&s, "PATCH", &account, turn(true)).await;
+    // The one who was looking is out at once.
+    assert_eq!(inside.event("access").await["boards"], json!({}));
     assert_eq!(s.ask("GET", &link, None).await.0, 404);
     let refused = Window::connect(&s, None, Some(&token)).await.err();
     assert_eq!(refused.as_deref(), Some("signed-out"));

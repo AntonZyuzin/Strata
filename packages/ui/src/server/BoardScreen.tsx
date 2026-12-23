@@ -1,10 +1,12 @@
 import { CoreError } from '@strata/backend';
+import { textBeyond } from '@strata/board';
 import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
 import { useEffect, useRef, useState } from 'react';
+import { copyText } from '../clipboard';
 import { errorText } from '../errors';
 import { type BoardUndo, BoardWindow } from '../proto/BoardWindow';
-import { CoreDocs } from '../workspace/docs';
+import { CoreDocs, REFUSED_SAID } from '../workspace/docs';
 import { WindowGuard } from '../workspace/WindowGuard';
 import { useAccess, useServer } from './context';
 
@@ -15,8 +17,14 @@ type Shown =
   | { t: 'gone' }
   | { t: 'failed'; error: unknown };
 
-/** How long a refusal is said over the board. */
+/** How long a refusal is said over the board; with a text to keep — longer. */
 const REFUSED_MS = 10_000;
+const REFUSED_TEXT_MS = 60_000;
+
+interface Refusal {
+  said: string;
+  copy?: () => void;
+}
 
 /** The board is not there for whoever asks: closed, in the trash or deleted. */
 const isGone = (e: unknown) =>
@@ -46,14 +54,14 @@ export function BoardScreen(props: {
   const home = useServer()?.home;
   const access = useAccess(space);
   const [shown, setShown] = useState<Shown>({ t: 'opening' });
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const named = useRef(props.onName);
   named.current = props.onName;
   useEffect(() => {
     if (refusal === null) return;
-    const id = setTimeout(() => setRefusal(null), REFUSED_MS);
+    const id = setTimeout(() => setRefusal(null), refusal.copy ? REFUSED_TEXT_MS : REFUSED_MS);
     return () => clearTimeout(id);
   }, [refusal]);
 
@@ -63,17 +71,29 @@ export function BoardScreen(props: {
     const { core, live: events } = home.at(space);
     const failed = (e: unknown) => {
       if (!live) return;
-      setRefusal(errorText(localeRef.current, e));
+      setRefusal({ said: errorText(localeRef.current, e) });
+    };
+    const say = (said: Refusal) => {
+      if (live) setRefusal(said);
     };
     const docs = new CoreDocs(
       core,
       () => undefined,
       failed,
-      () => {
+      (_, mine, why) => {
         if (!live) return;
-        setRefusal(t(localeRef.current, 'server.toast.notTaken'));
         setShown({ t: 'opening' });
-        show();
+        void show().then((there) => {
+          // Closed to one meanwhile: the screen says so.
+          if (!there) return;
+          const text = textBeyond(mine, there);
+          const copied = (ok: boolean) =>
+            say({ said: t(localeRef.current, ok ? 'path.copied' : 'path.uncopied', { text }) });
+          say({
+            said: t(localeRef.current, REFUSED_SAID[why]),
+            ...(text ? { copy: () => void copyText(text).then(copied) } : {}),
+          });
+        });
       },
     );
     const read = async () => {
@@ -87,13 +107,14 @@ export function BoardScreen(props: {
       const name = await read();
       const doc = await docs.doc(board);
       if (live && name !== undefined) setShown({ t: 'open', name, doc });
+      return doc;
     };
     const show = () =>
-      void open().catch((e: unknown) => {
-        if (!live) return;
-        setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
+      open().catch((e: unknown) => {
+        if (live) setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
+        return null;
       });
-    show();
+    void show();
     const off = events.subscribe((e) => {
       if (e.type === 'changed') {
         if (e.docs === null || e.docs.includes(`content/${board}`)) {
@@ -165,7 +186,8 @@ export function BoardScreen(props: {
           }}
           mode="full"
           thread={props.thread}
-          onChange={() => setRefusal(null)}
+          onChange={() => undefined}
+          onNotTaken={() => setRefusal({ said: t(localeRef.current, 'board.notTaken') })}
           onFocus={() => undefined}
           onEscape={() => undefined}
           onClose={() => props.onHome?.()}

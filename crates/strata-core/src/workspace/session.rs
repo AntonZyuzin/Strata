@@ -64,8 +64,7 @@ pub(super) struct Live {
     hands: HashMap<String, Hands>,
 }
 
-/// Whose work is in a node: its fields and its content, not where it lies
-/// and what is drawn to it — a step under those is refused as it is (10 §9.3).
+/// Whose work is in a node, by [`worked_in`].
 #[derive(Debug, Default)]
 struct Hands {
     /// Since it was made: nobody wrote in it before that is not named here.
@@ -78,6 +77,19 @@ struct Hands {
 /// A node made: its kind written where there was none.
 fn makes(w: &KeyWrite) -> bool {
     w.map == "kind" && w.before.is_none() && w.after.is_some()
+}
+
+/// The node a write is work in: a field of it, its content, a place given to
+/// it in one more network. Not where it lies there and what is drawn to it:
+/// a step under those is refused as it is (10 §9.3).
+fn worked_in(w: &KeyWrite) -> Option<String> {
+    let mut ids = ids_of(w, &|_, _| Vec::new());
+    let placed = w.map == "placement" && w.before.is_none() && w.after.is_some();
+    if ids.len() == 1 || placed {
+        ids.pop()
+    } else {
+        None
+    }
 }
 
 impl Live {
@@ -110,8 +122,8 @@ impl Live {
         }
     }
 
-    /// The nodes whose fields `cs` writes have its author's hand in them,
-    /// but for those it makes.
+    /// The nodes `cs` works in have its author's hand in them, but for those
+    /// it makes.
     fn had_a_hand(&mut self, cs: &Changeset) {
         if !own_work(cs) {
             return;
@@ -122,13 +134,11 @@ impl Live {
             .filter(|w| makes(w))
             .map(|w| w.key.as_str())
             .collect();
-        for w in &cs.writes {
-            if let [node] = ids_of(w, &|_, _| Vec::new()).as_slice() {
-                if made.contains(node.as_str()) {
-                    self.hands.entry(node.clone()).or_default().whole = true;
-                } else {
-                    self.wrote_in(node);
-                }
+        for node in cs.writes.iter().filter_map(worked_in) {
+            if made.contains(node.as_str()) {
+                self.hands.entry(node).or_default().whole = true;
+            } else {
+                self.wrote_in(&node);
             }
         }
     }
@@ -244,36 +254,47 @@ impl<S: Store> Workspace<S> {
         let Some(me) = self.live.author() else {
             return Ok(());
         };
-        for w in cs.writes.iter().filter(|w| makes(w)) {
-            if self.has_anothers_work(&w.key, &me, cs)? {
-                return Err(CoreError::Depends(String::from("in this workspace")));
-            }
+        if self.has_anothers_work(cs, &me)? {
+            return Err(CoreError::Depends(String::from("in this workspace")));
         }
         Ok(())
     }
 
-    fn has_anothers_work(&mut self, node: &str, me: &str, made: &Changeset) -> Result<bool> {
-        let hands = self.live.hands.get(node);
-        if self.live.talked.contains(node) || hands.is_some_and(|h| h.whose.iter().any(|a| a != me))
-        {
-            return Ok(true);
+    /// In any of the nodes `made` made.
+    fn has_anothers_work(&mut self, made: &Changeset, me: &str) -> Result<bool> {
+        // Made before the workspace was opened: the journal knows, and is
+        // read once for them all.
+        let mut asked = HashSet::new();
+        for w in made.writes.iter().filter(|w| makes(w)) {
+            let node = w.key.as_str();
+            let hands = self.live.hands.get(node);
+            if self.live.talked.contains(node)
+                || hands.is_some_and(|h| h.whose.iter().any(|a| a != me))
+            {
+                return Ok(true);
+            }
+            if hands.is_some_and(|h| h.whole) {
+                continue;
+            }
+            // Whose the edits of its document are is written nowhere: any
+            // may be another's.
+            let doc = format!("content/{node}");
+            self.ensure_doc(&doc)?;
+            if !self.docs[&doc].oplog_vv().is_empty() {
+                return Ok(true);
+            }
+            asked.insert(node);
         }
-        if hands.is_some_and(|h| h.whole) {
+        if asked.is_empty() {
             return Ok(false);
-        }
-        // Made before the workspace was opened. Whose the edits of its
-        // document are is written nowhere: any may be another's.
-        let doc = format!("content/{node}");
-        self.ensure_doc(&doc)?;
-        if !self.docs[&doc].oplog_vv().is_empty() {
-            return Ok(true);
         }
         let all = self.store.changesets()?;
         let since = all.iter().skip_while(|cs| cs.id != made.id).skip(1);
         Ok(since
             .filter(|cs| own_work(cs) && cs.author.as_deref() != Some(me))
             .flat_map(|cs| &cs.writes)
-            .any(|w| ids_of(w, &|_, _| Vec::new()) == [node]))
+            .filter_map(worked_in)
+            .any(|node| asked.contains(node.as_str())))
     }
 
     /// A member of the space among its people (05 §10): the person of the

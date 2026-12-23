@@ -18,10 +18,11 @@ import type {
 } from '@excalidraw/excalidraw/types';
 import { palette } from '@strata/design-tokens';
 import type { LoroDoc } from 'loro-crdt';
-import { type ReactElement, useEffect, useMemo, useRef } from 'react';
+import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   type BoardElement,
   type BoardFile,
+  elementsOf,
   LOCAL,
   readElements,
   readFiles,
@@ -49,6 +50,52 @@ const PICTURE_TYPES = new Set([
   'image/bmp',
   'image/svg+xml',
 ]);
+
+/** How long a side, px, a picture that is too large is drawn anew: the first that fits. */
+const SMALLER = [3200, 1600];
+
+/** `bmp` at most `side` px long, written as `type`: as a PNG where the browser does not write it. */
+function drawn(bmp: ImageBitmap, side: number, type: string): Promise<Blob | null> {
+  const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * k);
+  canvas.height = Math.round(bmp.height * k);
+  const g = canvas.getContext('2d');
+  if (!g) return Promise.resolve(null);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  return new Promise((done) => canvas.toBlob(done, type, 0.9));
+}
+
+/**
+ * A file as a picture for the board, with its size in px: as it is or, over
+ * `max` bytes, drawn smaller. Null — not a picture, or it cannot be made to fit.
+ */
+async function pictureOf(
+  file: File,
+  max: number,
+): Promise<{ bytes: Blob; width: number; height: number } | null> {
+  if (!PICTURE_TYPES.has(file.type)) return null;
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return null;
+  const { width, height } = bmp;
+  let bytes: Blob | null = file;
+  // A photo stays one; the rest may have something seen through.
+  const type = file.type === 'image/jpeg' ? file.type : 'image/webp';
+  for (const side of SMALLER) {
+    if (bytes && bytes.size <= max) break;
+    bytes = await drawn(bmp, side, type);
+  }
+  bmp.close();
+  return bytes && bytes.size <= max ? { bytes, width, height } : null;
+}
+
+/** The elements under the user's hands right now: a drag, a text being typed. */
+function inHand(st: AppState): Set<string> {
+  const ids = new Set(st.cursorButton === 'down' ? Object.keys(st.selectedElementIds) : []);
+  if (st.editingTextElement) ids.add(st.editingTextElement.id);
+  return ids;
+}
 
 /** A file's bytes as a data URL, for Excalidraw's files. */
 function dataUrl(file: Blob): Promise<string> {
@@ -165,6 +212,13 @@ export function BoardCanvas(props: {
   tool: BoardTool;
   /** To look at only (05 §16): moved about and zoomed, nothing chosen or changed. */
   viewOnly?: boolean | undefined;
+  /**
+   * The largest picture put in as it is, bytes: a larger one is drawn
+   * smaller first. None — as it is, whatever its size.
+   */
+  pictureMax?: number | undefined;
+  /** A file is not put on the board: no picture, or too large even smaller. */
+  onNotTaken?: (() => void) | undefined;
   /** The scene changed locally (for saving). */
   onChange?: () => void;
   /** The board is ready: its handle. */
@@ -194,6 +248,11 @@ export function BoardCanvas(props: {
    */
   const looks = useRef(props.viewOnly === true);
   looks.current = props.viewOnly === true;
+  // Excalidraw's API is made once: what it calls is read as it is now.
+  const notTaken = useRef(props.onNotTaken);
+  notTaken.current = props.onNotTaken;
+  const pictureMax = useRef(Number.POSITIVE_INFINITY);
+  pictureMax.current = props.pictureMax ?? Number.POSITIVE_INFINITY;
   /** Ids of the files the document holds. */
   const stored = useRef(new Set<string>());
   const initial = useMemo(() => {
@@ -218,14 +277,8 @@ export function BoardCanvas(props: {
       doc.subscribe((e) => {
         const a = api.current;
         if (!a || e.by !== 'import') return;
-        const st = a.getAppState();
-        const editing = new Set<string>();
-        if (st.cursorButton === 'down') {
-          for (const id of Object.keys(st.selectedElementIds)) editing.add(id);
-        }
-        if (st.editingTextElement) editing.add(st.editingTextElement.id);
         const local = a.getSceneElementsIncludingDeleted() as unknown as BoardElement[];
-        const merged = reconcile(local, readElements(doc), editing);
+        const merged = reconcile(local, readElements(doc), inHand(a.getAppState()));
         a.updateScene({
           elements: merged.elements as unknown as Elements,
           captureUpdate: CaptureUpdateAction.NEVER,
@@ -238,6 +291,26 @@ export function BoardCanvas(props: {
       }),
     [doc],
   );
+
+  // Made read-only under the user's hands (05 §16): Excalidraw ends the text
+  // being typed or the drag in its scene, and it would stay there as if it
+  // were kept. It is written once more: the server refuses it, so whoever
+  // opened the document shows it as the server has it and tells of the loss.
+  // In the layout's effect the scene is still as it was in their hands.
+  useLayoutEffect(() => {
+    const a = api.current;
+    if (!props.viewOnly || !a) return;
+    const held = inHand(a.getAppState());
+    if (held.size === 0) return;
+    const id = setTimeout(() => {
+      const all = a.getSceneElementsIncludingDeleted() as unknown as BoardElement[];
+      const stored = elementsOf(doc);
+      // A text begun and left empty is nothing lost.
+      const mine = all.filter((e) => held.has(e.id) && (!e.isDeleted || stored.get(e.id)));
+      if (writeLocal(doc, mine) > 0) changed.current?.();
+    });
+    return () => clearTimeout(id);
+  }, [doc, props.viewOnly]);
 
   const renderWidget = useRef(props.renderWidget);
   renderWidget.current = props.renderWidget;
@@ -343,27 +416,24 @@ export function BoardCanvas(props: {
             });
           },
           insertPicture: async (file, at) => {
-            if (!PICTURE_TYPES.has(file.type)) return false;
-            let size: { width: number; height: number };
-            try {
-              const bmp = await createImageBitmap(file);
-              size = { width: bmp.width, height: bmp.height };
-              bmp.close();
-            } catch {
+            const picture = await pictureOf(file, pictureMax.current);
+            if (!picture) {
+              notTaken.current?.();
               return false;
             }
-            const id = (await contentId(file)) as BinaryFileData['id'];
+            const { bytes } = picture;
+            const id = (await contentId(bytes)) as BinaryFileData['id'];
             a.addFiles([
               {
                 id,
-                dataURL: (await dataUrl(file)) as BinaryFileData['dataURL'],
-                mimeType: file.type as BinaryFileData['mimeType'],
+                dataURL: (await dataUrl(bytes)) as BinaryFileData['dataURL'],
+                mimeType: bytes.type as BinaryFileData['mimeType'],
                 created: Date.now(),
               },
             ]);
-            const k = Math.min(1, PICTURE_SIDE / Math.max(size.width, size.height, 1));
-            const width = size.width * k;
-            const height = size.height * k;
+            const k = Math.min(1, PICTURE_SIDE / Math.max(picture.width, picture.height, 1));
+            const width = picture.width * k;
+            const height = picture.height * k;
             const c = centreOf(a.getAppState(), at);
             const el = newImageElement({
               type: 'image',
@@ -452,10 +522,19 @@ export function BoardCanvas(props: {
         loaded.current = true;
         if (handle.current) props.onLoaded?.(handle.current);
       }}
+      // One id for one picture whichever way it came (10 §11). Excalidraw's own
+      // digest is not there on a server's page over plain HTTP.
+      generateIdForFile={contentId}
       // Before the scene is in, a paste is the window's, kept for `onLoaded` (06 §13.1).
       onPaste={() => loaded.current && !props.viewOnly}
       activeTool={{ type: tool }}
-      onChange={(_elements, _state, files) => {
+      onChange={(_elements, state, files) => {
+        // A file let go on the board that Excalidraw does not take: it says so
+        // in its own interface, which is off here.
+        if (state.errorMessage) {
+          api.current?.updateScene({ appState: { errorMessage: null } });
+          notTaken.current?.();
+        }
         const fresh = Object.values(files).filter((f) => !stored.current.has(f.id));
         if (fresh.length === 0 || looks.current) return;
         for (const f of fresh) stored.current.add(f.id);

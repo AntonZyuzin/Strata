@@ -76,10 +76,12 @@ describe('content documents to the core (10 §2.4)', () => {
     there.getText('text').insert(0, 'Общее');
     there.commit();
     let role = true;
+    let room = true;
     const core = {
       openDoc: async () => there.export({ mode: 'snapshot' }),
       pushDoc: async (_: string, update: Uint8Array) => {
         if (!role) throw new CoreError('the role is not enough', true, 'forbidden');
+        if (!room) throw new CoreError('over 32 MB', true, 'too-large');
         there.import(update);
         return false;
       },
@@ -90,7 +92,7 @@ describe('content documents to the core (10 §2.4)', () => {
       core,
       () => undefined,
       (e) => errors.push(e),
-      (id, mine) => lost.push(`${id}: ${mine.getText('text').toString()}`),
+      (id, mine, why) => lost.push(`${id}, ${why}: ${mine.getText('text').toString()}`),
     );
     const mine = await docs.doc('n');
     const type = async (text: string) => {
@@ -104,7 +106,7 @@ describe('content documents to the core (10 §2.4)', () => {
     const first = docs.flush();
     await type(', и ещё');
     await Promise.all([first, docs.flush()]);
-    expect(lost).toEqual(['n: Общее и моё, и ещё']);
+    expect(lost).toEqual(['n, forbidden: Общее и моё, и ещё']);
     expect(errors).toEqual([]);
     // A role given back: what is typed from here on stands on what the server has.
     role = true;
@@ -115,6 +117,14 @@ describe('content documents to the core (10 §2.4)', () => {
     await Promise.resolve();
     await docs.flush();
     expect(there.getText('text').toString()).toBe('Наше Общее');
+    // The same with more than the server takes at once.
+    room = false;
+    again.getText('text').insert(0, 'Огромное ');
+    again.commit();
+    await Promise.resolve();
+    await docs.flush();
+    expect(lost.slice(1)).toEqual(['n, too-large: Огромное Наше Общее']);
+    expect((await docs.doc('n')).getText('text').toString()).toBe('Наше Общее');
     docs.destroy();
   });
 

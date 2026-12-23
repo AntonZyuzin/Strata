@@ -57,9 +57,9 @@ function server() {
     /** The line now. */
     at,
     /** It opens, and the hello is answered. */
-    welcome: (epoch = 'one', me: string | null = 'anna') => {
+    welcome: (epoch = 'one', me: string | null = 'anna', max = 1000) => {
       at().on.open();
-      at().on.message(JSON.stringify({ t: 'welcome', me, epoch }));
+      at().on.message(JSON.stringify({ t: 'welcome', me, epoch, max }));
     },
     say: (m: object) => at().on.message(JSON.stringify(m)),
     answer: (n: number, res: string) => at().on.message(`{"t":"answer","n":${n},"res":${res}}`),
@@ -126,6 +126,23 @@ describe('the live connection (ADR-0018)', () => {
     await Promise.all([lost, later]);
     expect(conn.unsaved).toBe(0);
     expect(heard.filter((e) => e.type === 'waiting').map((e) => e.writes)).toEqual([1, 0]);
+  });
+
+  it('what is over the server’s limit is refused here: sent, it would end the line each time', async () => {
+    const { conn, welcome, answer, calls, lines } = start();
+    const large = JSON.stringify({ call: 'pushDoc', doc: 'content/a', update: 'A'.repeat(1000) });
+    // By its bytes: 600 letters of two each.
+    const words = JSON.stringify({ call: 'apply', ops: [], label: { key: 'я'.repeat(600) } });
+    const waited = conn.call('ws1', large);
+    const next = conn.call('ws1', push);
+    welcome();
+    await expect(waited).rejects.toMatchObject({ code: 'too-large' });
+    await expect(conn.call('ws1', words)).rejects.toMatchObject({ code: 'too-large' });
+    expect(calls()).toEqual([[2, 'pushDoc']]);
+    answer(2, '{}');
+    await next;
+    expect(conn.unsaved).toBe(0);
+    expect(lines).toHaveLength(1);
   });
 
   it('after a restart of the server a write nobody answered fails, the rest is asked again', async () => {

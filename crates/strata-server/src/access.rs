@@ -169,13 +169,18 @@ impl Db {
         Ok(sight)
     }
 
-    /// What a guest with the link's `token` sees (☑ Q-11-14): its board, to
-    /// look at, whatever role the link gives an account.
+    /// What a guest with the link's `token` sees (☑ Q-11-14): the board it
+    /// leads to, to look at, whatever role the link gives an account.
     pub fn guest_sight(&self, token: &str, space: &str) -> Result<Sight> {
-        let open = self.settings()?.guests;
+        let board = match self.settings()?.guests {
+            true => self.access_by_link(token)?,
+            false => None,
+        };
         let mut sight = Sight::default();
         for a in self.accesses(space)? {
-            let let_in = open && a.link.is_some() && a.token.as_deref() == Some(token);
+            let let_in = board
+                .as_ref()
+                .is_some_and(|b| b.space == a.space && b.node == a.node);
             if let Ok(n) = NodeId::parse(&a.node) {
                 sight.owned.insert(n, let_in.then_some(Role::Viewer));
             }

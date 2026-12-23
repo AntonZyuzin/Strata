@@ -82,6 +82,7 @@
 | Настройка | Флаги `strata serve` или переменные `STRATA_LISTEN`, `STRATA_DATA`, `STRATA_WEB`, `STRATA_BEHIND_PROXY`; остальное — в админке (§9). Файла `strata.toml` пока нет |
 | За прокси с HTTPS | `GEXOGON_PORT=127.0.0.1:8080 STRATA_BEHIND_PROXY=1 docker compose up -d`: порт открыт только своей машине. Настройка прокси — §8.6 |
 | Обновление | Новые исходники и `docker compose up -d --build` |
+| Образ заранее | `node scripts/build.mjs docker` (15 §8.6), затем `docker compose up -d`: страница собирается на этой машине, внутри Docker — только программа |
 | Администратор забыл пароль | `docker compose exec server strata admin reset-password <логин>` |
 | Без Docker | `node scripts/build.mjs server` (15 §8.6): программа и страница в `builds/server`; команду запуска — `strata serve --data <папка> --web <страница>` — печатает сам |
 | Показательный сервер | `cargo run -p strata-server --example demo` (UI собран заранее): `http://127.0.0.1:8090`, три аккаунта и доски с разным доступом; данные стираются при остановке |

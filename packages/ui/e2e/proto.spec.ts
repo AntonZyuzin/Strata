@@ -20,7 +20,6 @@ const HINTS: MessageKey[] = [
   'proto.hint.wireDot',
   'proto.hint.marquee',
   'proto.hint.cut',
-  'proto.hint.map',
 ];
 
 interface Pt {
@@ -833,33 +832,6 @@ test('a note opens in its window; [[links]] in its text are wires (06 §13.1, 05
   await page.keyboard.press('Escape');
   await expect(win).toHaveCount(0);
   await expect(page.locator('.proto-canvas canvas').first()).toBeFocused();
-  expect(errors).toEqual([]);
-});
-
-test('M flies to the star map and back over the camera bridge (08 §7)', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await open(page);
-  const proto = page.locator('.proto');
-  await expect(proto).toHaveAttribute('data-view', '2d');
-  await page.mouse.move(600, 400);
-  await page.keyboard.press('KeyM');
-  await expect(proto).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
-  await expect(page.locator('.proto-map')).toBeVisible();
-  // The map listens to its own keys: the canvas's are off while it is shown.
-  const hint = await page.locator('.proto-status .hint').textContent();
-  expect([t('ru', 'proto.hint.map'), t('en', 'proto.hint.map')]).toContain(hint);
-  const first = Number(await page.locator('.proto-canvas').getAttribute('data-first-frame'));
-  expect(first).toBeGreaterThan(0);
-  await page.keyboard.press('KeyM');
-  await expect(proto).toHaveAttribute('data-view', '2d', { timeout: 10_000 });
-  await expect(page.locator('.proto-map')).toBeHidden();
-  // Back on the canvas: its keys work again.
-  const before = await counts(page);
-  await page.keyboard.press('Tab');
-  await expect(page.locator('.tab-menu')).toBeVisible();
-  await page.keyboard.press('Escape');
-  expect(await counts(page)).toEqual(before);
   expect(errors).toEqual([]);
 });
 

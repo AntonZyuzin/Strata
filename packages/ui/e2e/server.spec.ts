@@ -137,7 +137,15 @@ async function met(page: Page, board: { id: string; name: string }, other: strin
   await page.evaluate(() => window.__strataWs?.view.canvas.focus());
   await page.keyboard.press('KeyM');
   await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
-  const map = await page.evaluate((id) => !!window.__strataWs?.map()?.screenOf(id), board.id);
+  // In 3D (08): the space is read there, for the other one stands in it.
+  const map = await page.evaluate(
+    ([name, other]) => {
+      const view = window.__strataWs?.map();
+      if (!view?.idNamed(other)) throw new Error(`${other} is not in 3D`);
+      return view.idNamed(name) !== null;
+    },
+    [board.name, other] as const,
+  );
   await page.keyboard.press('KeyM');
   await expect(page.locator('.workspace')).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
   return { canvas, layers: layers > 0, search: search > 0, map };
@@ -195,7 +203,11 @@ test('another’s boards are nowhere to be found till one is shared, and then it
     map: false,
   });
 
-  // «Поделиться» by hand: now it is everywhere, with no reload.
+  // «Поделиться» by hand: now it is everywhere, with no reload — in 3D, where he stands, too.
+  const in3d = () => page.evaluate(() => window.__strataWs?.map()?.idNamed('Секрет') ?? null);
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
+  expect(await in3d()).toBeNull();
   await ann.page.goto(`${server.url}/w/${space}/n/${secret}`);
   await boardShown(ann.page);
   await ann.page.getByRole('button', { name: 'Поделиться' }).click();
@@ -203,6 +215,14 @@ test('another’s boards are nowhere to be found till one is shared, and then it
   await ann.page.keyboard.press('Enter');
   await ann.page.getByRole('button', { name: 'Пригласить' }).click();
   await expect(ann.page.getByLabel('Роль: Борис')).toBeVisible();
+  await expect.poll(in3d).toBe(secret);
+  // Closed for him again, it is gone from there as it came.
+  await ann.ask('DELETE', `/spaces/${space}/boards/${secret}/people/${bob.id}`);
+  await expect.poll(in3d).toBeNull();
+  await ann.ask('PUT', `/spaces/${space}/boards/${secret}/people/${bob.id}`, { role: 'viewer' });
+  await expect.poll(in3d).toBe(secret);
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('.workspace')).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
   await expect.poll(() => names(page)).toContain('Секрет');
   expect(await met(page, closed, 'План')).toEqual({
     canvas: true,

@@ -1500,8 +1500,8 @@ export function WorkspaceScreen(props: {
       try {
         const now = view3dRef.current;
         if (e.mode === '2d') {
-          // From the star map: the bridge lands straight in the place's
-          // network and camera (08 §7.2); its selection once the canvas is back.
+          // From 3D: the canvas comes back straight in the place's network
+          // and camera (08 §7); its selection once it is there.
           if (now === '3d') {
             const { camera: _, ...rest } = e;
             pending.current = rest;
@@ -1511,8 +1511,8 @@ export function WorkspaceScreen(props: {
           if (now === '2d') await place(e);
           return;
         }
-        // A place on the map: from the map, a flight to its camera; from the
-        // canvas, the bridge first (09 §6.2).
+        // A place in 3D: from 3D, a flight to its camera; from the canvas,
+        // the way there first (09 §6.2).
         if (now === '3d') {
           space3d.current?.goPlace(e.net, e.camera3d, e.selection?.[0]);
           return;
@@ -2997,6 +2997,8 @@ export function WorkspaceScreen(props: {
       setSplit(null);
     }
     lastSecond.current = null;
+    // It comes in 2D: what stands in 3D is the workspace left.
+    space3d.current?.close();
     openedRef.current = opened;
     leaving.current = false;
     cameras.current.clear();

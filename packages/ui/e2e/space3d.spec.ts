@@ -289,7 +289,7 @@ const row = (page: Page, name: string): Locator =>
 const title = (page: Page) => page.locator('.v3-card-name');
 
 /** A workspace with what the test needs in it, on its canvas. */
-async function open(page: Page, name: string, seeds: Seed[]) {
+async function open(page: Page, name: string, seeds: Seed[]): Promise<Record<string, string>> {
   await page.goto('/?plain');
   await createWorkspace(page, name);
   return seeds.length ? fill(page, name, seeds) : {};
@@ -584,6 +584,7 @@ test.describe('the space in 3D (08)', () => {
     await open(page, 'Игра', STUDIO);
     await to3d(page);
     const canvas = page.locator('.v3-surface > canvas');
+    const before = await canvas.screenshot();
     await canvas.evaluate(async (c) => {
       const lose = (c as HTMLCanvasElement)
         .getContext('webgl2')
@@ -595,6 +596,9 @@ test.describe('the space in 3D (08)', () => {
       await new Promise((r) => setTimeout(r, 300));
     });
     await expect(page.locator('.toast', { hasText: '3D перезапускается' })).toHaveCount(1);
+    await expect
+      .poll(async () => (await canvas.screenshot()).equals(before), { timeout: SLOW })
+      .toBe(true);
     await press(page, 'Сайт');
     await expect(title(page)).toHaveText('Сайт');
   });

@@ -284,15 +284,12 @@ async function createNode(page: Page, x: number, y: number, name: string) {
 }
 
 /**
- * The WebGL context of the canvas (`2d`) or of the star map (`3d`) lost, as
- * when the GPU driver resets, and given back (NFR-80).
+ * The WebGL context of the canvas lost, as when the GPU driver resets, and
+ * given back (NFR-80).
  */
-async function loseContext(page: Page, which: '2d' | '3d') {
-  await page.evaluate(async (which) => {
-    const c =
-      which === '2d'
-        ? (window.__strataWs?.view.canvas as HTMLCanvasElement)
-        : document.querySelector<HTMLCanvasElement>('canvas.proto-map');
+async function loseContext(page: Page) {
+  await page.evaluate(async () => {
+    const c = window.__strataWs?.view.canvas as HTMLCanvasElement;
     const gl = c?.getContext('webgl2') ?? c?.getContext('webgl');
     // A lost context hands out no extensions: the one that lost it restores it.
     const ext = gl?.getExtension('WEBGL_lose_context');
@@ -300,7 +297,7 @@ async function loseContext(page: Page, which: '2d' | '3d') {
     ext.loseContext();
     await new Promise((done) => setTimeout(done, 200));
     ext.restoreContext();
-  }, which);
+  });
 }
 
 /** What `canvas` shows once two pictures in a row are the same. */
@@ -1726,7 +1723,7 @@ for (const { viewport, deviceScaleFactor } of LAYOUTS.filter(
       await expect(win.locator('.tab-menu-row.is-current button')).toHaveCount(2);
       await seen('wire');
       await input.press('Escape');
-      // On the star map the same window (08 §6.1).
+      // In 3D the same window (08 §6.1).
       await page.evaluate(() => window.__strataWs?.view.canvas.focus());
       await page.keyboard.press('KeyM');
       await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', {
@@ -2092,20 +2089,20 @@ for (const deviceScaleFactor of [1, 2]) {
       const card = page.locator('.ws-info-card');
       // No «+N» plate: the count rides the label, every name in the value
       // with the full list in its tooltip (08 §6.2, ☑ Q-08-18).
-      await expect(card.locator('.map-card-rest')).toHaveCount(0);
-      await expect(card.locator('.map-card-label').last()).toHaveText(
+      await expect(card.locator('.info-card-rest')).toHaveCount(0);
+      await expect(card.locator('.info-card-label').last()).toHaveText(
         locale === 'ru-RU' ? 'Выходы · 6' : 'Outputs · 6',
       );
-      await expect(card.locator('.map-card-value').last()).toHaveAttribute(
+      await expect(card.locator('.info-card-value').last()).toHaveAttribute(
         'title',
         [...after].sort().join(', '),
       );
       expect(await overflowing(page, '.ws-info-card'), `${locale} the card must fit`).toEqual([]);
       boxes.push({
         card: await box(page, '.ws-info-card'),
-        title: await box(page, '.ws-info-card .map-card-title'),
-        label: await box(page, '.ws-info-card .map-card-label:first-of-type'),
-        value: await box(page, '.ws-info-card .map-card-value:last-of-type'),
+        title: await box(page, '.ws-info-card .info-card-title'),
+        label: await box(page, '.ws-info-card .info-card-label:first-of-type'),
+        value: await box(page, '.ws-info-card .info-card-value:last-of-type'),
       });
       await card.locator('.window-close').click();
       await context.close();
@@ -3404,7 +3401,7 @@ test.describe('a workspace on the core', () => {
     await page.addStyleTag({ content: '[data-gecko-layer] { visibility: hidden }' });
     const canvas = page.locator('.proto-canvas canvas').first();
     const before = await still(canvas);
-    await loseContext(page, '2d');
+    await loseContext(page);
     // The same scene drawn again.
     await expect
       .poll(async () => (await canvas.screenshot()).equals(before), { timeout: 10_000 })
@@ -3412,35 +3409,6 @@ test.describe('a workspace on the core', () => {
     // And it goes on: a node made after it is drawn.
     await createNode(page, 600, 240, 'Третья');
     expect((await graphNow(page)).names).toEqual(['Вторая', 'Первая', 'Третья']);
-  });
-
-  test('the star map draws again after its WebGL context is lost and restored (NFR-80)', async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    await page.goto('/?plain');
-    await createWorkspace(page, 'Карта');
-    await createNode(page, 500, 320, 'Первая');
-    await createNode(page, 700, 420, 'Вторая');
-    await settled(page);
-    const ws = page.locator('.workspace');
-    const toggle = page.getByRole('button', { name: 'Холст или звёздная карта (M)' });
-    await toggle.click();
-    await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
-    await page.addStyleTag({ content: '[data-gecko-layer] { visibility: hidden }' });
-    const map = page.locator('canvas.proto-map');
-    const before = await still(map);
-    await loseContext(page, '3d');
-    // Said, and the same scene drawn again (08 §7.4).
-    await expect(
-      page.locator('.toast', { hasText: 'Звёздная карта перезапускается: сбой графики' }),
-    ).toBeVisible();
-    await expect
-      .poll(async () => (await map.screenshot()).equals(before), { timeout: 10_000 })
-      .toBe(true);
-    // And it goes on: back to the canvas.
-    await toggle.click();
-    await expect(ws).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
   });
 
   test('a damaged store is not opened and offers its copies (NFR-76)', async ({ page }) => {
@@ -4641,104 +4609,6 @@ test.describe('a workspace on the core', () => {
     await expect.poll(pasted, { timeout: 30_000 }).toEqual(['Хлеб', 'image']);
   });
 
-  test('the star map navigates the whole space: a search, Enter, a click, I and U (08 §10)', async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    await page.goto('/?plain');
-    await createWorkspace(page, 'Карта');
-    const ws = page.locator('.workspace');
-    // A folder with a note inside, and a note beside it at the root.
-    await page.mouse.move(500, 300);
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('папка');
-    await page.locator('.tab-menu-row', { hasText: 'Папка' }).first().click();
-    await page.keyboard.type('Арт');
-    await page.keyboard.press('Enter');
-    await settled(page);
-    await page.keyboard.press('Enter');
-    await expect(ws).toHaveAttribute('data-depth', '2');
-    await createNode(page, 640, 400, 'Эскиз');
-    await page.keyboard.press('KeyU');
-    await expect(ws).toHaveAttribute('data-depth', '1');
-    await createNode(page, 800, 500, 'Идея');
-    await settled(page);
-    const map = () => page.evaluate(() => window.__strataWs?.map());
-    const toMap = async () => {
-      await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
-      await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
-    };
-    const ids = () =>
-      page.evaluate(() => {
-        const m = window.__strataWs?.map();
-        return { art: m?.idNamed('Арт'), idea: m?.idNamed('Идея'), sketch: m?.idNamed('Эскиз') };
-      });
-    // Ctrl+O names the whole space; Enter flies to the star and selects it.
-    await toMap();
-    expect(await map()).not.toBeNull();
-    await page.keyboard.press('Control+o');
-    const search = page.locator('.search-window input');
-    await expect(search).toBeFocused();
-    await search.fill('Эскиз');
-    await search.press('Enter');
-    await expect(page.locator('.search-window')).toHaveCount(0);
-    const known = await ids();
-    expect(known.sketch).toBeTruthy();
-    await expect
-      .poll(() => page.evaluate(() => window.__strataWs?.map()?.selectedId()))
-      .toBe(known.sketch);
-    // The flight's target has its full card (08 §6.2): its name is said there, not twice.
-    await expect(page.locator('.map-card.is-full .map-card-name')).toHaveText('Эскиз');
-    await expect(page.locator('.proto-map-label:not(.is-hover)')).toBeHidden();
-    // Enter on a note: its window over the map, the map stays (08 §6.3).
-    await page.keyboard.press('Enter');
-    await expect(page.locator('.note-window h2')).toHaveText('Эскиз');
-    await expect(ws).toHaveAttribute('data-view', '3d');
-    // The search opens from its text here too, and gives the keys back (06 §1.1).
-    const overMap = page.locator('.note-window .cm-content');
-    await overMap.click();
-    await page.keyboard.press('ControlOrMeta+o');
-    await expect(page.locator('.search-window input')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.search-window')).toHaveCount(0);
-    await expect(overMap).toBeFocused();
-    await expect(ws).toHaveAttribute('data-view', '3d');
-    await page.locator('.note-window .window-close').click();
-    await expect(page.locator('.note-window')).toHaveCount(0);
-    // M with the star selected: back in 2D, in «Арт», with «Эскиз» selected.
-    await page.keyboard.press('KeyM');
-    await expect(ws).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
-    await expect(ws).toHaveAttribute('data-depth', '2');
-    await expect(page.locator('.ins-title-name')).toHaveText('Эскиз');
-    // A click on a star goes to it in 2D: «Идея» at the root.
-    await toMap();
-    const at = await page.evaluate(
-      (id) => window.__strataWs?.map()?.screenOf(id ?? '') ?? null,
-      known.idea,
-    );
-    expect(at).not.toBeNull();
-    await page.mouse.click(at?.x ?? 0, at?.y ?? 0);
-    await expect(ws).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
-    await expect(ws).toHaveAttribute('data-depth', '1');
-    await expect(page.locator('.ins-title-name')).toHaveText('Идея');
-    // I into the folder's cluster, U back to the space.
-    await toMap();
-    await page.keyboard.press('Control+o');
-    await page.locator('.search-window input').fill('Арт');
-    await page.locator('.search-window input').press('Enter');
-    await expect
-      .poll(() => page.evaluate(() => window.__strataWs?.map()?.selectedId()))
-      .toBe(known.art);
-    await page.keyboard.press('KeyI');
-    await expect
-      .poll(() => page.evaluate(() => window.__strataWs?.map()?.focusId()))
-      .toBe(known.art);
-    await page.keyboard.press('KeyU');
-    await expect
-      .poll(() => page.evaluate(() => window.__strataWs?.map()?.focusId()))
-      .not.toBe(known.art);
-  });
-
   test('Tab from outside the canvas puts the node beside, not on top (review 2026-10-24)', async ({
     page,
   }) => {
@@ -5644,7 +5514,7 @@ test.describe('a workspace on the core', () => {
     await expect.poll(grounds).toEqual(['preset:dusk', 'preset:dusk']);
   });
 
-  test('M on a split screen: the second canvas goes first, the star map opens from the first (ADR-0015)', async ({
+  test('M on a split screen: the second canvas goes first, 3D opens from the first (ADR-0015)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -6038,20 +5908,20 @@ test.describe('a workspace on the core', () => {
     await input.press('Enter');
     await expect(page.locator('.name-input')).toBeVisible();
     await page.keyboard.press('Escape');
-    // On the star map too: the canvas's commands are not there, the map's are.
+    // In 3D too: the canvas's commands are not there, the view's own are.
     const ws = page.locator('.workspace');
-    await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
+    await page.getByRole('button', { name: 'Холст или 3D (M)' }).click();
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
     await page.keyboard.press('Control+p');
     await expect(input).toBeFocused();
     await expect(palette.locator('.tab-menu-row', { hasText: 'Разложить' })).toHaveCount(0);
-    await input.fill('star map');
-    await expect(palette.locator('.tab-menu-row').first()).toContainText('Звёздная карта');
+    await input.fill('3d view');
+    await expect(palette.locator('.tab-menu-row').first()).toContainText('3D-вид');
     await input.press('Enter');
     await expect(ws).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
   });
 
-  test('Ctrl+P with a node’s name goes to the node, on the star map too: no second window (09 §3.2)', async ({
+  test('Ctrl+P with a node’s name goes to the node, in 3D too: no second window (09 §3.2)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -6080,10 +5950,10 @@ test.describe('a workspace on the core', () => {
     await expect
       .poll(() => page.evaluate(() => window.__strataWs?.editor()?.selected))
       .toEqual([mill]);
-    // On the star map: a click on its row flies to the star.
+    // In 3D: a click on its row flies to its figure.
     const diary = await idOf(page, 'Дневник');
     const ws = page.locator('.workspace');
-    await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
+    await page.getByRole('button', { name: 'Холст или 3D (M)' }).click();
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
     await page.keyboard.press('Control+p');
     await input.fill('Дневник');
@@ -6222,12 +6092,12 @@ test.describe('a workspace on the core', () => {
     ).toBe(16);
   });
 
-  test('the star map opens from the bar, not only by M (08 §7)', async ({ page }) => {
+  test('3D opens from the bar, not only by M (08 §7)', async ({ page }) => {
     test.setTimeout(60_000);
     await page.goto('/?plain');
     await createWorkspace(page, 'Карта');
     await createNode(page, 640, 400, 'Звезда');
-    const map = page.getByRole('button', { name: 'Холст или звёздная карта (M)' });
+    const map = page.getByRole('button', { name: 'Холст или 3D (M)' });
     await expect(map).toHaveAttribute('aria-pressed', 'false');
     await map.click();
     await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', {
@@ -6241,9 +6111,7 @@ test.describe('a workspace on the core', () => {
     await expect(map).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('Ctrl+F on the star map lights the matches, Enter flies to the star (08 §6.1)', async ({
-    page,
-  }) => {
+  test('Ctrl+F in 3D lights the matches, Enter flies to the figure (08 §6.1)', async ({ page }) => {
     test.setTimeout(90_000);
     await page.goto('/?plain');
     await createWorkspace(page, 'Линза');
@@ -6277,7 +6145,7 @@ test.describe('a workspace on the core', () => {
     await input.press('Escape');
     await expect(win).toHaveCount(0);
     await expect.poll(map).toMatchObject({ lens: null, selected: null });
-    // Enter flies to the star found, the map stays.
+    // Enter flies to the figure found, 3D stays.
     await page.keyboard.press('Control+f');
     await input.fill('реки');
     await expect(win.locator('.tab-menu-row.is-current .tab-menu-label')).toHaveText('Эскиз реки');
@@ -6287,7 +6155,7 @@ test.describe('a workspace on the core', () => {
     await expect(ws).toHaveAttribute('data-view', '3d');
   });
 
-  test('another tab opened under the star map comes in 2D, and M opens its own map (08 §7)', async ({
+  test('another tab opened from 3D comes in 2D, and M opens its own space (08 §7)', async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -6299,16 +6167,16 @@ test.describe('a workspace on the core', () => {
     await page.waitForFunction(() => window.__strataWs?.graph() != null);
     await createNode(page, 640, 400, 'Комета');
     const ws = page.locator('.workspace');
-    const map = page.getByRole('button', { name: 'Холст или звёздная карта (M)' });
+    const map = page.getByRole('button', { name: 'Холст или 3D (M)' });
     await map.click();
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
     await page.locator('.tab', { hasText: 'Первое' }).locator('.tab-name').click();
     await expect(page.locator('.tab.is-active')).toHaveText('Первое');
     await expect(ws).toHaveAttribute('data-view', '2d');
     await expect(map).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('.proto-map')).toHaveCount(1);
-    await expect(page.locator('.proto-map')).toBeHidden();
-    // The keys are the canvas's again; M opens the map of this workspace.
+    await expect(page.locator('.v3')).toHaveCount(1);
+    await expect(page.locator('.v3')).toBeHidden();
+    // The keys are the canvas's again; M opens this workspace in 3D.
     await page.evaluate(() => window.__strataWs?.view.canvas.focus());
     await page.keyboard.press('KeyM');
     await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
@@ -7817,74 +7685,6 @@ test.describe('a workspace on the core', () => {
     await expect.poll(() => parentOf(page, 'Эскиз')).toBe('Перенос');
   });
 
-  test('the star map draws a reflection of an appearance; a click on it goes to the node in that network (08 §2.3)', async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    await page.goto('/?plain');
-    await createWorkspace(page, 'Отражения');
-    const ws = page.locator('.workspace');
-    await makeFolder(page, 'Архив', 520, 320);
-    await createNode(page, 760, 480, 'Эскиз');
-    const sketch = await idOf(page, 'Эскиз');
-    // An appearance of «Эскиз» in «Архив».
-    await select(page, 'Эскиз');
-    await page.evaluate(() => window.__strataWs?.view.canvas.focus());
-    await page.keyboard.press('Control+c');
-    await enter(page, 'Архив');
-    await page.mouse.move(640, 400);
-    await page.keyboard.press('Control+Shift+v');
-    await expect(ws).toHaveAttribute('data-nodes', '1');
-    await leave(page);
-    await settled(page);
-    const archive = await idOf(page, 'Архив');
-    // On the map: one reflection, of «Эскиз», in «Архив».
-    await page.getByRole('button', { name: 'Холст или звёздная карта (M)' }).click();
-    await expect(ws).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
-    const reflections = () =>
-      page.evaluate(() => {
-        const m = window.__strataWs?.map() as unknown as {
-          reflections(): { id: string; net: string; x: number; y: number }[];
-        } | null;
-        return m?.reflections() ?? [];
-      });
-    await expect
-      .poll(async () => (await reflections()).map((r) => [r.id, r.net]))
-      .toEqual([[sketch, archive]]);
-    // Flown near «Архив»: the shortcut's mark by the ring, as in 2D (06 §12.2).
-    await page.keyboard.press('Control+o');
-    await page.locator('.search-window input').fill('Архив');
-    await page.locator('.search-window input').press('Enter');
-    await expect(page.locator('.proto-map-pin.is-shortcut:not([hidden])')).toHaveCount(1, {
-      timeout: 10_000,
-    });
-    await page.keyboard.press('Escape');
-    // Over it: «Эскиз ×2» by the ring, then the card «Также в» (08 §2.3, §6.2).
-    const [ring] = await reflections();
-    await page.mouse.move(ring?.x ?? 0, ring?.y ?? 0);
-    await expect(page.locator('.proto-map-label.is-hover')).toHaveText('Эскиз ×2');
-    await expect(
-      page.locator('.map-card.is-full .map-card-label', { hasText: 'Также в' }),
-    ).toBeVisible();
-    // The card closed, a click on the ring: «Эскиз» in 2D, in «Архив» — not
-    // at the root, its primary.
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.map-card.is-full')).toHaveCount(0);
-    // The map settles after the flight: the ring where it is once still.
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () => (window.__strataWs?.map() as unknown as { still: boolean } | null)?.still,
-        ),
-      )
-      .toBe(true);
-    const now = (await reflections())[0];
-    await page.mouse.click(now?.x ?? 0, now?.y ?? 0);
-    await expect(ws).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
-    await expect(ws).toHaveAttribute('data-depth', '2');
-    await expect(page.locator('.ins-title-name')).toHaveText('Эскиз');
-  });
-
   test('Ctrl+C → Ctrl+V copies, Ctrl+Shift+V places an appearance; «Нода уже здесь», «Нода уже была здесь» (05 §5, 06 §12.1)', async ({
     page,
   }) => {
@@ -8769,12 +8569,12 @@ test.describe('a workspace on the core', () => {
     // Held still: the card while the button holds, its wires by name once the core answers.
     await page.mouse.move(sketch.x, sketch.y);
     await page.mouse.down({ button: 'middle' });
-    await expect(card.locator('.map-card-name')).toHaveText('Эскиз');
-    await expect(card.locator('.map-card-label:text-is("Выходы") + .map-card-value')).toHaveText(
+    await expect(card.locator('.info-card-name')).toHaveText('Эскиз');
+    await expect(card.locator('.info-card-label:text-is("Выходы") + .info-card-value')).toHaveText(
       'Палитра',
     );
-    await expect(card.locator('.map-card-label', { hasText: 'Входы' })).toHaveCount(0);
-    await expect(card.locator('.map-card-value', { hasText: /[←→]/ })).toHaveCount(0);
+    await expect(card.locator('.info-card-label', { hasText: 'Входы' })).toHaveCount(0);
+    await expect(card.locator('.info-card-value', { hasText: /[←→]/ })).toHaveCount(0);
     await page.mouse.up({ button: 'middle' });
     await expect(card).toHaveCount(0);
     // A drag of the middle button is a pan: no card.
@@ -8788,8 +8588,8 @@ test.describe('a workspace on the core', () => {
     // The cursor at rest 600 ms: the card till it leaves.
     await page.mouse.move(away.x, away.y);
     await page.mouse.move(moved.x, moved.y, { steps: 4 });
-    await expect(card.locator('.map-card-name')).toHaveText('Палитра');
-    await expect(card.locator('.map-card-label:text-is("Входы") + .map-card-value')).toHaveText(
+    await expect(card.locator('.info-card-name')).toHaveText('Палитра');
+    await expect(card.locator('.info-card-label:text-is("Входы") + .info-card-value')).toHaveText(
       'Эскиз',
     );
     await page.mouse.move(away.x, away.y, { steps: 4 });

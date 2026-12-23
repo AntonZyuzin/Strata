@@ -438,6 +438,15 @@ export class OrbitCamera {
 }
 
 /**
+ * How far a frame moves the picture on, s: by the time since the one before,
+ * so that a flight takes its own time where frames are slow too; the first
+ * one after a rest is a step like any other.
+ */
+export function stepOf(now: number, last: number, going: boolean): number {
+  return going ? Math.min(0.25, Math.max(0, now - last) / 1000) : 1 / 60;
+}
+
+/**
  * Does a bookcase stand between the eye and what it looks at (S12 §9.4): such
  * ones go down into the ground. `wide` — the tangent of half the view's width.
  */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { basis, fitView, HALF, inTheWay, OrbitCamera, placeOf, turnGap } from './camera';
+import { basis, fitView, HALF, inTheWay, OrbitCamera, placeOf, stepOf, turnGap } from './camera';
 
 const DEG = Math.PI / 180;
 function camera(): OrbitCamera {
@@ -31,6 +31,26 @@ describe('OrbitCamera', () => {
     rest(c);
     expect(c.at.yaw).toBeCloseTo(-1.1, 5);
     expect(c.update(1 / 60)).toBe(false);
+  });
+
+  it('a flight takes its time where a frame is slow too', () => {
+    const took = (frame: number) => {
+      const c = camera();
+      c.fly({ ...c.home, yaw: 2, dist: 20 }, 600);
+      let [now, last, going] = [10_000, 0, false];
+      for (;;) {
+        going = c.update(stepOf(now, last, going));
+        last = now;
+        if (!going || now > 60_000) return now - 10_000;
+        now += frame;
+      }
+    };
+    for (const frame of [1000 / 60, 100, 300]) {
+      expect(took(frame)).toBeGreaterThan(550);
+      expect(took(frame)).toBeLessThan(600 + 2.5 * frame);
+    }
+    // After a rest, however long, the first frame is a step like any other.
+    expect(stepOf(90_000, 10, false)).toBeCloseTo(1 / 60, 9);
   });
 
   it('runs on after a release in motion, and not after a still one', () => {

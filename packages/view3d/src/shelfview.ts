@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { basis, FOV, OrbitCamera, placeOf } from './camera';
+import { basis, FOV, OrbitCamera, placeOf, stepOf } from './camera';
 import { figureMaterial, figureMesh, SINK_GLSL, SINK_WIDTH } from './figures';
 import {
   CORNERS,
@@ -377,6 +377,8 @@ export class ShelfView {
   private dpr = 1;
   private scheduled = 0;
   private last = 0;
+  /** The frame before said that this one follows. */
+  private going = false;
   private dead = false;
   private sleeps = false;
   /** The id buffer as it was read, and the view it is of. */
@@ -902,8 +904,7 @@ export class ShelfView {
   frame(): void {
     if (this.dead) return;
     const t = performance.now();
-    // The first frame after a rest is a step like any other.
-    const dt = Math.min(0.05, this.last && t - this.last < 120 ? (t - this.last) / 1000 : 1 / 60);
+    const dt = stepOf(t, this.last, this.going);
     this.last = t;
     let moving = this.cam.update(dt);
     const near = this.cam.calm ? 1 : 1 - Math.exp(-dt * 13);
@@ -928,6 +929,7 @@ export class ShelfView {
     this.draw();
     this.frameMs.push(performance.now() - t);
     if (this.frameMs.length > 240) this.frameMs.shift();
+    this.going = moving;
     this.onFrame?.(moving);
     if (moving) this.invalidate();
     else this.settle();

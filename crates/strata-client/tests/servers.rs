@@ -562,6 +562,15 @@ fn a_proxy_pointing_elsewhere_is_followed_once_and_gets_no_token() {
         )
         .expect("an answer");
     assert_eq!(r.status, 301, "a request with a token goes nowhere else");
+
+    // Nor is what it says instead of an archive one.
+    let archive = room.dir.join("elsewhere.zip");
+    let path = "/api/v1/spaces/01A/archive";
+    let r = app
+        .download(&format!("http://{door}"), Some(&anna), path, &archive)
+        .expect("an answer");
+    assert_eq!(r.status, 301);
+    assert!(!archive.exists());
 }
 
 #[test]

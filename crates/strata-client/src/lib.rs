@@ -277,13 +277,15 @@ impl Client {
         Err(why.unwrap_or_else(|| Error::BadAddress(typed.into())))
     }
 
-    /// What answers at `origin`, and where it is: a proxy may point to itself, encrypted.
+    /// What answers at `origin`, and where it is: a proxy may point to itself,
+    /// encrypted. An encrypted address leads to no plain one.
     fn look(&self, origin: &str) -> Result<(String, Value)> {
         let ask = Request::get(format!("{origin}{API}server"));
         let ask = self
             .agent
             .configure_request(ask.body(()).map_err(failed)?)
             .max_redirects(3)
+            .https_only(origin.starts_with("https://"))
             .timeout_global(Some(SHORT))
             .build();
         let mut r = self
@@ -560,7 +562,7 @@ impl Client {
         let token = account.and_then(|a| self.token(origin, a));
         let mut r = self.ask(origin, token.as_deref(), "GET", path, Load::None, None)?;
         let status = r.status().as_u16();
-        if status >= 400 {
+        if status != 200 {
             let body = read(&mut r).map_err(Error::Offline)?;
             return Ok(Reply { status, body });
         }

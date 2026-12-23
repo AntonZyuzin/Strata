@@ -1061,6 +1061,7 @@ async fn remove_member(
     let own = account == me.account.id;
     let action = if own { Action::Read } else { Action::Manage };
     role_in(&app, &me, &id, action)?;
+    let whom = app.db.account(&account)?.map(|a| a.login);
     blocking(&app, move |app| {
         app.hub.change_access(&me.account.id, &id, None, |db| {
             if !own {
@@ -1068,9 +1069,14 @@ async fn remove_member(
             }
             Ok(db.set_member(&id, &account, None)?)
         })?;
-        let event = if own { "left" } else { "removed" };
+        // Who left is who did it.
+        let (event, whom) = if own {
+            ("left", None)
+        } else {
+            ("removed", whom)
+        };
         app.db
-            .log(Some(&me.account.id), event, Some(&id), Some(&account));
+            .log(Some(&me.account.id), event, Some(&id), whom.as_deref());
         Ok(Json(json!({})))
     })
     .await

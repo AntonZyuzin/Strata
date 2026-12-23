@@ -170,12 +170,13 @@ async fn let_out(
     Path((id, node, account)): Path<(String, String, String)>,
 ) -> Answer<Json<Value>> {
     if account != me.account.id {
+        let login = app.db.account(&account)?.map(|a| a.login);
         by_owner(
             &app,
             me,
             (id, node),
             "board-unshared",
-            account.clone(),
+            login.unwrap_or_default(),
             move |db, a| Ok(db.set_let_in(&a.space, &a.node, &account, None)?),
         )
         .await?;

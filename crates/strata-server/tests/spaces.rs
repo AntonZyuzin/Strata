@@ -289,3 +289,34 @@ async fn the_web_client_is_one_page_for_every_address_of_its() {
     assert_eq!((status.as_u16(), &v["error"]), (404, &json!("no-such")));
     let _ = std::fs::remove_dir_all(web);
 }
+
+#[tokio::test]
+async fn the_log_names_whom_one_let_out_by_login() {
+    let s = Server::start().await;
+    let root = s.admin("root").await;
+    let ann = s.register("ann").await;
+    let bob = s.register("bob").await;
+    let space = ann.new_space(&s, "Дело").await;
+    let mut w = ann.window(&s, &space).await;
+    let net = w.root().await;
+    let board = w.make(&net, "board", "План").await;
+    for path in [
+        format!("/spaces/{space}/boards/{board}/people/{}", bob.id),
+        format!("/spaces/{space}/members/{}", bob.id),
+    ] {
+        let role = json!({ "role": "viewer" });
+        ann.done(&s, "PUT", &path, Some(role)).await;
+        ann.done(&s, "DELETE", &path, None).await;
+    }
+    let log = root.get(&s, "/admin/audit").await;
+    let out: Vec<_> = log["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|r| r["event"] == "removed" || r["event"] == "board-unshared")
+        .map(|r| (r["event"].clone(), r["detail"].clone()))
+        .collect();
+    // The latest first.
+    let told = |event: &str| (json!(event), json!("bob"));
+    assert_eq!(out, [told("removed"), told("board-unshared")]);
+}

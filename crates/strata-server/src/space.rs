@@ -379,6 +379,15 @@ impl Hub {
         if core.ws.is_some() {
             return Ok(());
         }
+        let read = self.read_in(space, room, core);
+        if read.is_err() {
+            // Whose the boards are is not all known: the next call begins anew.
+            core.forget();
+        }
+        read
+    }
+
+    fn read_in(&self, space: &str, room: &Room, core: &mut Core) -> Result<()> {
         let owner = self.db.space(space)?.ok_or(SpaceError::Closed)?.owner;
         core.forget();
         core.ws = Some(open_folder(&room.dir)?);

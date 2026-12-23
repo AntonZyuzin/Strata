@@ -80,6 +80,8 @@ const KEEP = 3;
 const PRESS = 22;
 /** A chosen figure's close look: CSS px to a world unit. */
 const CLOSE = 190;
+/** The whole space is seen from no nearer: an empty one is its core, not a wall of it. */
+const HOME_NEAR = 9;
 /** The whole space is seen at this tilt, or higher where big bookcases stand before the core. */
 const HOME_TILT = [25 * DEG, 42 * DEG] as const;
 /** A figure's place on its shelf is its own up to this near to another one's outline, CSS px. */
@@ -377,20 +379,31 @@ export class SpaceStage {
   /** From where the whole space is seen. */
   private fitHome(): View {
     const pts: number[] = [];
-    for (const w of this.scene.shelves.towers) {
+    const { towers } = this.scene.shelves;
+    for (const w of towers) {
       for (const [cx, cz] of CORNERS) {
         const [x, z] = [w.x + cx * w.radius, w.z + cz * w.radius];
         pts.push(x, 0, z, x, topOf(w) + 0.4, z);
       }
     }
+    // A ring turns about its core; the core and one or two bookcases — about the middle of them all.
+    const mid = (axis: 'x' | 'z') =>
+      towers.length > 3
+        ? 0
+        : (Math.min(...towers.map((w) => w[axis] - w.radius)) +
+            Math.max(...towers.map((w) => w[axis] + w.radius))) /
+          2;
     const v = fitView(
       Float32Array.from(pts),
       0,
-      clearTilt(this.scene.shelves.towers, ...HOME_TILT),
+      clearTilt(towers, ...HOME_TILT),
       this.host.clientWidth - this.panel,
       this.host.clientHeight,
       { top: 56, right: 28, bottom: 52, left: 28 },
+      mid('x'),
+      mid('z'),
     );
+    v.dist = Math.max(v.dist, HOME_NEAR);
     this.view.cam.home = v;
     return v;
   }

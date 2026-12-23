@@ -995,6 +995,8 @@ export class ShelfView {
     ])
       m.dispose();
     this.renderer.dispose();
+    // A browser holds few contexts at once: a closed space gives its own back now, not some day.
+    this.renderer.forceContextLoss();
   }
 }
 

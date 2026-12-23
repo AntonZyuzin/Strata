@@ -2596,13 +2596,12 @@ export function WorkspaceScreen(props: {
   }, [searching]);
 
   /** What takes the keys in the middle of the screen: the canvas, or the space in 3D over it. */
-  const pictureNow = (): HTMLElement | null =>
-    (view3dRef.current === '3d' ? space3d.current?.stage?.keys : viewRef.current?.canvas) ?? null;
-  const focusCanvas = useCallback(() => {
-    const three = view3dRef.current === '3d' ? space3d.current?.stage : null;
-    if (three) three.focus();
-    else viewRef.current?.canvas.focus();
-  }, []);
+  const pictureNow = useCallback(
+    (): HTMLElement | null =>
+      (view3dRef.current === '3d' ? space3d.current?.stage?.keys : viewRef.current?.canvas) ?? null,
+    [],
+  );
+  const focusCanvas = useCallback(() => pictureNow()?.focus({ preventScroll: true }), [pictureNow]);
 
   /**
    * Canvas `which` becomes the active one (ADR-0015): the keys, the Chrome
@@ -2676,16 +2675,16 @@ export function WorkspaceScreen(props: {
   }, [split]);
 
   // The keys are there as soon as the view is: a layout effect runs in the
-  // commit that shows the star map, a passive one after paint, and a key
+  // commit that shows the space in 3D, a passive one after paint, and a key
   // pressed between the two was lost (CI under load).
   useLayoutEffect(() => {
-    // Mid-bridge (08 §7) neither view takes keys.
+    // On the way there or back (08 §7) neither view takes keys.
     if (view3d === 'to3d' || view3d === 'to2d') return;
     // The search window and a modal list take their own keys while open.
     if (searching || covered || help || modal) return;
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      // A field keeps its keys, and so does a window over the star map
+      // A field keeps its keys, and so does a window over the 3D view
       // (08 §5.4) — `Esc` gives them back.
       const target = e.target as HTMLElement | null;
       const typing =
@@ -2694,8 +2693,8 @@ export function WorkspaceScreen(props: {
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable ||
           (view3d !== '2d' && target.closest('.window, .dialog, .context-menu') !== null));
-      // `?` — the keys (06 §17), on the canvas and on the star map; by the
-      // key's place, and by the sign where a layout puts it elsewhere.
+      // `?` — the keys (06 §17), on the canvas and in 3D; by the key's
+      // place, and by the sign where a layout puts it elsewhere.
       if (((e.code === 'Slash' && e.shiftKey) || e.key === '?') && !mod && !e.altKey) {
         if (typing || name) return;
         e.preventDefault();
@@ -2713,8 +2712,11 @@ export function WorkspaceScreen(props: {
         return;
       }
       if (typing || name || mapCtx || removal) return;
+      // Pressed on the canvas: the `M` that opened the view, which stands
+      // before that very press has bubbled here.
+      if (e.timeStamp < (space3d.current?.since ?? 0)) return;
       if (e.code === 'KeyM' && !mod && !e.altKey) {
-        space3d.current?.toggle();
+        if (!e.repeat) space3d.current?.toggle();
         return;
       }
       if (space3d.current?.key(e)) e.preventDefault();
@@ -4266,7 +4268,7 @@ export function WorkspaceScreen(props: {
     };
     window.addEventListener('keydown', step, true);
     return () => window.removeEventListener('keydown', step, true);
-  }, []);
+  }, [pictureNow]);
   // `Ctrl+W` closes a content window on desktop (06 §13.1); a browser keeps
   // the key for its tab.
   useEffect(() => {

@@ -177,6 +177,7 @@ function Card({
   const id = model.ids[body] ?? '';
   const item = itemOf(id);
   const kind = kindOf(stage.kindOf(body));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the stage has another model when the space changes
   const info = useMemo(() => readBody(stage, body), [stage, body, model]);
   const name = stage.name(body);
   const [text, setText] = useState<About | null>(null);

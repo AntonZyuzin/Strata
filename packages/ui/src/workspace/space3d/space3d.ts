@@ -78,6 +78,9 @@ export class Space3D {
   /** Made at the first `M`: a space nobody looks at in 3D costs nothing. */
   stage: SpaceStage | null = null;
   state: ViewState = '2d';
+  private fading = false;
+  /** When the view stood, `performance.now()`: a key pressed before is the canvas's. */
+  since = 0;
   private dead = false;
   private shown: { items: Item3d[]; wires: SpaceWire[] } | null = null;
   private reading: Promise<void> = Promise.resolve();
@@ -209,6 +212,7 @@ export class Space3D {
   }
 
   private fade(from: number, to: number): Promise<unknown> {
+    this.fading = true;
     // `fill` holds the last frame until the layer itself is hidden.
     const a = this.layer.animate([{ opacity: from }, { opacity: to }], {
       duration: FADE_MS,
@@ -216,16 +220,20 @@ export class Space3D {
     });
     return a.finished.then(
       () => {
+        this.fading = false;
         // The next task hides the layer: only then may it be whole again.
         if (to < from) requestAnimationFrame(() => a.cancel());
       },
-      () => undefined,
+      () => {
+        this.fading = false;
+      },
     );
   }
 
   private set(s: ViewState): void {
     if (this.dead) return;
     this.state = s;
+    if (s === '3d') this.since = performance.now();
     this.onState(s);
   }
 
@@ -355,7 +363,11 @@ export class Space3D {
   /** Nothing moves and nothing is being read; for tests. */
   get still(): boolean {
     return (
-      this.queued === null && this.state !== 'to3d' && this.state !== 'to2d' && !this.stage?.moving
+      this.queued === null &&
+      this.state !== 'to3d' &&
+      this.state !== 'to2d' &&
+      !this.fading &&
+      !this.stage?.moving
     );
   }
 

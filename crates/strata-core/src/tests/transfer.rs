@@ -77,10 +77,14 @@ fn sketch(w: &mut W) -> String {
 
 /// A picture into the drawing (`packages/board/src/binding.ts`, `files`).
 fn picture(ed: &mut Editor, w: &mut W, board: &str, file: &str) {
+    photo(ed, w, board, file, PHOTO);
+}
+
+fn photo(ed: &mut Editor, w: &mut W, board: &str, file: &str, bytes: &str) {
     let data: std::collections::HashMap<String, LoroValue> = [
         ("id", LoroValue::from(file)),
         ("mimeType", LoroValue::from("image/png")),
-        ("dataURL", LoroValue::from(PHOTO)),
+        ("dataURL", LoroValue::from(bytes)),
         ("created", LoroValue::I64(1)),
     ]
     .into_iter()
@@ -394,6 +398,42 @@ fn an_id_that_was_ever_something_else_is_refused() {
     w.undo().expect("undo").expect("a step");
     let t = w.take_board(&archive, Some(&id)).expect("taken again");
     assert!(!t.again);
+    let was = all_of(&mut home, &board);
+    assert_eq!(all_of(&mut w, &id), was);
+}
+
+#[test]
+fn a_picture_in_a_drawing_weighs_once() {
+    // 05 §17, 11 §8.4: a server takes so much of pictures as there is, not
+    // twice as much, as a snapshot of the document keeps them.
+    let mut home = ws();
+    let root = home.root();
+    let board = create(&mut home, &root, NodeKind::Board, "Снимки");
+    let mut ed = Editor::open(&mut home, &board);
+    const LONG: usize = 400_000;
+    let mut seed = 7_u64;
+    // Letters that do not pack, as those of a photo.
+    let letters = std::iter::repeat_with(|| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        char::from(b'A' + u8::try_from((seed >> 33) % 26).expect("a letter"))
+    });
+    photo(
+        &mut ed,
+        &mut home,
+        &board,
+        "f1",
+        &letters.take(LONG).collect::<String>(),
+    );
+    let size = home.board_facts(&board).expect("facts").size;
+    assert!((LONG..LONG * 11 / 10).contains(&size), "{size}");
+    // What the window says is what the server measures.
+    let from = packed(&mut home, &board);
+    let largest = from.docs.iter().map(|(_, b)| b.len()).max();
+    assert_eq!(largest, Some(size));
+    let mut w = ws();
+    let id = w.take_board(&from, None).expect("taken").id;
     let was = all_of(&mut home, &board);
     assert_eq!(all_of(&mut w, &id), was);
 }

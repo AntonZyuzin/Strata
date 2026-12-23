@@ -5,13 +5,13 @@
 //! code on every side: the device, the server, the browser's build.
 
 use super::{
-    COLORS, CoreError, NodeId, NodeKind, Op, Prop, Result, SIZES, Val, Workspace, Writes, invalid,
-    is_icon_preset, read, uploaded_icon,
+    COLORS, CoreError, NodeId, NodeKind, Op, Prop, Result, SIZES, Val, Workspace, Writes, engine,
+    invalid, is_icon_preset, read, uploaded_icon,
 };
 use crate::archive::{self, Unpacked};
 use crate::changeset::{Changeset, Label};
 use crate::store::{MemoryStore, Store};
-use loro::LoroValue;
+use loro::{ExportMode, LoroValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use strata_model::{ChangesetOrigin, Flag};
@@ -24,7 +24,7 @@ const STEP: f64 = 220.0;
 #[serde(rename_all = "camelCase")]
 pub struct BoardFacts {
     pub name: String,
-    /// Bytes of its document: a server takes one so large at most (11 §8.4).
+    /// Bytes of its drawing as it goes: a server takes one so large at most (11 §8.4).
     pub size: usize,
     /// Its wires to other nodes, by hand and from `[[links]]`: they stay.
     pub wires: usize,
@@ -74,7 +74,7 @@ impl<S: Store> Workspace<S> {
         let ends = |w: &&super::WireEnds| w.from == key || w.to == key;
         Ok(BoardFacts {
             name: self.name(n),
-            size: self.doc_snapshot(&format!("content/{key}"))?.len(),
+            size: self.drawing_of(&key)?.len(),
             wires: self.wires().iter().filter(ends).count(),
             locked: self.flagged(n, Flag::Lock),
         })
@@ -88,7 +88,17 @@ impl<S: Store> Workspace<S> {
         let c = self.carried(n)?;
         let mut alone = Workspace::create(MemoryStore::default(), &c.name)?;
         alone.put_board(NodeId::new(), &c)?;
-        archive::export(&alone)
+        archive::export_light(&alone)
+    }
+
+    /// The drawing of board `id` with its history, as it goes (05 §17): each
+    /// picture in it once.
+    fn drawing_of(&mut self, id: &str) -> Result<Vec<u8>> {
+        let doc = format!("content/{id}");
+        self.ensure_doc(&doc)?;
+        self.docs[&doc]
+            .export(ExportMode::all_updates())
+            .map_err(engine)
     }
 
     /// Takes the board of `from`, an archive made for it, into the root: one
@@ -178,7 +188,7 @@ impl<S: Store> Workspace<S> {
             tags: self.set_of(n, "tags"),
             aliases: self.set_of(n, "aliases"),
             props: self.props(n),
-            drawing: self.doc_snapshot(&format!("content/{id}"))?,
+            drawing: self.drawing_of(&id)?,
         })
     }
 

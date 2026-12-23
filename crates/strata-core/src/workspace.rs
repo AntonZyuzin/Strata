@@ -1006,12 +1006,23 @@ impl<S: Store> Workspace<S> {
     /// Every document of the workspace as a Loro snapshot, for an archive
     /// (10 §3.5); documents not in memory are read from the store.
     pub fn snapshots(&self) -> Result<Vec<(String, Vec<u8>)>> {
+        self.documents(&ExportMode::Snapshot)
+    }
+
+    /// The same documents as their history alone, for a board on its way (05
+    /// §17). A snapshot keeps the state beside the history, so every picture
+    /// of a drawing twice; both are read alike.
+    pub fn histories(&self) -> Result<Vec<(String, Vec<u8>)>> {
+        self.documents(&ExportMode::all_updates())
+    }
+
+    fn documents(&self, mode: &ExportMode<'_>) -> Result<Vec<(String, Vec<u8>)>> {
         let mut out = Vec::new();
         for id in self.store.doc_ids()? {
             let bytes = match self.docs.get(&id) {
-                Some(d) => d.export(ExportMode::Snapshot).map_err(engine)?,
+                Some(d) => d.export(mode.clone()).map_err(engine)?,
                 None => match load(&self.store, &id)? {
-                    Some(d) => d.export(ExportMode::Snapshot).map_err(engine)?,
+                    Some(d) => d.export(mode.clone()).map_err(engine)?,
                     None => continue,
                 },
             };

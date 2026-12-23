@@ -59,6 +59,16 @@ fn doc_id_ok(id: &str) -> bool {
 
 /// The workspace as `.strata.zip` bytes.
 pub fn export<S: Store>(ws: &Workspace<S>) -> Result<Vec<u8>> {
+    pack(ws, ws.snapshots()?)
+}
+
+/// A workspace that is only on its way — one board's (05 §17): the same
+/// archive, its documents as their history alone. Every reader takes both.
+pub fn export_light<S: Store>(ws: &Workspace<S>) -> Result<Vec<u8>> {
+    pack(ws, ws.histories()?)
+}
+
+fn pack<S: Store>(ws: &Workspace<S>, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let info = ArchiveInfo {
@@ -70,7 +80,7 @@ pub fn export<S: Store>(ws: &Workspace<S>) -> Result<Vec<u8>> {
     zip.start_file("strata.json", opts).map_err(bad)?;
     zip.write_all(&serde_json::to_vec_pretty(&info).map_err(bad)?)
         .map_err(bad)?;
-    for (id, bytes) in ws.snapshots()? {
+    for (id, bytes) in docs {
         zip.start_file(format!("docs/{id}.loro"), opts)
             .map_err(bad)?;
         zip.write_all(&bytes).map_err(bad)?;

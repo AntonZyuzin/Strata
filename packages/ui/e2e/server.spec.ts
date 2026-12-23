@@ -514,16 +514,118 @@ test('one who only looks moves nothing, and the panel and «Ноды» offer not
   await row.locator('.layer-label').dblclick();
   await expect(page.locator('.layer-row input')).toHaveCount(0);
 
-  // An editor changes them, and leaves the trash to the owner to empty.
-  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
-  await expect(panel.locator('select').first()).toBeVisible();
+  // Thrown away by another: theirs to bring back, not a viewer's.
   await call(ann.page, space, {
     call: 'apply',
     ops: [{ op: 'trash', ids: [gone] }],
     label: { key: 'delete' },
   });
+  await page.waitForFunction(() => window.__strataWs?.graph()?.nodes.size === 2);
+  await expect(page.locator('.layers-trash')).toHaveCount(0);
+
+  // An editor changes them, and leaves the trash to the owner to empty.
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
+  await expect(panel.locator('select').first()).toBeVisible();
   await expect(page.locator('.layers-trash')).toBeVisible();
   await expect(page.locator('.layers-trash-empty')).toHaveCount(0);
+});
+
+test('the history names whose a change is; only the owner takes back another’s', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна Петрова', 'anna');
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { id: space } = await ann.ask<{ id: string }>('POST', '/spaces', { name: 'Дело' });
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
+  for (const p of [ann, bob]) {
+    await p.page.goto(`${server.url}/w/${space}?plain`);
+    await spaceShown(p.page);
+  }
+  await folder(ann.page, 0.3, 0.4, 'Осень');
+  await expect.poll(() => names(bob.page)).toEqual(['Осень']);
+  await folder(bob.page, 0.6, 0.4, 'Зима');
+  await expect.poll(async () => (await names(ann.page)).sort()).toEqual(['Зима', 'Осень']);
+
+  const history = async (page: Page) => {
+    await page.keyboard.press('ControlOrMeta+KeyP');
+    await page.keyboard.type('История изменений');
+    await expect(page.locator('.tab-menu-row.is-current')).toContainText('История изменений');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.history-window')).toBeVisible();
+  };
+  const row = (page: Page, name: string) =>
+    page.locator('.history-row').filter({ has: page.getByText(name) });
+  const revert = (page: Page) => page.getByRole('button', { name: 'Откатить' });
+  await history(bob.page);
+  const hers = row(bob.page, 'Осень');
+  await expect(hers.locator('.history-who')).toHaveText('Анна Петрова');
+  await expect(hers.locator('.history-who')).toHaveAttribute('title', 'Анна Петрова · anna');
+  await hers.click();
+  await expect(revert(bob.page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(revert(bob.page)).toHaveAttribute('title', 'Это может хозяин');
+  const his = row(bob.page, 'Зима');
+  await expect(his.locator('.history-who')).toHaveText('Вы');
+  await his.click();
+  await expect(revert(bob.page)).toHaveAttribute('aria-disabled', 'false');
+
+  // The owner may, his as well as hers.
+  await history(ann.page);
+  await expect(row(ann.page, 'Зима').locator('.history-who')).toHaveText('Борис');
+  await row(ann.page, 'Зима').click();
+  await revert(ann.page).click();
+  await expect(ann.page.locator('.history-result')).toHaveText('Откачено полностью');
+  await expect.poll(() => names(bob.page)).toEqual(['Осень']);
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'viewer' });
+  await expect(revert(bob.page)).toHaveAttribute('title', 'Вы здесь зритель');
+});
+
+test('another’s board on the canvas: its place is moved, its name and looks are not offered', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { space, board } = await plainBoard(ann, server, 'План');
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
+  await ann.ask('PUT', `/spaces/${space}/boards/${board}/people/${bob.id}`, { role: 'viewer' });
+  const page = bob.page;
+  await page.goto(`${server.url}/w/${space}?plain`);
+  await spaceShown(page);
+  await page.waitForFunction((id) => window.__strataWs?.graph()?.nodes.has(id), board);
+  const menu = async (p: Page) => {
+    const at = await p.evaluate((id) => {
+      const ws = window.__strataWs;
+      const n = ws?.view.nodeAt(id);
+      if (!ws || !n) throw new Error('not drawn');
+      const s = ws.view.camera.toScreen(n.x, n.y);
+      const r = ws.view.canvas.getBoundingClientRect();
+      return { x: r.left + s.x, y: r.top + s.y };
+    }, board);
+    await p.mouse.click(at.x, at.y, { button: 'right' });
+    await expect(p.getByRole('menuitem', { name: 'Открыть' })).toBeVisible();
+    return p.getByRole('menu').getByRole('menuitem').allInnerTexts();
+  };
+  const all = (await menu(page)).join('\n');
+  for (const no of ['Переименовать', 'Иконка', 'Цвет', 'Ключевая', 'Удалить везде']) {
+    expect(all, no).not.toContain(no);
+  }
+  for (const yes of ['Вырезать', 'Копировать', 'Убрать отсюда']) expect(all).toContain(yes);
+  await page.keyboard.press('Escape');
+  // Out of its last place is the trash: it is said at once, and nothing is «в корзине».
+  await page.locator('.proto-canvas').focus();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.toast')).toHaveText(['«План»: в корзину доску убирает хозяин']);
+  expect(await names(page)).toEqual(['План']);
+
+  // Its editor changes the name and the looks, and only its owner throws it away.
+  await ann.ask('PUT', `/spaces/${space}/boards/${board}/people/${bob.id}`, { role: 'editor' });
+  await expect(async () => {
+    const now = (await menu(page)).join('\n');
+    await page.keyboard.press('Escape');
+    expect(now).toContain('Переименовать');
+    expect(now).not.toContain('Удалить везде');
+  }).toPass();
 });
 
 test('a link opens the board to one without an account, till it is taken back', async ({

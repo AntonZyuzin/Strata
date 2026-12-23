@@ -197,6 +197,33 @@ fn a_step_of_the_journal_keeps_what_others_have_worked_in() {
 }
 
 #[test]
+fn a_node_of_anothers_is_taken_back_till_they_have_worked_in_it() {
+    // 11 §5: the owner takes back a step of Bob's; that he made the note is
+    // not work in it, what he wrote after is (05 §16 rule 11).
+    let mut w = ws();
+    let root = w.root();
+    let (mut ann, mut bob) = (Session::default(), Session::default());
+    let take_back = |w: &mut Workspace<MemoryStore>| {
+        let made = w.journal(None, 1).expect("journal").entries[0].id.clone();
+        move |w: &mut Workspace<MemoryStore>, ann: &mut Session| {
+            w.with_session("ann", &ALL, ann, |w| w.revert_changeset(&made))
+                .0
+        }
+    };
+    node(&mut w, "bob", &mut bob, "Пустая");
+    let back = take_back(&mut w);
+    assert!(!back(&mut w, &mut ann).expect("nobody worked in it").nothing);
+    assert_eq!(names(&mut w, &root), [""; 0]);
+
+    let id = node(&mut w, "bob", &mut bob, "С текстом");
+    let back = take_back(&mut w);
+    write_in(&mut w, "bob", &mut bob, &id, "работа Боба");
+    let refused = back(&mut w, &mut ann).expect_err("Bob's text is in it");
+    assert_eq!(refused.code(), Some("depends"));
+    assert_eq!(names(&mut w, &root), ["С текстом"]);
+}
+
+#[test]
 fn the_journal_names_the_author() {
     let mut w = ws();
     let mut ann = Session::default();

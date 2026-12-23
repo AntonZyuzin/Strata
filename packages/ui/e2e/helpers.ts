@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** The longest core string a release build can show (15 §2.2). */
 export const LONGEST_CORE = 'strata-core 0.0.1 (windows-x86_64)';
@@ -44,6 +44,28 @@ export async function box(page: Page, selector: string) {
   const b = await page.locator(selector).boundingBox();
   if (!b) throw new Error(`${selector} is not visible`);
   return b;
+}
+
+/**
+ * The contrast of an element's words with the ground it paints itself (WCAG
+ * 2.2, 1.4.3), once its colours have stopped changing.
+ */
+export function contrastOf(el: Locator): Promise<number> {
+  return el.evaluate(async (e) => {
+    await Promise.allSettled(e.getAnimations().map((a) => a.finished));
+    const light = (colour: string) => {
+      const [r, g, b, a = 1] = (colour.match(/[\d.]+/g) ?? []).map(Number);
+      if (a !== 1) throw new Error(`${colour}: what is under it shows through`);
+      const part = (v = 0) => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+    };
+    const s = getComputedStyle(e);
+    const [words, ground] = [light(s.color), light(s.backgroundColor)];
+    return (Math.max(words, ground) + 0.05) / (Math.min(words, ground) + 0.05);
+  });
 }
 
 /**

@@ -2989,6 +2989,11 @@ button.is-danger {
   color: var(--st-color-text-muted);
 }
 
+/* On a server the names of people, not «Вы» and «Импорт» alone. */
+.history-window.is-shared .history-who {
+  width: 18ch;
+}
+
 .history-what {
   flex: 1 1 auto;
   min-width: 0;

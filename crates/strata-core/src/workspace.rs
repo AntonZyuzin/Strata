@@ -3668,8 +3668,9 @@ impl<S: Store> Workspace<S> {
             };
             for (id, at) in m.iter() {
                 let Ok(n) = NodeId::parse(id) else { continue };
-                // Another's board is in its owner's trash (05 §16 rule 4).
-                if !self.sees(n) || self.anothers(n) {
+                // What one may bring back (05 §16 rule 9): one's own board,
+                // and the rest — an editor of the workspace.
+                if !self.sees(n) || !self.brings_back(n) {
                     continue;
                 }
                 let batch = batch_of(n);

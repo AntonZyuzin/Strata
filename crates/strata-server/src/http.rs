@@ -727,14 +727,11 @@ async fn notices_seen(State(app): Shared, me: Me) -> Answer<Json<Value>> {
 
 /// The accounts of the server (☑ Q-11-13): to invite and to mention.
 async fn people(State(app): Shared, _me: Me) -> Answer<Json<Value>> {
-    let people: Vec<Person> = app
-        .db
-        .accounts()?
-        .into_iter()
-        .filter(|a| !a.disabled)
-        .map(person)
-        .collect();
-    Ok(Json(json!({ "people": people })))
+    let (gone, people): (Vec<_>, Vec<_>) = app.db.accounts()?.into_iter().partition(|a| a.disabled);
+    let named = |all: Vec<_>| all.into_iter().map(person).collect::<Vec<Person>>();
+    Ok(Json(
+        json!({ "people": named(people), "gone": named(gone) }),
+    ))
 }
 
 /// `/sync` (`live`). A page's connection carries the cookie by itself: only

@@ -67,6 +67,18 @@ export function useOwns(): boolean {
   return role === undefined || role === 'owner';
 }
 
+/** Another's boards: their owners alone take them to the trash (05 §16 rule 4). */
+export function useAnothers(): (node: { id: string; kind: NodeKind }) => boolean {
+  const access = useOwnAccess();
+  return useCallback(
+    ({ id, kind }) => {
+      const role = kind === 'board' ? access?.boards[id] : undefined;
+      return role !== undefined && role !== 'owner';
+    },
+    [access],
+  );
+}
+
 /**
  * Which nodes one may only look at (05 §16): their names and fields are shown
  * and not offered to change. For a viewer of the workspace — all; for anyone,

@@ -279,8 +279,11 @@ async fn an_account_turned_off_is_out_at_once_and_back_as_it_was() {
         .ask("POST", "/login", Some(sign_in("bob", "a guess")))
         .await;
     assert_eq!(code(&guess), (401, "wrong"));
+    // Not to be invited, and what they did is still theirs by name.
     let people = ann.get(&s, "/people").await;
     assert_eq!(people["people"].as_array().map(Vec::len), Some(1));
+    assert_eq!(people["gone"][0]["id"], json!(bob.id), "{people}");
+    assert_eq!(people["gone"].as_array().map(Vec::len), Some(1));
     ann.done(&s, "PATCH", &path, turn(false)).await;
     let back = s
         .ask("POST", "/login", Some(sign_in("bob", PASSWORD)))

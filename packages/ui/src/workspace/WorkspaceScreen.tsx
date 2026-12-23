@@ -102,7 +102,7 @@ import { NameInput } from '../proto/NameInput';
 import { NoteWindow } from '../proto/NoteWindow';
 import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
-import { useOnlyLooks, useOwns } from '../server/context';
+import { useAnothers, useFixed, useOnlyLooks, useOwns, useServer } from '../server/context';
 import { followOthers, viewerLock } from '../server/follow';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
@@ -140,7 +140,7 @@ import { drawEmoji } from './emoji';
 import { geckoEvents } from './gecko';
 import { EdgeGrip, LAYERS_CH, PANEL_CH, roomMax } from './grips';
 import { HelpWindow } from './HelpWindow';
-import { HistoryWindow, type RevertResult } from './HistoryWindow';
+import { HistoryWindow, type RevertResult, type Writers } from './HistoryWindow';
 import { onMac } from './help';
 import { IconPalette } from './IconPalette';
 import { ImportReportWindow, type ReportActions } from './ImportReportWindow';
@@ -501,6 +501,20 @@ export function WorkspaceScreen(props: {
   /** A viewer of a server's workspace (05 §16): nothing here is offered to be made. */
   const onlyLooks = useOnlyLooks();
   const owns = useOwns();
+  const isFixed = useFixed();
+  const isAnothers = useAnothers();
+  const server = useServer()?.home;
+  /** Whose the changes of the history are, and who takes them back (11 §5). */
+  const writers = useMemo((): Writers | undefined => {
+    if (!server) return undefined;
+    const me = server.me?.id ?? null;
+    return {
+      me,
+      people: () => server.api.everybody(),
+      whyNot: (e) =>
+        onlyLooks ? 'cmd.why.looks' : owns || e.author === me ? null : 'cmd.why.anothers',
+    };
+  }, [server, onlyLooks, owns]);
   /** An asset's bytes from the core: the backgrounds' pictures (07 §7.1). */
   const assetOf = useCallback((sha: string) => core.asset(sha), [core]);
   const host = useRef<HTMLDivElement>(null);
@@ -4469,10 +4483,18 @@ export function WorkspaceScreen(props: {
         }
       : null;
 
+  /** Of what would go to the trash one is another's board: it is said, and nothing goes. */
+  const keptByOwner = (going: readonly { id: string; kind: NodeKind; name: string }[]) => {
+    const theirs = going.find(isAnothers);
+    if (theirs) toast('role.anothersBoard', { name: theirs.name });
+    return theirs !== undefined;
+  };
+
   /**
    * Asks before a removal that takes more than one sees (06 §12.3): «Удалить
    * везде» of a node placed elsewhere too, or a network that goes to the
-   * trash with what is inside. True — the dialog will remove them.
+   * trash with what is inside. True — the dialog will remove them, or they
+   * stay: another's board is its owner's to throw away (05 §16 rule 4).
    */
   askDeleteRef.current = (ids, everywhere) => {
     const now = graph.current;
@@ -4481,6 +4503,7 @@ export function WorkspaceScreen(props: {
     // To the trash: all with «везде», else those placed only here.
     const going = nodes.filter((n) => everywhere || n.places <= 1);
     const placed = everywhere ? nodes.filter((n) => n.places > 1) : [];
+    if (keptByOwner(going)) return true;
     if (placed.length === 0 && !going.some((n) => hasCanvas(n.kind))) return false;
     void (async () => {
       await sync.current?.settled();
@@ -4555,6 +4578,7 @@ export function WorkspaceScreen(props: {
     await sync.current?.settled();
     const d = await core.node(id);
     const going = everywhere || d.places.length <= 1;
+    if (going && keptByOwner([d])) return;
     const placed = everywhere && d.places.length > 1;
     const preview = going ? await core.trashPreview([id]) : { trashed: [], staying: [], wires: 0 };
     const nested = preview.trashed.length > 1 || preview.staying.length > 0;
@@ -4912,11 +4936,16 @@ export function WorkspaceScreen(props: {
         ]
       : [];
     if (onlyLooks) return [...items, ...links];
-    items.push({
-      label: t(locale, 'ctx.rename'),
-      hint: 'F2',
-      onSelect: () => ed.rename(n.id),
-    });
+    // A board one is no editor of (05 §16 rule 4): its place is the network's,
+    // its name and looks are not.
+    const looked = isFixed(n);
+    if (!looked) {
+      items.push({
+        label: t(locale, 'ctx.rename'),
+        hint: 'F2',
+        onSelect: () => ed.rename(n.id),
+      });
+    }
     // A task's and a project's own entries (ADR-0010).
     if (isTask(n.kind)) {
       items.push(
@@ -4966,7 +4995,7 @@ export function WorkspaceScreen(props: {
       title: t(locale, `flag.${f}.what` as MessageKey),
       onSelect: () => ed.switchFlag(f, ed.flagTargets(n.id)),
     });
-    items.push(flag('key', 'R', true), flag('template', 'E'));
+    if (!looked) items.push(flag('key', 'R', true), flag('template', 'E'));
     // Moves of 06 §12.1 and the wrap of §13.3, on the selection.
     items.push(
       {
@@ -4980,22 +5009,27 @@ export function WorkspaceScreen(props: {
       // Beside the node the menu is for, not on it.
       ...pasteItems(() => ({ x: n.x + 160, y: n.y })),
       { label: t(locale, 'ctx.wrap'), hint: 'Shift+C', onSelect: () => ed.act('wrap') },
-      // The palette at the menu's corner, for what the flags would take (06 §8).
-      {
-        label: t(locale, 'ctx.icon'),
-        hint: 'Z',
-        onSelect: () => {
-          setIconPick({ ids: ed.flagTargets(n.id), x: ctx?.x ?? 0, y: ctx?.y ?? 0 });
-          void iconPresets().then(setPresets, failed);
-          void core.ownIcons().then(setOwnIcons, failed);
-        },
-      },
-      {
-        label: t(locale, 'ctx.color'),
-        hint: 'C',
-        onSelect: () => setColorPick({ ids: ed.flagTargets(n.id), x: ctx?.x ?? 0, y: ctx?.y ?? 0 }),
-      },
     );
+    if (!looked) {
+      items.push(
+        // The palette at the menu's corner, for what the flags would take (06 §8).
+        {
+          label: t(locale, 'ctx.icon'),
+          hint: 'Z',
+          onSelect: () => {
+            setIconPick({ ids: ed.flagTargets(n.id), x: ctx?.x ?? 0, y: ctx?.y ?? 0 });
+            void iconPresets().then(setPresets, failed);
+            void core.ownIcons().then(setOwnIcons, failed);
+          },
+        },
+        {
+          label: t(locale, 'ctx.color'),
+          hint: 'C',
+          onSelect: () =>
+            setColorPick({ ids: ed.flagTargets(n.id), x: ctx?.x ?? 0, y: ctx?.y ?? 0 }),
+        },
+      );
+    }
     // Two nodes chosen and more: the palette's lines of 06 §9.1, by this node.
     if (ed.selected.length > 1) {
       const line = (action: 'alignRow' | 'alignColumn' | 'distributeX' | 'distributeY') => ({
@@ -5017,12 +5051,14 @@ export function WorkspaceScreen(props: {
       separated: true,
       onSelect: () => ed.deleteSelected(),
     });
-    items.push({
-      label: t(locale, 'ctx.deleteEverywhere'),
-      hint: 'Shift+Del',
-      separated: true,
-      onSelect: () => ed.deleteSelected(true),
-    });
+    if (!isAnothers(n)) {
+      items.push({
+        label: t(locale, 'ctx.deleteEverywhere'),
+        hint: 'Shift+Del',
+        separated: true,
+        onSelect: () => ed.deleteSelected(true),
+      });
+    }
     return items;
   };
 
@@ -5600,11 +5636,15 @@ export function WorkspaceScreen(props: {
             focusCanvas();
             void goNode(id, false);
           }}
-          onShow={(ends) => {
-            setExternal(null);
-            focusCanvas();
-            showHere(external.id, ends);
-          }}
+          onShow={
+            onlyLooks
+              ? undefined
+              : (ends) => {
+                  setExternal(null);
+                  focusCanvas();
+                  showHere(external.id, ends);
+                }
+          }
           onClose={() => {
             setExternal(null);
             focusCanvas();
@@ -5766,6 +5806,7 @@ export function WorkspaceScreen(props: {
             return true;
           }}
           onRevert={revertChangeset}
+          writers={writers}
           onClose={() => {
             setJournal(false);
             focusCanvas();

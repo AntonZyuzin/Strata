@@ -562,6 +562,33 @@ fn a_board_is_written_by_the_role_on_it() {
 }
 
 #[test]
+fn in_the_trash_is_what_one_may_bring_back() {
+    // 05 §16 rule 9: an editor of the space — what has no owner, the owner of
+    // a board — the board, one who only looks — nothing of others'.
+    let mut s = Space::new();
+    let root = s.w.root();
+    let note = s.make("ann", &root, NodeKind::Note, "Заметка");
+    let board = s.make("ann", &root, NodeKind::Board, "План");
+    s.share(&board, "bob", Some(Role::Editor));
+    s.share(&board, "eve", Some(Role::Editor));
+    s.apply("ann", Op::Trash { ids: vec![note] })
+        .expect("in the trash");
+    s.apply("ann", Op::Trash { ids: vec![board] })
+        .expect("in the trash");
+    for (who, theirs) in [
+        ("ann", &["Заметка", "План"][..]),
+        ("bob", &["Заметка"]),
+        ("eve", &[]),
+    ] {
+        let trash = s.ask(who, &json!({"call": "trash"}));
+        let items = trash["items"].as_array().expect("a list");
+        let mut names: Vec<_> = items.iter().filter_map(|i| i["name"].as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, theirs, "{who}");
+    }
+}
+
+#[test]
 fn an_undo_is_checked_as_the_step_was() {
     // 11 §5: the right went, the step of undo is no way around it.
     let mut s = Space::new();

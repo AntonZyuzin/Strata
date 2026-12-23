@@ -141,6 +141,13 @@ impl<S: Store> Workspace<S> {
         })
     }
 
+    /// `n` is the person's to bring back from the trash (05 §16 rules 4, 9).
+    pub(super) fn brings_back(&self, n: NodeId) -> bool {
+        self.live
+            .sight()
+            .is_none_or(|s| self.may(s, n, Role::Owner))
+    }
+
     /// From the root to network `n`, both included, `[id, name]`; for one who
     /// does not see a network on the way — from below it.
     pub(super) fn way(&self, n: NodeId) -> Vec<(String, String)> {

@@ -11,7 +11,7 @@ use super::{
     Workspace,
 };
 use crate::ops::Op;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// One window of one person: its steps of undo and redo. The server keeps
@@ -70,7 +70,14 @@ pub(super) struct Live {
 struct Hands {
     /// Since it was made: nobody wrote in it before that is not named here.
     whole: bool,
+    /// The step that made it is not work in it: who took no part since is
+    /// not here, its maker too.
     whose: BTreeSet<String>,
+}
+
+/// A node made: its kind written where there was none.
+fn makes(w: &KeyWrite) -> bool {
+    w.map == "kind" && w.before.is_none() && w.after.is_some()
 }
 
 impl Live {
@@ -103,16 +110,24 @@ impl Live {
         }
     }
 
-    /// The nodes whose fields `cs` writes have its author's hand in them.
+    /// The nodes whose fields `cs` writes have its author's hand in them,
+    /// but for those it makes.
     fn had_a_hand(&mut self, cs: &Changeset) {
-        for w in cs.writes.iter().filter(|_| own_work(cs)) {
+        if !own_work(cs) {
+            return;
+        }
+        let made: HashSet<&str> = cs
+            .writes
+            .iter()
+            .filter(|w| makes(w))
+            .map(|w| w.key.as_str())
+            .collect();
+        for w in &cs.writes {
             if let [node] = ids_of(w, &|_, _| Vec::new()).as_slice() {
-                self.wrote_in(node);
-                if w.map == "kind"
-                    && w.before.is_none()
-                    && let Some(hands) = self.hands.get_mut(node)
-                {
-                    hands.whole = true;
+                if made.contains(node.as_str()) {
+                    self.hands.entry(node.clone()).or_default().whole = true;
+                } else {
+                    self.wrote_in(node);
                 }
             }
         }
@@ -221,14 +236,15 @@ impl<S: Store> Workspace<S> {
     }
 
     /// A step that made a node is not taken back once someone else has worked
-    /// in it (ADR-0018 п. 4): their drawing, text, field or comment would go
-    /// with it past the trash, and only whoever undid it could bring it back.
+    /// in it since (05 §16 rule 11): their drawing, text, field or comment
+    /// would go with it past the trash, and only whoever undid it could bring
+    /// it back. To the owner, who takes back another's step, its maker is
+    /// someone else as well.
     pub(super) fn unmakes_only_ones_own(&mut self, cs: &Changeset) -> Result<()> {
         let Some(me) = self.live.author() else {
             return Ok(());
         };
-        let made = |w: &&KeyWrite| w.map == "kind" && w.before.is_none() && w.after.is_some();
-        for w in cs.writes.iter().filter(made) {
+        for w in cs.writes.iter().filter(|w| makes(w)) {
             if self.has_anothers_work(&w.key, &me, cs)? {
                 return Err(CoreError::Depends(String::from("in this workspace")));
             }

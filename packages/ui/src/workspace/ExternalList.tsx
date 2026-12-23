@@ -45,8 +45,11 @@ export function ExternalList(props: {
   flipX: number;
   bounds?: DOMRect | undefined;
   onGo: (id: string) => void;
-  /** «Показать здесь»: appearances of these other ends beside the node. */
-  onShow: (ends: readonly ExternalWire[]) => void;
+  /**
+   * «Показать здесь»: appearances of these other ends beside the node; none
+   * for one who only looks at the workspace (05 §16).
+   */
+  onShow?: ((ends: readonly ExternalWire[]) => void) | undefined;
   onClose: () => void;
 }) {
   const { locale, wires } = props;
@@ -94,12 +97,12 @@ export function ExternalList(props: {
   const placeable = (w: ExternalWire) => !props.cycle.has(w.id);
   const show = (i: number) => {
     const w = rows[i];
-    if (w && placeable(w)) props.onShow([w]);
+    if (w && placeable(w)) props.onShow?.([w]);
   };
   const all = showable(rows, props.cycle);
   const showAll = () => {
     if (all.length > ASK_PAST && !asking) setAsking(true);
-    else props.onShow(all);
+    else props.onShow?.(all);
   };
   const label = t(locale, 'ext.label', { name: props.name });
   return (
@@ -177,27 +180,29 @@ export function ExternalList(props: {
                 <span className="tab-menu-detail ext-origin" title={origin}>
                   {origin}
                 </span>
-                <button
-                  type="button"
-                  className="ext-show"
-                  tabIndex={-1}
-                  disabled={!placeable(w)}
-                  aria-label={t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name })}
-                  title={t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name })}
-                  onPointerDown={(e) => {
-                    // The row's own press goes there; this one shows it here.
-                    e.stopPropagation();
-                    e.preventDefault();
-                    show(i);
-                  }}
-                >
-                  <Glyph name="shortcut" />
-                </button>
+                {props.onShow ? (
+                  <button
+                    type="button"
+                    className="ext-show"
+                    tabIndex={-1}
+                    disabled={!placeable(w)}
+                    aria-label={t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name })}
+                    title={t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name })}
+                    onPointerDown={(e) => {
+                      // The row's own press goes there; this one shows it here.
+                      e.stopPropagation();
+                      e.preventDefault();
+                      show(i);
+                    }}
+                  >
+                    <Glyph name="shortcut" />
+                  </button>
+                ) : null}
               </div>
             );
           })}
         </div>
-        {all.length > 1 ? (
+        {all.length > 1 && props.onShow ? (
           <div className="ext-footer">
             {asking ? (
               <>

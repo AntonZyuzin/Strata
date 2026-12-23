@@ -179,6 +179,7 @@ export const serverRu = {
   'role.onlyLook': 'Только просмотр',
   'role.onlyComment': 'Просмотр и комментарии',
   'role.viewOnlyToast': 'Вы здесь зритель: изменить нельзя',
+  'role.anothersBoard': '«{name}»: в корзину доску убирает хозяин',
 
   // «Поделиться»
   'share.open': 'Поделиться',
@@ -601,6 +602,7 @@ export const serverEn: Texts = {
   'role.onlyLook': 'View only',
   'role.onlyComment': 'View and comment',
   'role.viewOnlyToast': 'You are a viewer here: nothing can be changed',
+  'role.anothersBoard': '“{name}”: only its owner puts a board in the trash',
 
   'share.open': 'Share',
   'share.title': 'Share: {name}',

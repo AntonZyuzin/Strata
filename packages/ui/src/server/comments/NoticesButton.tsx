@@ -28,7 +28,8 @@ export function NoticesButton(props: {
     const list = await home.api.notices();
     setRows(list);
     if (list.some((n) => n.text.includes('<@'))) {
-      setNames(new Map((await home.api.people()).map((p) => [p.id, p.name])));
+      const all = await home.api.everybody();
+      setNames(new Map([...all].map(([id, p]) => [id, p.name])));
     }
   }, [home]);
   useEffect(() => {

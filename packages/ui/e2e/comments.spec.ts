@@ -1,6 +1,6 @@
 import type { Browser, Page } from '@playwright/test';
 import { expect } from './fixtures';
-import { box, LAYOUTS, overflowing, tabKey } from './helpers';
+import { box, contrastOf, LAYOUTS, overflowing, tabKey } from './helpers';
 import {
   boardShown,
   browserOf,
@@ -441,6 +441,31 @@ test('from the keys: the mode, a thread in the middle, the way back', async ({
   await expect(a.locator('.cmt-side')).toBeVisible();
   await a.keyboard.press('KeyH');
   await expect(a.locator('.cmt-side')).toHaveCount(0);
+});
+
+test('«Комментарии» pressed is read with the pointer still on it, and away', async ({
+  browser,
+  server,
+}) => {
+  const { ann, space, board } = await scene(browser, server, 'commenter');
+  const a = ann.page;
+  const mode = a.getByRole('button', { name: 'Комментарии', exact: true });
+  const read = async (where: string) => {
+    await mode.click();
+    await expect(mode).toHaveAttribute('aria-pressed', 'true');
+    for (const over of [true, false]) {
+      if (!over) await a.mouse.move(2, 2);
+      const when = `${where}, the pointer ${over ? 'on it' : 'away'}`;
+      expect(await mode.evaluate((e) => e.matches(':hover')), when).toBe(over);
+      expect(await contrastOf(mode), when).toBeGreaterThanOrEqual(4.5);
+    }
+  };
+  await read('a board on its own');
+  await a.goto(`${server.url}/w/${space}`);
+  await a.locator(`[data-layer="${board}"] .layer-name`).click();
+  await a.keyboard.press('Enter');
+  await expect(a.locator('.window-title .cmt-button')).toBeVisible();
+  await read('a window over the canvas');
 });
 
 // The same frames in both languages, nothing cut, all of it on the smallest

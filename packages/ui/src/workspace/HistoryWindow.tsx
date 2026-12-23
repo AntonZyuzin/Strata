@@ -1,4 +1,4 @@
-import type { Journal, JournalEntry } from '@strata/backend';
+import type { Fellow, Journal, JournalEntry } from '@strata/backend';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { useEffect, useId, useRef, useState } from 'react';
 import { refusedText } from '../errors';
@@ -17,9 +17,16 @@ export function whenText(ms: number, date: DateFormat, clock: Clock, now = Date.
 }
 
 /** Who made a changeset (05 §11): you, an import, the core, an agent by its client. */
-export function whoText(locale: Locale, e: JournalEntry): string {
+export function whoText(
+  locale: Locale,
+  e: JournalEntry,
+  /** On a server: one's own account, and everyone's names once they have come. */
+  there?: { me: string | null; people: ReadonlyMap<string, Fellow> | null },
+): string {
   switch (e.origin.type) {
     case 'user':
+      if (there && !e.author) return '—';
+      if (there && e.author !== there.me) return there.people?.get(e.author ?? '')?.name ?? '';
       return t(locale, 'history.you');
     case 'import':
       return t(locale, 'history.import');
@@ -41,6 +48,15 @@ export function whatText(locale: Locale, e: JournalEntry): string {
 }
 
 /** The result of «Откатить», worded under the list. */
+/** Whose the changes are where many write: a workspace of a server (ADR-0018). */
+export interface Writers {
+  /** One's own account. */
+  me: string | null;
+  people: () => Promise<ReadonlyMap<string, Fellow>>;
+  /** Why a changeset is not one's to revert (11 §5); null — it is. */
+  whyNot: (e: JournalEntry) => MessageKey | null;
+}
+
 export type RevertResult = { skipped: number; nothing: boolean } | { refused: 'depends' } | null;
 
 /**
@@ -49,7 +65,8 @@ export type RevertResult = { skipped: number; nothing: boolean } | { refused: 'd
  * what; a changeset taken back is grey, and its time's tooltip says when.
  * «Показать» goes to the changeset's first live node; «Откатить» takes it
  * back as a new step of undo, the result on the line under the list; a
- * changeset that cannot be reverted says why in the button's tooltip.
+ * changeset that cannot be reverted says why in the button's tooltip. On a
+ * server the row has the name of whoever made it.
  * `↑` `↓` choose, `Enter` — «Показать», `Esc` closes.
  */
 export function HistoryWindow(props: {
@@ -64,6 +81,7 @@ export function HistoryWindow(props: {
   onShow: (id: string) => Promise<boolean>;
   /** «Откатить»: done, or refused because later changes stand on it. */
   onRevert: (id: string) => Promise<RevertResult>;
+  writers?: Writers | undefined;
   onClose: () => void;
 }) {
   const { locale } = props;
@@ -77,7 +95,19 @@ export function HistoryWindow(props: {
   const list = useRef<HTMLDivElement>(null);
   /** The rows' ids: the list names the chosen one to a screen reader (WAI-ARIA listbox). */
   const ids = useId();
-  const { load } = props;
+  const { load, writers } = props;
+  const [people, setPeople] = useState<ReadonlyMap<string, Fellow> | null>(null);
+  const there = writers && { me: writers.me, people };
+  useEffect(() => {
+    let live = true;
+    writers?.people().then(
+      (all) => live && setPeople(all),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [writers]);
 
   useEffect(() => {
     let live = true;
@@ -117,7 +147,7 @@ export function HistoryWindow(props: {
     if (!(await props.onShow(e.id))) setLine(t(locale, 'history.noNodes'));
   };
   const revert = async () => {
-    if (!chosen || chosen.fixed || busy) return;
+    if (!chosen || why || busy) return;
     const keep = chosen.id;
     setBusy(true);
     try {
@@ -162,12 +192,15 @@ export function HistoryWindow(props: {
     }
   };
   const title = t(locale, 'history.title');
-  const why = chosen?.fixed ? t(locale, `history.fixed.${chosen.fixed}` as MessageKey) : null;
+  const reason =
+    (chosen && writers?.whyNot(chosen)) ??
+    (chosen?.fixed ? (`history.fixed.${chosen.fixed}` as MessageKey) : null);
+  const why = reason && t(locale, reason);
   return (
     <div className="dialog-backdrop">
       <section
         ref={box}
-        className="window history-window"
+        className={writers ? 'window history-window is-shared' : 'window history-window'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="history-title"
@@ -213,6 +246,15 @@ export function HistoryWindow(props: {
           >
             {all.map((e, i) => {
               const what = whatText(locale, e);
+              const who = whoText(locale, e, there);
+              // Two may have one name: the login is theirs alone.
+              const fellow = e.author === writers?.me ? undefined : people?.get(e.author ?? '');
+              const whose =
+                who === '—'
+                  ? t(locale, 'history.before')
+                  : fellow
+                    ? `${fellow.name} · ${fellow.login}`
+                    : who;
               const when = whenText(e.ts, props.date, props.clock, props.now);
               const back = e.revertedBy
                 ? t(locale, 'history.revertedAt', {
@@ -242,8 +284,8 @@ export function HistoryWindow(props: {
                   <span className="history-when" title={back ? `${when} · ${back}` : when}>
                     {when}
                   </span>
-                  <span className="history-who" title={whoText(locale, e)}>
-                    {whoText(locale, e)}
+                  <span className="history-who" title={whose}>
+                    {who}
                   </span>
                   <span className="history-what" title={what}>
                     {what}

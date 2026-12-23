@@ -350,6 +350,12 @@ export class ServerApi {
     return (await this.ask<{ people: Fellow[] }>('GET', '/people')).people;
   }
 
+  /** Everyone by account, those switched off too: whose a change or a comment is. */
+  async everybody(): Promise<ReadonlyMap<string, Fellow>> {
+    const r = await this.ask<{ people: Fellow[]; gone: Fellow[] }>('GET', '/people');
+    return new Map([...r.people, ...r.gone].map((p) => [p.id, p]));
+  }
+
   /** What one is told of: named in a comment, answered (06 §20.5); the latest first. */
   async notices(): Promise<Notice[]> {
     return (await this.ask<{ notices: Notice[] }>('GET', '/me/notices')).notices;

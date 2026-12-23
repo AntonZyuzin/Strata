@@ -693,24 +693,24 @@
     },
     "canvas.map": {
       "ru": [
-        "звёздная карта",
-        "карта звёзд",
         "3d карта",
-        "космос",
-        "галактика",
-        "созвездие",
-        "звёзды",
+        "в объёме",
+        "трёхмерный вид",
+        "посмотреть в 3д",
+        "шкафы и полки",
+        "полки",
+        "всё пространство сверху",
         "обзорная карта"
       ],
       "en": [
-        "star map",
         "3d map",
-        "galaxy view",
-        "constellation",
+        "in three dimensions",
+        "see it in 3d",
+        "shelves",
+        "bookcases",
         "space view",
-        "star chart",
-        "cosmos",
-        "universe view"
+        "whole space in 3d",
+        "three d"
       ]
     },
     "canvas.minimap": {
@@ -1057,74 +1057,39 @@
         "tips and tricks"
       ]
     },
-    "map.card": {
-      "ru": [
-        "что это",
-        "информация о звезде",
-        "подробнее о звезде",
-        "открыть инфо",
-        "описание звезды",
-        "панель звезды",
-        "свойства звезды",
-        "открыть карточку",
-        "расскажи про звезду"
-      ],
-      "en": [
-        "what is this",
-        "star info",
-        "show details",
-        "open details",
-        "about this star",
-        "star panel",
-        "more info",
-        "star properties",
-        "tell me about it"
-      ]
-    },
     "map.create": {
       "ru": [
-        "создать ноду на карте",
-        "добавить звезду",
-        "новая звезда",
-        "разместить на карте",
-        "добавить точку",
+        "добавить на полку",
         "новая нода",
-        "поставить звезду",
-        "создать объект"
+        "поставить на полку",
+        "создать здесь",
+        "создать объект",
+        "положить в папку"
       ],
       "en": [
-        "add node on map",
-        "new star",
-        "create star",
-        "place on map",
-        "add point",
-        "drop node on map",
+        "add to the shelf",
         "new node here",
-        "add object"
+        "put on the shelf",
+        "create here",
+        "add object",
+        "drop into the folder"
       ]
     },
     "map.delete": {
       "ru": [
         "убрать отсюда",
-        "стереть с карты",
+        "убрать с полки",
         "не нужно здесь",
-        "удалить точку",
-        "забрать звезду",
-        "снять с карты",
-        "подери звезду",
-        "очистить место",
-        "лишняя звезда"
+        "снять с полки",
+        "лишняя нода",
+        "забрать с полки"
       ],
       "en": [
         "remove from here",
-        "take off map",
+        "take off the shelf",
         "delete here",
-        "get rid of star",
-        "unpin star",
         "clear this spot",
-        "remove marker",
-        "drop star",
-        "dont need this"
+        "dont need this here"
       ]
     },
     "map.deleteEverywhere": {
@@ -1134,8 +1099,6 @@
         "удалить везде",
         "убрать совсем",
         "удалить навсегда",
-        "всё удалить",
-        "зачистить",
         "удалить без следа",
         "больше не нужно"
       ],
@@ -1146,19 +1109,15 @@
         "delete all copies",
         "get rid completely",
         "delete for good",
-        "remove entirely",
-        "wipe it out",
-        "nuke the star"
+        "remove entirely"
       ]
     },
     "map.flag.key": {
       "ru": [
         "отметить важную",
-        "главная звезда",
         "пометить ключевую",
         "поставить флаг",
         "самое важное",
-        "ключевая точка",
         "сделать важной",
         "выделить важную",
         "флаг важности"
@@ -1168,11 +1127,9 @@
         "flag key",
         "key marker",
         "mark as key",
-        "important star",
         "set key flag",
         "mark critical",
-        "flag as important",
-        "star the key one"
+        "flag as important"
       ]
     },
     "map.flag.template": {
@@ -1180,300 +1137,103 @@
         "пометить как шаблон",
         "это образец",
         "сделать шаблоном",
-        "поставить шаблонный флаг",
         "готовый пример",
         "использовать как шаблон",
-        "метка шаблона",
-        "повторить в других",
-        "шаблонная звезда"
+        "метка шаблона"
       ],
       "en": [
         "mark as template",
         "template flag",
         "make template",
         "use as template",
-        "sample marker",
         "template marker",
         "save as template",
-        "mark sample",
         "flag as example"
       ]
     },
     "map.frame": {
       "ru": [
         "показать выбранную",
-        "летим к звезде",
-        "найти звезду",
+        "подлететь ближе",
         "сфокусировать",
         "приблизить к выбранной",
         "где я",
-        "показать объект",
-        "принеси звезду",
-        "центрировать"
+        "центрировать",
+        "рассмотреть"
       ],
       "en": [
         "go to selected",
-        "center on star",
         "focus selection",
-        "jump to star",
-        "show me that star",
         "zoom to selection",
-        "find star",
+        "fly closer",
         "take me there",
-        "center it"
+        "center it",
+        "look closer"
       ]
     },
     "map.into": {
       "ru": [
-        "войти в скопление",
-        "приблизить к группе",
+        "войти в папку",
         "залететь внутрь",
-        "ну покажи подробнее",
-        "приблизиться",
-        "вглубь карты",
-        "открыть группу",
-        "зум внутрь",
+        "к первой на полке",
+        "вглубь",
+        "открыть полки",
         "детальнее"
       ],
       "en": [
-        "zoom into cluster",
         "go deeper",
-        "dive in",
-        "closer look",
-        "enter group",
-        "open cluster",
-        "get closer",
-        "zoom in group",
+        "dive into the folder",
+        "first on the shelf",
+        "inside the folder",
         "show more detail"
       ]
     },
     "map.open": {
       "ru": [
-        "войти в звезду",
-        "открыть звезду",
-        "залететь в звезду",
+        "открыть ноду",
         "перейти внутрь",
-        "открыть систему",
         "зайти внутрь",
         "войти внутрь",
-        "открыть карту"
+        "открыть холст папки"
       ],
-      "en": [
-        "open star",
-        "enter star",
-        "go inside",
-        "zoom into star",
-        "enter system",
-        "open system",
-        "dive in",
-        "open node map"
-      ]
+      "en": ["go inside", "open node", "open its canvas", "open its window", "enter it"]
     },
     "map.overview": {
       "ru": [
         "показать всё",
-        "вся карта целиком",
+        "весь зал",
         "обзор целиком",
         "вписать всё",
-        "размер по окну",
-        "весь космос",
-        "показать все звёзды",
         "отдалить полностью",
-        "целиком"
+        "целиком",
+        "домой в 3д"
       ],
       "en": [
         "show everything",
-        "whole map",
         "fit all",
         "zoom out all",
         "see it all",
         "full view",
         "entire space",
-        "show all stars",
         "zoom way out"
-      ]
-    },
-    "map.pin": {
-      "ru": [
-        "приколоть",
-        "не потеряй это",
-        "запомнить место",
-        "оставить метку",
-        "прикрепить звезду",
-        "метка на карте",
-        "зафиксировать",
-        "пусть не уезжает",
-        "поставить закладку"
-      ],
-      "en": [
-        "stick a pin",
-        "keep it marked",
-        "mark location",
-        "save spot",
-        "keep it visible",
-        "attach marker",
-        "dont lose it",
-        "bookmark spot",
-        "hold it here"
-      ]
-    },
-    "map.quality.auto": {
-      "ru": [
-        "качество само",
-        "авто качество",
-        "подобрать качество",
-        "само подстроится",
-        "оптимальное качество",
-        "авто настройки",
-        "качество по умолчанию",
-        "не парься качество",
-        "само решит"
-      ],
-      "en": [
-        "auto quality",
-        "automatic quality",
-        "pick quality",
-        "default quality",
-        "auto settings",
-        "let it decide",
-        "smart quality",
-        "best quality auto",
-        "quality on auto"
-      ]
-    },
-    "map.quality.economy": {
-      "ru": [
-        "чтобы не тормозило",
-        "побольше скорости",
-        "слабое качество",
-        "минимум нагрузки",
-        "ленивый режим",
-        "бюджетный режим",
-        "сэкономить ресурсы",
-        "максимальная скорость"
-      ],
-      "en": [
-        "low quality",
-        "save resources",
-        "performance mode",
-        "less detail",
-        "fast mode",
-        "budget mode",
-        "light rendering",
-        "reduce load"
-      ]
-    },
-    "map.quality.high": {
-      "ru": [
-        "качество повыше",
-        "красивее картинка",
-        "максимум качества",
-        "четче",
-        "высокое качество",
-        "сделай красивее",
-        "улучшить графику",
-        "лучше отрисовка",
-        "побольше detail"
-      ],
-      "en": [
-        "high quality",
-        "better graphics",
-        "max quality",
-        "make it prettier",
-        "sharper map",
-        "ultra quality",
-        "improve visuals",
-        "crisp rendering",
-        "more detail"
-      ]
-    },
-    "map.quality.medium": {
-      "ru": [
-        "средняя картинка",
-        "нормальное качество",
-        "обычный режим",
-        "средняя детализация",
-        "не самое плохое качество",
-        "средний рендер",
-        "средние настройки",
-        "средний уровень"
-      ],
-      "en": [
-        "medium quality",
-        "normal quality",
-        "average detail",
-        "decent quality",
-        "mid quality",
-        "standard rendering",
-        "middle setting",
-        "not the worst quality"
-      ]
-    },
-    "map.quality.off": {
-      "ru": [
-        "скрыть карту",
-        "убрать звёзды",
-        "отключить карту",
-        "не показывать карту",
-        "без звёзд",
-        "убрать звёздочки",
-        "пустое небо",
-        "спрятать фон"
-      ],
-      "en": [
-        "hide star map",
-        "turn off stars",
-        "disable map",
-        "no starfield",
-        "hide the sky",
-        "remove background map",
-        "switch map off",
-        "no stars please"
-      ]
-    },
-    "map.relayout": {
-      "ru": [
-        "разложить звёзды",
-        "перестроить карту",
-        "собрать карту заново",
-        "звёзды криво",
-        "обновить карту",
-        "перерасположить узлы",
-        "пересобрать созвездия",
-        "сделай карту ровно"
-      ],
-      "en": [
-        "rebuild star map",
-        "rearrange stars",
-        "stars are messy",
-        "refresh map layout",
-        "regenerate map",
-        "reposition nodes",
-        "lay out map again",
-        "fix star positions"
       ]
     },
     "map.up": {
       "ru": [
         "на уровень выше",
-        "выйти из группы",
+        "выйти из папки",
         "вернуться наверх",
-        "отступ на шаг",
         "родительский уровень",
-        "разархивировать",
-        "отдалить от скопления",
-        "шаг назад по карте",
-        "назад из внутрь"
+        "шаг назад",
+        "к шкафу"
       ],
       "en": [
         "go up a level",
         "back out",
         "one level up",
-        "exit group",
         "parent level",
-        "zoom out of group",
         "go back out",
-        "leave cluster",
+        "leave the folder",
         "step back"
       ]
     },

@@ -1,5 +1,4 @@
-import { KIND, STATE, type StarMapExtract, subtreeSizes } from './extract';
-import type { MergedExtract } from './graph-extract';
+import { type Bodies, KIND, STATE, subtreeSizes } from './extract';
 
 /**
  * The 3D extract of a real workspace (08 §8.3, §10): every live node from
@@ -17,9 +16,9 @@ export interface SpaceItem {
   status?: string | undefined;
   /** Its flags' bits, `FLAG` (05 §7): key, «Приостановлено» (its status, ADR-0014), template. */
   flags?: number | undefined;
-  /** A near or past deadline (07 §4.6): the star's yellow or red (08 §4.3). */
+  /** A near or past deadline (07 §4.6): its yellow or red (08 §4.3). */
   due?: 'soon' | 'today' | 'overdue' | undefined;
-  /** The networks it also appears in, its primary aside (05 §5): its reflections (08 §2.3). */
+  /** The networks it also appears in, its primary aside (05 §5, 08 §2.3). */
   appears?: readonly string[] | undefined;
 }
 
@@ -29,14 +28,14 @@ export interface SpaceWire {
 }
 
 export interface SpaceExtract {
-  x: StarMapExtract;
+  x: Bodies;
   /** The node of each body. */
   ids: string[];
   /** The body of each node. */
   body: Map<string, number>;
 }
 
-/** Final statuses (05 §6.1): the star is drawn closed. */
+/** Final statuses (05 §6.1): it is drawn closed. */
 const FINAL = new Set(['done', 'cancelled']);
 
 export function spaceExtract(
@@ -90,8 +89,7 @@ export function spaceExtract(
     const to = body.get(w.to);
     if (from !== undefined && to !== undefined && from !== to) pairs.push(from, to);
   }
-  // A reflection in each network of an appearance that is on the map, the
-  // primary's aside (08 §2.3).
+  // An appearance in each network that is in the space, the primary's aside (08 §2.3).
   const appear: number[] = [];
   ids.forEach((id, b) => {
     for (const net of known.get(id)?.appears ?? []) {
@@ -112,23 +110,5 @@ export function spaceExtract(
     },
     ids,
     body,
-  };
-}
-
-/**
- * What the camera bridge needs (08 §7): the bodies of the network on the
- * canvas, in the order of `members` (its nodes' ids), and its own body.
- */
-export function bridgeExtract(
-  space: SpaceExtract,
-  network: string,
-  members: readonly string[],
-): MergedExtract {
-  const shown = members.filter((id) => space.body.has(id));
-  return {
-    x: space.x,
-    members: Int32Array.from(shown, (id) => space.body.get(id) ?? 0),
-    ids: shown,
-    network: space.body.get(network) ?? 0,
   };
 }

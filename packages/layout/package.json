@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./worker": "./src/worker.ts",
     "./net-worker": "./src/net-worker.ts"
   },
   "scripts": {

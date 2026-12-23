@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FLAG, KIND, STATE, type StarMapExtract } from './extract';
+import { type Bodies, FLAG, KIND, STATE } from './extract';
 import { clearTilt, cornersOf, placeAt, shelfScene } from './shelfscene';
 import { BOARD, coreOf, FLOOR, PEDESTAL, sideNormal, type Tower } from './shelves';
 
 /** A folder on the roof with `n` notes, the second of them a key one, and a folder of two under it. */
-function space(n: number): StarMapExtract {
+function space(n: number): Bodies {
   const kind = [
     KIND.network,
     KIND.network,
@@ -23,7 +23,7 @@ function space(n: number): StarMapExtract {
     state: new Uint8Array(count).fill(STATE.plain),
     flags: Uint8Array.from(kind, (_, b) => (b === 3 ? FLAG.key : 0)),
     edges: new Uint32Array(0),
-  } as unknown as StarMapExtract;
+  } as unknown as Bodies;
 }
 const scene = (n = 5) => {
   const x = space(n);
@@ -119,7 +119,7 @@ describe('the core', () => {
       state: new Uint8Array(kind.length).fill(STATE.plain),
       flags: new Uint8Array(kind.length),
       edges: new Uint32Array(0),
-    } as unknown as StarMapExtract;
+    } as unknown as Bodies;
     const s = shelfScene({ x, names: kind.map((_, b) => `n${b}`) });
     const i = s.shelves.towers.findIndex((t) => t.top === 0);
     return { s, i, t: s.shelves.towers[i] as Tower };

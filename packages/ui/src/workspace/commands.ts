@@ -1,11 +1,10 @@
 import { type CanvasAction, CHANGING } from '@strata/canvas';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
-import type { Quality } from '@strata/view3d/map';
-import type { MapAction } from '../proto/map3d';
+import type { Action3d } from './space3d/space3d';
 
 /**
  * The commands of the search window (09 §3.5): every action of the canvas
- * and of the star map has one (06 §1 rule 6), and so has every step of the
+ * and of the 3D view has one (06 §1 rule 6), and so has every step of the
  * tab bar. A command is found by its title in both languages and by its
  * aliases (`smartSearch.ts`), shows the title in the UI's language and its
  * key; one that cannot run now shows only where nothing else has the query,
@@ -60,11 +59,8 @@ export interface CommandContext {
   trash: number;
   /** «Очистить корзину…» (06 §12.4): its dialog. */
   emptyTrash(): void;
-  /** A step on the star map (08 §5.2): what its keys do. */
-  mapAct(action: MapAction): void;
-  /** The star map's quality chosen by hand, or `auto` (08 §8.4). */
-  quality: Quality | 'auto';
-  setQuality(q: Quality | 'auto'): void;
+  /** A step in 3D (08 §5.2): what its keys do. */
+  mapAct(action: Action3d): void;
   /** «Клавиши» (06 §17). */
   help(): void;
   /** The path becomes its field (09 §4.3). */
@@ -127,8 +123,8 @@ const canvas = (
   run: (c) => c.act(action),
 });
 
-/** The steps of the star map that change the workspace. */
-const MAP_CHANGING: ReadonlySet<MapAction> = new Set<MapAction>([
+/** The steps of the 3D view that change the workspace. */
+const MAP_CHANGING: ReadonlySet<Action3d> = new Set<Action3d>([
   'create',
   'flag:key',
   'flag:template',
@@ -136,32 +132,22 @@ const MAP_CHANGING: ReadonlySet<MapAction> = new Set<MapAction>([
   'deleteEverywhere',
 ]);
 
-/** A step of the star map (08 §5.2), shown while the map is. */
+/** A step in 3D (08 §5.2), shown while 3D is. */
 const mapped = (
   id: string,
-  action: MapAction,
+  action: Action3d,
   key: string,
   aliases: readonly string[],
   group: CommandGroup = 'node',
 ): Command => ({
   id: `map.${id}`,
   title: `cmd.map.${id}` as MessageKey,
-  aliases: ['карта', 'звезда', 'map', 'star', ...aliases],
+  aliases: ['3d', 'объём', ...aliases],
   group,
   key,
   changes: MAP_CHANGING.has(action),
   why: spatial,
   run: (c) => c.mapAct(action),
-});
-
-/** A preset of the map's quality (08 §8.4): on the canvas too — «off» is turned on here. */
-const preset = (q: Quality | 'auto', aliases: readonly string[]): Command => ({
-  id: `map.quality.${q}`,
-  title: `cmd.map.quality.${q}` as MessageKey,
-  aliases: ['качество', 'карта', 'графика', 'quality', 'map', 'graphics', ...aliases],
-  group: 'nav',
-  why: (c) => (c.quality !== q ? null : 'cmd.why.current'),
-  run: (c) => c.setQuality(q),
 });
 
 export const COMMANDS: readonly Command[] = [
@@ -395,7 +381,14 @@ export const COMMANDS: readonly Command[] = [
     why: (c) => (c.canBack ? null : 'cmd.why.back'),
     run: (c) => c.walk('previous'),
   },
-  canvas('map', 'map', 'M', ['3d', 'звёзды', 'карта', 'star', 'map'], always, 'nav'),
+  canvas(
+    'map',
+    'map',
+    'M',
+    ['3d', 'объём', 'полки', 'шкафы', 'карта', 'shelves', 'bookcases', 'map'],
+    always,
+    'nav',
+  ),
   {
     id: 'nav.importReport',
     title: 'cmd.nav.importReport',
@@ -478,43 +471,20 @@ export const COMMANDS: readonly Command[] = [
   },
   mapped('create', 'create', 'Tab', ['создать', 'нода', 'create', 'node']),
   mapped('open', 'open', 'Enter', ['войти', 'открыть', 'open', 'enter']),
-  mapped('into', 'into', 'I', ['скопление', 'внутрь', 'cluster', 'into'], 'nav'),
+  mapped('into', 'into', 'I', ['папка', 'шкаф', 'внутрь', 'folder', 'bookcase', 'into'], 'nav'),
   mapped('up', 'up', 'U', ['наверх', 'выше', 'up', 'parent'], 'nav'),
   mapped('overview', 'overview', 'H', ['обзор', 'всё', 'overview', 'all'], 'nav'),
-  mapped('frame', 'frame', 'F', ['перелёт', 'лететь', 'fly', 'frame'], 'nav'),
-  mapped('card', 'card', 'Shift+I', ['справка', 'карточка', 'card', 'info']),
-  mapped('pin', 'pin', 'B', ['закрепить', 'булавка', 'pin', 'fix']),
+  mapped('frame', 'frame', 'F', ['перелёт', 'ближе', 'лететь', 'fly', 'closer', 'frame'], 'nav'),
   mapped('flag.key', 'flag:key', 'R', ['флаг', 'ключевая', 'flag', 'key']),
-  mapped('flag.template', 'flag:template', 'E', ['флаг', 'шаблон', 'flag', 'template']),
+  // `E` turns the picture there (☑ Q-08-22).
+  mapped('flag.template', 'flag:template', '', ['флаг', 'шаблон', 'flag', 'template']),
   mapped('delete', 'delete', 'Del', ['убрать', 'удалить', 'remove', 'delete']),
-  {
-    id: 'map.relayout',
-    title: 'cmd.map.relayout',
-    aliases: [
-      'карта',
-      'пересчитать',
-      'раскладка',
-      'звёзды',
-      'map',
-      'relayout',
-      'recompute',
-      'stars',
-    ],
-    group: 'nav',
-    why: spatial,
-    run: (c) => c.mapAct('relayout'),
-  },
   mapped('deleteEverywhere', 'deleteEverywhere', 'Shift+Del', [
     'удалить',
     'везде',
     'delete',
     'trash',
   ]),
-  preset('auto', ['само', 'авто', 'automatic', 'auto']),
-  preset('high', ['высокое', 'bloom', 'high']),
-  preset('medium', ['среднее', 'medium']),
-  preset('economy', ['экономия', 'слабая', 'economy', 'low']),
-  preset('off', ['выключить', 'выкл', 'off', 'disable']),
   ...[0, 1, 2, 3, 4].flatMap((i): Command[] => [
     {
       id: `nav.mark.set.${i + 1}`,

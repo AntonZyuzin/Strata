@@ -20,6 +20,7 @@ import {
   type ShelfScene,
   ShelfView,
   SLOT,
+  type SpaceModel,
   STATE,
   type Step,
   shapeOf,

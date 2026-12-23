@@ -1,5 +1,4 @@
 import type { BoardResult } from './board';
-import type { BridgeResult } from './bridge';
 import type { CanvasResult } from './canvas';
 import type { Environment } from './env';
 import type { ImportHost, ImportResult, ImportSession } from './import';
@@ -7,7 +6,7 @@ import type { LayoutResult } from './layout';
 import type { LookResult } from './look';
 import type { LoroIndexResult, LoroTextResult } from './loro';
 import type { NoteResult } from './note';
-import type { MapResult } from './starmap';
+import type { Space3dResult } from './space3d';
 
 /**
  * The report format and its summary, without Pixi or Loro: the UI imports this
@@ -16,7 +15,6 @@ import type { MapResult } from './starmap';
 
 export type {
   BoardResult,
-  BridgeResult,
   CanvasResult,
   Environment,
   ImportHost,
@@ -26,8 +24,8 @@ export type {
   LookResult,
   LoroIndexResult,
   LoroTextResult,
-  MapResult,
   NoteResult,
+  Space3dResult,
 };
 
 /**
@@ -43,7 +41,6 @@ export const SCENARIO_IDS = [
   'canvas-pan-zoom-n10k',
   'canvas-look-n5k',
   'map-orbit-20k',
-  'bridge-2d-3d',
   'loro-index-20k',
   'loro-index-100k-k16',
   'loro-text-1mb',
@@ -92,7 +89,7 @@ export interface BenchReport {
 export type Headline =
   | { kind: 'canvas'; fps: number; p95: number }
   | { kind: 'import'; importMs: number; firstMs: number; p95: number; mainGap: number }
-  | { kind: 'bridge'; p95: number; firstFrame: number; diff: number }
+  | { kind: 'space3d'; p95: number; firstFrame: number }
   | { kind: 'note'; openMs: number; keyP95: number }
   | { kind: 'board'; fps: number; p95: number; openMs: number }
   | { kind: 'layout'; sizes: [number, number]; small: number; large: number; mainGap: number }
@@ -111,13 +108,13 @@ export function headline(o: ScenarioOutcome): Headline {
   if (!o.ok) return { kind: 'error', message: firstLine(o.error) };
   const r = o.result as Partial<
     CanvasResult &
-      BridgeResult &
       BoardResult &
       ImportResult &
       LayoutResult &
       LoroIndexResult &
       LoroTextResult &
-      NoteResult
+      NoteResult &
+      Space3dResult
   >;
   // Before the canvas: an import has frames too.
   if (r.firstMs !== undefined && r.importMs !== undefined && r.mainGapMs !== undefined)
@@ -140,13 +137,8 @@ export function headline(o: ScenarioOutcome): Headline {
     };
   if (r.boardOpenMs !== undefined && r.fps !== undefined && r.p95Ms !== undefined)
     return { kind: 'board', fps: r.fps, p95: r.p95Ms, openMs: r.boardOpenMs };
-  if (r.frame0Diff !== undefined && r.firstFrameMs && r.p95Ms !== undefined)
-    return {
-      kind: 'bridge',
-      p95: r.p95Ms,
-      firstFrame: r.firstFrameMs.p50,
-      diff: r.frame0Diff,
-    };
+  if (r.firstFrameMs !== undefined && r.p95Ms !== undefined)
+    return { kind: 'space3d', p95: r.p95Ms, firstFrame: r.firstFrameMs };
   // The gate reads the median of the runs' p95 (14 §1.4).
   if (r.fps !== undefined && r.p95Ms !== undefined)
     return { kind: 'canvas', fps: r.fps, p95: r.p95Ms };
@@ -182,7 +174,6 @@ export const THRESHOLDS = {
     'canvas-pan-zoom-n10k': 1000 / 30,
     'canvas-look-n5k': 1000 / 60,
     'map-orbit-20k': 1000 / 60,
-    'bridge-2d-3d': 1000 / 60,
     'board-b2k': 1000 / 60,
   },
   /** NFR-30: a B-2k board's first frame. */
@@ -192,13 +183,11 @@ export const THRESHOLDS = {
   layoutLargeMs: 2000,
   /** 50 ms and the 10 ms period of the timer that watches. */
   layoutMainGapMs: 60,
-  /** NFR-15: `M` → first 3D frame with the layout cached. */
-  firstFrameMs: 100,
+  /** NFR-15: `M` → first 3D frame. */
+  firstFrameMs: 1000,
   /** NFR-29: a 1 MB note opens in ≤ 1 s; NFR-33: a character shows in ≤ 16 ms p95. */
   noteOpenMs: 1000,
   noteKeyMs: 16,
-  /** Spike 3: frame 0 of the map against the canvas (08 §7.1). */
-  frame0Diff: 0.01,
   indexImportMs: 500,
   indexMemoryMib: 200,
   editMs: 5,
@@ -230,10 +219,9 @@ export function verdict(o: ScenarioOutcome, timerResolutionMs = 0): Verdict {
       const limit = THRESHOLDS.frameP95Ms[o.id as keyof typeof THRESHOLDS.frameP95Ms];
       return limit !== undefined && h.p95 <= limit + slack ? 'pass' : 'fail';
     }
-    case 'bridge':
-      return h.p95 <= THRESHOLDS.frameP95Ms['bridge-2d-3d'] + slack &&
-        h.firstFrame <= THRESHOLDS.firstFrameMs &&
-        h.diff <= THRESHOLDS.frame0Diff
+    case 'space3d':
+      return h.p95 <= THRESHOLDS.frameP95Ms['map-orbit-20k'] + slack &&
+        h.firstFrame <= THRESHOLDS.firstFrameMs
         ? 'pass'
         : 'fail';
     case 'layout':

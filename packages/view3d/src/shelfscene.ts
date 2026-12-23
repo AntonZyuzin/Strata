@@ -1,5 +1,5 @@
 import { palette, people } from '@strata/design-tokens';
-import { FLAG, isCluster, KIND, STATE, type StarMapExtract } from './extract';
+import { type Bodies, FLAG, isCluster, KIND, STATE } from './extract';
 import { BOX, type Figures, figures, LOOK, SHAPE_OF, type Shape } from './figures';
 import {
   BOARD,
@@ -19,7 +19,7 @@ import { mix, type Rgb, rgb } from './tone';
 
 /** The space with its nodes' names and own colours. */
 export interface SpaceModel {
-  x: StarMapExtract;
+  x: Bodies;
   names: readonly string[];
   /** A node's own colour: an index into the people palette (07 §2.2), −1 — none. */
   color?: Int8Array;
@@ -137,7 +137,7 @@ class Buf {
 export const GROUND_ID = 16777214;
 
 /** What a body is drawn as; the root is the core. */
-export function shapeOf(x: StarMapExtract, b: number): Shape {
+export function shapeOf(x: Bodies, b: number): Shape {
   return b === 0 ? 'core' : (SHAPE_OF[x.kind[b] ?? KIND.note] ?? 'note');
 }
 
@@ -169,7 +169,8 @@ export function shelfScene(model: SpaceModel): ShelfScene {
     if (!t) continue;
     const roof = (shelves.floor[b] as number) < 0;
     const shape = shapeOf(x, b);
-    scale[b] = b === 0 ? coreOf(t).r : roof ? roofScale(t) : (x.flags[b] ?? 0) & FLAG.here ? HERE : 1;
+    scale[b] =
+      b === 0 ? coreOf(t).r : roof ? roofScale(t) : (x.flags[b] ?? 0) & FLAG.here ? HERE : 1;
     groups[b * 2] = (isCluster(x.kind[b] ?? 1) ? b : Math.max(0, x.primaryNet[b] ?? 0)) + 1;
     groups[b * 2 + 1] = t.top + 1;
     const list = lists.get(shape);

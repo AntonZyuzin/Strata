@@ -634,7 +634,7 @@ const HANDY: Record<'chosen' | 'canvas' | 'map', readonly string[]> = {
     'canvas.duplicate',
   ],
   canvas: ['canvas.create', 'canvas.layout', 'canvas.background', 'nav.history', 'app.settings'],
-  map: ['map.overview', 'map.card', 'map.pin', 'nav.history', 'app.settings'],
+  map: ['map.create', 'map.overview', 'map.up', 'nav.history', 'app.settings'],
 };
 
 const GROUPS = ['node', 'canvas', 'nav', 'app'] as const;

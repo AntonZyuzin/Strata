@@ -1,16 +1,7 @@
 import { type HomeBackend, pageCarrier, type ServerDesk } from '@strata/backend';
 import { type Profile, SCENARIO_IDS, type ScenarioId } from '@strata/bench/report';
 import { detectLocale, type Locale, t } from '@strata/i18n';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BenchWindow } from './BenchWindow';
 import { type BuildInfo, closeAppWindow, loadBuildInfo, openHome, openServers } from './backend';
 import { CreditsWindow } from './CreditsWindow';
@@ -26,11 +17,6 @@ import { Shell } from './Shell';
 import type { ServerPlace } from './server/DeviceServers';
 import { onServer } from './server/page';
 import { ServerGate } from './server/ServerGate';
-
-/** Spike S12's 3D view prototype: its own chunk, the star map's path untouched. */
-const View3dProto = lazy(() =>
-  import('./proto/view3d/View3dProto').then((m) => ({ default: m.View3dProto })),
-);
 
 /** `?bench` opens the benchmark at start; `?bench=quick` is the e2e profile; `?only=` picks scenarios. */
 function benchFromUrl(): Profile | null {
@@ -51,7 +37,6 @@ type Screen =
   | 'workspace'
   | 'about'
   | 'proto'
-  | 'view3d'
   | 'bench'
   | 'fonts'
   | 'engraving'
@@ -65,7 +50,6 @@ type Screen =
 function screenFromUrl(): Screen {
   const q = new URLSearchParams(window.location.search);
   if (q.has('about') || q.has('core')) return 'about';
-  if (q.has('proto') && q.has('view3d')) return 'view3d';
   if (q.has('proto')) return 'proto';
   if (q.has('bench')) return 'bench';
   if (q.has('fonts')) return 'fonts';
@@ -220,14 +204,6 @@ export function App() {
         note={note}
         starting={starting}
       />
-    );
-  }
-
-  if (screen === 'view3d') {
-    return (
-      <Suspense fallback={null}>
-        <View3dProto locale={locale} />
-      </Suspense>
     );
   }
 

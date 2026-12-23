@@ -1,6 +1,6 @@
 import type { Linked, NodeDetails } from '@strata/backend';
 import { describe, expect, it } from 'vitest';
-import { type CardRow, fullRows } from './map-cards';
+import { type CardRow, fullRows } from './cardRows';
 
 /** A note with nothing to say past its kind but what a test gives it. */
 function details(over: Partial<NodeDetails> = {}): NodeDetails {
@@ -27,7 +27,7 @@ function rows(d: NodeDetails, locale: 'ru' | 'en' = 'ru'): CardRow[] {
 
 const row = (all: CardRow[], label: string) => all.find((r) => r.label === label);
 
-describe('the full card (08 §6.2, 06 §4.4)', () => {
+describe('the info card (06 §4.4)', () => {
   it('names the inputs and the outputs, each row only when there are some (☑ Q-08-18)', () => {
     const r = rows(details({ inputs: ends('Палитра'), outputs: ends('Звук', 'Свет') }));
     // One neighbour: the plain label; several: the count rides in the label.

@@ -1,4 +1,11 @@
-import { ALIAS, FLAG, isCluster, type SpaceItem, type SpaceWire, spaceExtract } from '@strata/view3d';
+import {
+  ALIAS,
+  FLAG,
+  isCluster,
+  type SpaceItem,
+  type SpaceWire,
+  spaceExtract,
+} from '@strata/view3d';
 import type { StageModel } from './stage';
 
 /** A node of the space as its 3D view needs it (08 §2): the tree's item. */
@@ -21,7 +28,10 @@ export function modelOf(items: readonly Item3d[], wires: readonly SpaceWire[]): 
   const real = x.count;
   const pairs = x.appear ?? new Uint32Array();
   const count = real + pairs.length / 2;
-  const grow = <T extends Uint8Array | Int32Array | Uint32Array>(a: T, make: new (n: number) => T) => {
+  const grow = <T extends Uint8Array | Int32Array | Uint32Array>(
+    a: T,
+    make: new (n: number) => T,
+  ) => {
     const out = new make(count);
     out.set(a);
     return out;
@@ -37,7 +47,9 @@ export function modelOf(items: readonly Item3d[], wires: readonly SpaceWire[]): 
   for (let k = 0; k * 2 < pairs.length; k++) {
     const [b, net] = [pairs[k * 2] as number, pairs[k * 2 + 1] as number];
     const e = real + k;
-    kind[e] = isCluster(x.kind[b] ?? 1) ? ALIAS[x.kind[b] as keyof typeof ALIAS] : (x.kind[b] as number);
+    kind[e] = isCluster(x.kind[b] ?? 1)
+      ? ALIAS[x.kind[b] as keyof typeof ALIAS]
+      : (x.kind[b] as number);
     flags[e] = (x.flags[b] as number) | FLAG.here;
     state[e] = x.state[b] as number;
     primaryNet[e] = net;
@@ -82,7 +94,6 @@ export function sameSpace(
         p.color === q.color &&
         (p.appears?.join() ?? '') === (q.appears?.join() ?? '')
       );
-    }) &&
-    a.wires.every((p, i) => p.from === b.wires[i]?.from && p.to === b.wires[i]?.to)
+    }) && a.wires.every((p, i) => p.from === b.wires[i]?.from && p.to === b.wires[i]?.to)
   );
 }

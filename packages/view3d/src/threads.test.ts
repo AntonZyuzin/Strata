@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KIND, STATE, type StarMapExtract } from './extract';
+import { type Bodies, KIND, STATE } from './extract';
 import { shelfScene } from './shelfscene';
 import { linksOf, threads } from './threads';
 
@@ -16,7 +16,7 @@ function scene(n: number) {
     state: new Uint8Array(kind.length).fill(STATE.plain),
     flags: new Uint8Array(kind.length),
     edges: Uint32Array.from(edges),
-  } as unknown as StarMapExtract;
+  } as unknown as Bodies;
   return shelfScene({ x, names: kind.map((_, b) => `n${b}`) });
 }
 

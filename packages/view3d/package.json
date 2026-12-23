@@ -4,20 +4,14 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./map": "./src/map.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run"
   },
   "dependencies": {
-    "@strata/backend": "workspace:*",
     "@strata/design-tokens": "workspace:*",
-    "@strata/layout": "workspace:*",
-    "d3-force-3d": "3.0.6",
-    "ngraph.forcelayout": "3.3.1",
-    "ngraph.graph": "20.1.2",
     "three": "0.186.1"
   },
   "devDependencies": {

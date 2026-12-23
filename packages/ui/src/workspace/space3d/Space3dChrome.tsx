@@ -162,7 +162,17 @@ function readBody(stage: SpaceStage, at: number) {
   return { outs: [...outs], ins: [...ins], kinds, key, tasks, done, places };
 }
 
-function Card({ stage, view, locale, body, itemOf, person, details, about, date }: Within & { body: number }) {
+function Card({
+  stage,
+  view,
+  locale,
+  body,
+  itemOf,
+  person,
+  details,
+  about,
+  date,
+}: Within & { body: number }) {
   const { model } = stage;
   const id = model.ids[body] ?? '';
   const item = itemOf(id);
@@ -212,7 +222,7 @@ function Card({ stage, view, locale, body, itemOf, person, details, about, date 
   // How much of each kind is in the whole space the legend says already.
   if (info.kinds.size > 0 && body !== 0)
     rows.push([
-      'map.card.inside',
+      'card.inside',
       <span key="i" className="v3-inside">
         {KINDS.filter((k) => info.kinds.has(k.id)).map((k) => (
           <span key={k.id} title={t(locale, kindKey(k.kind))}>
@@ -224,7 +234,7 @@ function Card({ stage, view, locale, body, itemOf, person, details, about, date 
     ]);
   if (info.tasks > 0)
     rows.push([
-      'map.card.progress',
+      'card.progress',
       <span key="p" className="v3-progress">
         <span
           className="v3-bar"
@@ -237,16 +247,24 @@ function Card({ stage, view, locale, body, itemOf, person, details, about, date 
     if (list.length === 0) return;
     rows.push([
       label,
-      <Names key={label} view={view} stage={stage} locale={locale} itemOf={itemOf} list={list} folders={folders} />,
+      <Names
+        key={label}
+        view={view}
+        stage={stage}
+        locale={locale}
+        itemOf={itemOf}
+        list={list}
+        folders={folders}
+      />,
     ]);
   };
-  names('map.card.key', info.key);
-  names('map.card.out', info.outs);
-  names('map.card.in', info.ins);
-  names('map.card.also', info.places, true);
+  names('card.key', info.key);
+  names('card.out', info.outs);
+  names('card.in', info.ins);
+  names('card.also', info.places, true);
 
   return (
-    <section className="v3-card" aria-label={t(locale, 'map.card.label', { name })}>
+    <section className="v3-card" aria-label={t(locale, 'card.label', { name })}>
       <header>
         {body === 0 ? <Glyph name="logo" /> : <Icon name={nodeIcon(kind, item)} />}
         <span className="v3-card-name" title={name}>
@@ -333,7 +351,9 @@ function Names({
             {told === 0 ? (
               <Glyph name="logo" />
             ) : (
-              <Icon name={nodeIcon(kindOf(stage.kindOf(told)), itemOf(stage.model.ids[told] ?? ''))} />
+              <Icon
+                name={nodeIcon(kindOf(stage.kindOf(told)), itemOf(stage.model.ids[told] ?? ''))}
+              />
             )}
             <span>{stage.name(told)}</span>
           </button>

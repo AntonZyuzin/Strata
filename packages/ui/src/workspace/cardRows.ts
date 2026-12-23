@@ -2,40 +2,33 @@ import type { NodeDetails, NodeKind } from '@strata/backend';
 import { glyphUrl } from '@strata/design-tokens';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { type DateFormat, formatDate } from '../prefs';
-import { dueWord } from '../workspace/due';
-import { pathLabel } from '../workspace/paths';
+import { dueWord } from './due';
+import { pathLabel } from './paths';
 
 /**
- * The cards of the star map (08 §6.2, ☑ Q-08-3): DOM in screen space over
- * the stars, outside React — they follow the camera every frame (15 §4).
- * A brief card by a near star: its name and kind, its status and deadline,
- * how many nodes are inside a folder or project. The full card by the
- * flight's target, a star hovered for 600 ms or held with the middle
- * button: its path, fields, roll-up, what is inside, its key nodes, inputs
- * and outputs by name and other places. One fact once: the kind is the
- * icon, not a word.
+ * The info card (06 §4.4, glossary «Инфокарточка»): a node's network,
+ * fields, roll-up, what is inside, its key nodes, inputs and outputs by name
+ * and other places.
  * The width is in `ch` of the UI font, the same in both languages; a value
  * that does not fit is cut with an ellipsis and told in full by its tooltip.
  */
 
-/** What a card says of a star without asking the core: the tree's item. */
+/** What the card says of a node without asking the core: the tree's item. */
 export interface CardItem {
   id: string;
   name: string;
   kind: NodeKind;
   status?: string | undefined;
   deadline?: string | undefined;
-  /** Nodes inside a folder or project, its subtree without itself. */
-  inside?: number | undefined;
 }
 
-/** How the card reads: the UI's language and the date form in force (✅ Q-06-23). */
+/** How it reads: the UI's language and the date form in force (✅ Q-06-23). */
 export interface CardWords {
   locale: Locale;
   date: DateFormat;
 }
 
-/** What the full card needs besides the node: names of people and of the key nodes inside. */
+/** What the card needs besides the node: names of people and of the key nodes inside. */
 export interface CardMore {
   person: (id: string) => string | undefined;
   /** Key nodes (05 §7) among those inside, at most five. */
@@ -90,23 +83,7 @@ export function stateLine(
   return parts.join(' · ');
 }
 
-/** The brief card (08 §6.2): a title plate with the kind and the name, a line of state. */
-export function briefCard(item: CardItem, w: CardWords): HTMLDivElement {
-  const card = el('div', 'map-card is-brief');
-  card.dataset.id = item.id;
-  card.setAttribute('aria-hidden', 'true');
-  const title = el('div', 'map-card-title');
-  title.append(icon(item.kind), el('span', 'map-card-name', item.name));
-  card.append(title);
-  const line =
-    item.inside !== undefined && item.inside > 0
-      ? t(w.locale, 'nodes.count', { n: item.inside })
-      : stateLine(w, item.status, item.deadline);
-  if (line) card.append(el('div', 'map-card-line', line));
-  return card;
-}
-
-/** A row of the full card: its label and value, those with something to say. */
+/** A row of the card: its label and value, those with something to say. */
 export interface CardRow {
   label: string;
   value: string;
@@ -117,7 +94,7 @@ export interface CardRow {
 }
 
 /**
- * «Входы» or «Выходы» (08 §6.2, ☑ Q-08-18): every neighbour's name in the
+ * «Входы» or «Выходы» (☑ Q-08-18): every neighbour's name in the
  * value, cut with an ellipsis where it does not fit; past one neighbour the
  * label carries the count. A node with no name is «Без имени».
  */
@@ -134,7 +111,7 @@ function namesRow(
   };
 }
 
-/** The rows of the full card, label and value, those with something to say. */
+/** The rows of the card, label and value, those with something to say. */
 export function fullRows(
   d: NodeDetails,
   w: CardWords,
@@ -146,11 +123,11 @@ export function fullRows(
   // 2026-11-15: the title's icon alone did not say the kind; the parent was
   // the end of a path). The whole path is the network's tooltip; the other
   // places are «Также в» below — one fact once (☑ Q-08-18).
-  rows.push({ label: L('map.card.kind'), value: L(`kind.${d.kind}` as MessageKey) });
+  rows.push({ label: L('card.kind'), value: L(`kind.${d.kind}` as MessageKey) });
   const primary = d.places.find((p) => p.primary) ?? d.places[0];
   if (primary) {
     rows.push({
-      label: L('map.card.net'),
+      label: L('card.net'),
       value: primary.path.at(-1)?.[1] ?? '',
       title: primary.path.map(([, name]) => name).join(' / '),
     });
@@ -162,7 +139,7 @@ export function fullRows(
   if (who.length > 0) rows.push({ label: L('ins.assignees'), value: who.join(', ') });
   if (d.fold && d.fold.total > 0) {
     rows.push({
-      label: L('map.card.progress'),
+      label: L('card.progress'),
       value: L('ins.progress', { done: d.fold.done, total: d.fold.total }),
     });
   }
@@ -174,67 +151,59 @@ export function fullRows(
       return n ? [[k, n]] : [];
     });
     rows.push({
-      label: L('map.card.inside'),
+      label: L('card.inside'),
       value: '',
       title: kinds.map(([k, n]) => `${L(`kind.${k}` as MessageKey)}: ${n}`).join(', '),
       kinds,
     });
   }
-  if (more.keys.length > 0) rows.push({ label: L('map.card.key'), value: more.keys.join(', ') });
+  if (more.keys.length > 0) rows.push({ label: L('card.key'), value: more.keys.join(', ') });
   // The ends of its wires by name, not by number (tester 2026-11-26, B1).
   const untitled = L('note.untitled');
   if (d.inputs.length > 0) {
     rows.push(
-      namesRow(L('map.card.in'), L('map.card.inCount', { n: d.inputs.length }), d.inputs, untitled),
+      namesRow(L('card.in'), L('card.inCount', { n: d.inputs.length }), d.inputs, untitled),
     );
   }
   if (d.outputs.length > 0) {
     rows.push(
-      namesRow(
-        L('map.card.out'),
-        L('map.card.outCount', { n: d.outputs.length }),
-        d.outputs,
-        untitled,
-      ),
+      namesRow(L('card.out'), L('card.outCount', { n: d.outputs.length }), d.outputs, untitled),
     );
   }
   const also = d.places.filter((p) => p !== primary).map((p) => pathLabel(p.path));
-  if (also.length > 0) rows.push({ label: L('map.card.also'), value: also.join('; ') });
+  if (also.length > 0) rows.push({ label: L('card.also'), value: also.join('; ') });
   return rows;
 }
 
-/**
- * The full card (08 §6.2): a window's title plate with the kind, the name
- * and ×; the rows once the core has answered.
- */
+/** The card: a window's title plate with the kind, the name and ×; the rows once the core has answered. */
 export function fullCard(
   item: CardItem,
   d: NodeDetails | null,
   w: CardWords,
   more: CardMore,
 ): HTMLDivElement {
-  const card = el('div', 'map-card is-full');
+  const card = el('div', 'info-card');
   card.dataset.id = item.id;
   card.setAttribute('role', 'dialog');
-  card.setAttribute('aria-label', t(w.locale, 'map.card.label', { name: item.name }));
-  card.title = t(w.locale, 'map.card.keys');
-  const title = el('div', 'map-card-title');
+  card.setAttribute('aria-label', t(w.locale, 'card.label', { name: item.name }));
+  card.title = t(w.locale, 'card.keys');
+  const title = el('div', 'info-card-title');
   const close = el('button', 'window-close');
   close.type = 'button';
   close.textContent = '×';
-  close.title = t(w.locale, 'map.card.close');
+  close.title = t(w.locale, 'card.close');
   close.setAttribute('aria-label', close.title);
   close.addEventListener('pointerdown', (e) => e.stopPropagation());
   close.addEventListener('click', () => more.onClose());
-  title.append(icon(item.kind), el('span', 'map-card-name', d?.name ?? item.name), close);
+  title.append(icon(item.kind), el('span', 'info-card-name', d?.name ?? item.name), close);
   card.append(title);
   if (!d) return card;
-  const rows = el('dl', 'map-card-rows');
+  const rows = el('dl', 'info-card-rows');
   for (const r of fullRows(d, w, more)) {
-    const dd = el('dd', 'map-card-value');
+    const dd = el('dd', 'info-card-value');
     if (r.kinds) {
       for (const [k, n] of r.kinds) {
-        const part = el('span', 'map-card-kind');
+        const part = el('span', 'info-card-kind');
         part.append(icon(k), document.createTextNode(String(n)));
         dd.append(part);
       }
@@ -242,7 +211,7 @@ export function fullCard(
       dd.textContent = r.value;
     }
     dd.title = r.title ?? r.value;
-    rows.append(el('dt', 'map-card-label', r.label), dd);
+    rows.append(el('dt', 'info-card-label', r.label), dd);
   }
   if (rows.childElementCount > 0) card.append(rows);
   return card;

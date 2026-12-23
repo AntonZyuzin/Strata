@@ -74,6 +74,10 @@
   mask: var(--sign) 0 50% / calc(8 * var(--u)) no-repeat;
 }
 
+.v3-name > .is-shortcut {
+  --sign: var(--v3-shortcut);
+}
+
 .v3-name > .is-bang {
   --sign: var(--v3-bang);
 }
@@ -338,7 +342,6 @@
   line-height: calc(20 * var(--u));
 }
 
-.v3-states,
 .v3-inside {
   display: flex;
   flex-wrap: wrap;
@@ -350,13 +353,15 @@
   background: var(--st-color-surface-sunken);
 }
 
-.v3-state.is-overdue {
+/* A deadline past or near, as its bubble's ring says it (07 §4.6). */
+.v3-due.is-overdue {
+  padding: 0 calc(4 * var(--u));
   background: var(--st-color-overdue-strong);
   color: var(--st-color-overdue-on);
 }
 
-.v3-state.is-today,
-.v3-state.is-soon {
+.v3-due.is-today {
+  padding: 0 calc(4 * var(--u));
   background: var(--st-color-attention);
   color: var(--st-color-attention-on);
 }

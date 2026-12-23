@@ -19,8 +19,6 @@ export const commandContext = (over: Partial<CommandContext> = {}): CommandConte
   history: () => undefined,
   trash: 0,
   emptyTrash: () => undefined,
-  quality: 'auto',
-  setQuality: () => undefined,
   help: () => undefined,
   typePath: () => undefined,
   nextArea: () => undefined,

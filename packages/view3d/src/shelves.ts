@@ -1,4 +1,4 @@
-import { FLAG, isCluster, KIND, STATE, type StarMapExtract } from './extract';
+import { type Bodies, FLAG, isCluster, KIND, STATE } from './extract';
 
 /**
  * «Стан» as a place with shelves (S12 §9.2). The space itself is the core in
@@ -109,7 +109,7 @@ export interface Shelves {
 }
 
 /** Children of each body, in body order (creation order, 08 §3.3). */
-export function childrenOf(x: StarMapExtract): number[][] {
+export function childrenOf(x: Bodies): number[][] {
   const lists: number[][] = Array.from({ length: x.count }, () => []);
   for (let b = 1; b < x.count; b++) {
     const p = x.primaryNet[b] ?? -1;
@@ -135,7 +135,7 @@ const STATE_ORDER: Partial<Record<number, number>> = {
   [STATE.closed]: 5,
 };
 
-export function shelfOrder(x: StarMapExtract, b: number): number {
+export function shelfOrder(x: Bodies, b: number): number {
   const flags = x.flags[b] ?? 0;
   const paused = flags & FLAG.pause ? 1 : 0;
   const state = STATE_ORDER[x.state[b] ?? 0] ?? 3;
@@ -190,7 +190,7 @@ function widthFor(needs: readonly number[], squat = 1.25): number {
   return 24;
 }
 
-export function shelvesOf(x: StarMapExtract): Shelves {
+export function shelvesOf(x: Bodies): Shelves {
   const n = x.count;
   const kids = childrenOf(x);
   const cluster = (b: number) => isCluster(x.kind[b] ?? 1);

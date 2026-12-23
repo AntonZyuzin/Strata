@@ -74,11 +74,9 @@ describe('the commands of the search window (09 §3.5)', () => {
     expect(can('canvas.paste', ctx())).toBe(false);
     expect(can('canvas.pasteAppearance', ctx({ clip: true }))).toBe(true);
     expect(can('canvas.paste', ctx({ clip: true, view: '3d' }))).toBe(false);
-    // The map's steps while the map is shown (08 §5.2); its quality anywhere (08 §8.4).
-    expect(can('map.pin', ctx())).toBe(false);
-    expect(can('map.pin', ctx({ view: '3d' }))).toBe(true);
-    expect(can('map.quality.off', ctx())).toBe(true);
-    expect(can('map.quality.auto', ctx())).toBe(false);
+    // The steps of 3D while it is shown (08 §5.2).
+    expect(can('map.frame', ctx())).toBe(false);
+    expect(can('map.frame', ctx({ view: '3d' }))).toBe(true);
   });
 
   it('says why a command cannot run now', () => {
@@ -87,7 +85,7 @@ describe('the commands of the search window (09 §3.5)', () => {
       if (!command) throw new Error(`no command ${id}`);
       return whyNot(command, c);
     };
-    // The view first: a canvas command on the star map is the canvas's only.
+    // The view first: a canvas command in 3D is the canvas's only.
     expect(why('canvas.delete', ctx({ view: '3d', selected: 2 }))).toBe('cmd.why.canvas');
     expect(why('canvas.delete', ctx())).toBe('cmd.why.selection');
     expect(why('canvas.rename', ctx())).toBe('cmd.why.node');
@@ -98,10 +96,9 @@ describe('the commands of the search window (09 §3.5)', () => {
     expect(why('nav.forward', ctx())).toBe('cmd.why.forward');
     expect(why('nav.mark.go.3', ctx())).toBe('cmd.why.mark');
     expect(why('nav.importReport', ctx())).toBe('cmd.why.report');
-    expect(why('map.pin', ctx())).toBe('cmd.why.map');
-    expect(why('map.quality.auto', ctx())).toBe('cmd.why.current');
+    expect(why('map.frame', ctx())).toBe('cmd.why.map');
     expect(why('canvas.layout', ctx())).toBeNull();
-    // «Очистить корзину…» (06 §12.4): grey while the trash is empty, on the map too.
+    // «Очистить корзину…» (06 §12.4): grey while the trash is empty, in 3D too.
     expect(why('app.emptyTrash', ctx())).toBe('ws.trashEmpty');
     expect(why('app.emptyTrash', ctx({ trash: 2, view: '3d' }))).toBeNull();
   });
@@ -136,7 +133,7 @@ describe('the commands of the search window (09 §3.5)', () => {
     }
     expect(run('app.save', ctx({ app: { ...app, save: () => done.push('save') } }))).toBeNull();
     expect(done).toEqual(['open', 'create', 'home', 'settings', 'welcome', 'vault', 'save']);
-    // On the star map too: the bar is there.
+    // In 3D too: the bar is there.
     expect(run('app.settings', ctx({ app, view: '3d' }))).toBeNull();
     expect(find('export')[0]).toBe('app.save');
     expect(find('настройки')[0]).toBe('app.settings');

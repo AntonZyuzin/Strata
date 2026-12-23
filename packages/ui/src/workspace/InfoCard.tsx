@@ -1,13 +1,13 @@
 import type { NodeDetails } from '@strata/backend';
 import { useLayoutEffect, useRef } from 'react';
-import { type CardItem, type CardWords, fullCard } from '../proto/map-cards';
+import { type CardItem, type CardWords, fullCard } from './cardRows';
 
 /** CSS px between the card and the canvas's edges. */
 const MARGIN = 8;
 
 /**
- * The info card on the canvas (06 §4.4, glossary «Инфокарточка»): the star
- * map's full card (08 §6.2, `fullCard`) beside a bubble — while the middle
+ * The info card on the canvas (06 §4.4, glossary «Инфокарточка», `fullCard`)
+ * beside a bubble — while the middle
  * button holds it, after the cursor rested 600 ms on it, or kept by
  * `Shift+I` with the accent's line under its title until its ×. Right of
  * the bubble, left of it when the right has no room, kept inside the canvas

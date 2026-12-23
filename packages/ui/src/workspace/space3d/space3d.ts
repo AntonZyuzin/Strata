@@ -322,7 +322,11 @@ export class Space3D {
 
   /** Where node `id`'s figure is, CSS px of the page: its middle; null — not on the picture. */
   screenOf(id: string): { x: number; y: number; r: number } | null {
-    const box = this.stage?.view.boxOf(this.bodyOf(id), false);
+    return this.boxAt(this.bodyOf(id));
+  }
+
+  private boxAt(b: number): { x: number; y: number; r: number } | null {
+    const box = this.stage?.view.boxOf(b, false);
     if (!box || this.layer.hidden) return null;
     const o = this.layer.getBoundingClientRect();
     return {
@@ -351,10 +355,7 @@ export class Space3D {
   /** Nothing moves and nothing is being read; for tests. */
   get still(): boolean {
     return (
-      this.queued === null &&
-      this.state !== 'to3d' &&
-      this.state !== 'to2d' &&
-      !this.stage?.moving
+      this.queued === null && this.state !== 'to3d' && this.state !== 'to2d' && !this.stage?.moving
     );
   }
 
@@ -502,7 +503,7 @@ export class Space3D {
       this.back(id, null);
       return;
     }
-    const at = this.screenOf(id);
+    const at = this.boxAt(b);
     if (at && this.nav.open(id, at)) {
       stage.choose(b, false);
       return;

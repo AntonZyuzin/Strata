@@ -1,5 +1,4 @@
 import { runBoardScenario } from './board';
-import { runBridgeScenario } from './bridge';
 import { runCanvasScenario } from './canvas';
 import { collectEnvironment, type Environment } from './env';
 import { describeError } from './errors';
@@ -17,7 +16,7 @@ import {
   type ScenarioOutcome,
   verdict,
 } from './report';
-import { runMapScenario } from './starmap';
+import { runSpace3dScenario } from './space3d';
 
 export * from './report';
 
@@ -89,39 +88,21 @@ export function scenarios(profile: Profile = 'full', hosts: Hosts = {}): readonl
           gpuFrames: q ? 6 : 120,
         }),
     },
-    // NFR-12: 20 000 stars, 30 000 wires, fog, bloom at ½ (08 §8.1).
+    // NFR-12, NFR-15: «Стан» of 20 000 nodes and 30 000 wires (08 §8.1).
     {
       id: 'map-orbit-20k',
       spike: 2,
       draws: true,
       run: (s, env) =>
-        runMapScenario(s, {
-          stars: q ? 2_000 : 20_000,
+        runSpace3dScenario(s, {
+          nodes: q ? 2_000 : 20_000,
           wires: q ? 3_000 : 30_000,
-          bloom: true,
           warmupMs: q ? 300 : 2_000,
           runMs: q ? 1_500 : 10_000,
           runs: q ? 1 : 5,
           vsyncMs: env.vsyncMs,
           stallMs: q ? QUICK_STALL_MS : undefined,
           gpuFrames: q ? 6 : 120,
-        }),
-    },
-    // Spike 3: frame 0 ≤ 1 % of pixels, NFR-15, the 600 ms flight (08 §7).
-    {
-      id: 'bridge-2d-3d',
-      spike: 3,
-      draws: true,
-      run: (s, env) =>
-        runBridgeScenario(s, {
-          rest: q ? 2_000 : 20_000,
-          restWires: q ? 3_000 : 30_000,
-          warmupMs: q ? 300 : 2_000,
-          runMs: q ? 1_200 : 9_600,
-          runs: q ? 1 : 5,
-          vsyncMs: env.vsyncMs,
-          stallMs: q ? QUICK_STALL_MS : undefined,
-          tries: q ? 2 : 5,
         }),
     },
     // One shard up to ≈ 20k nodes, 16 above (10 §2.7); one commit per node, as in S4.

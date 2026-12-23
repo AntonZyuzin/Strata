@@ -193,6 +193,9 @@ import {
   type SmartRow,
   wiredFrom,
 } from './smartSearch';
+import { aboutOf } from './space3d/about';
+import { Space3dChrome } from './space3d/Space3dChrome';
+import { type Action3d, type Nav3d, Space3D, type ViewState } from './space3d/space3d';
 import { WindowGuard, windowFaults } from './WindowGuard';
 
 /**
@@ -275,7 +278,7 @@ interface MapTarget {
   target: string;
 }
 
-/** The star map's steps that this screen writes through the core (08 §6). */
+/** The steps of the 3D view that this screen writes through the core (08 §6). */
 type MapCalls = Pick<Nav3d, 'create' | 'flag' | 'remove' | 'menu' | 'undo' | 'open'>;
 
 const TOAST_MS = 6_000;
@@ -1405,8 +1408,8 @@ export function WorkspaceScreen(props: {
     });
 
     /**
-     * The star map works in the whole space from the core (08 §6, §10): its
-     * steps are the core's; a network it bridges into loads under it first.
+     * The 3D view works in the whole space from the core (08 §6, §10): its
+     * steps are the core's; a network it goes back into loads under it first.
      */
     const mapNav: Nav3d = {
       locale: () => localeRef.current,
@@ -2569,6 +2572,9 @@ export function WorkspaceScreen(props: {
 
   // The search knows the workspace's names (09 §2.7): the core's tree, as it changes.
   useEffect(() => searchClient().set('space', tree), [tree]);
+  // In 3D a change shows at once, a step here or anyone else's (08 §8.3).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view asks the core itself, once the tree has changed
+  useEffect(() => void space3d.current?.refresh(), [tree]);
 
   /**
    * `Ctrl+F`, `Ctrl+O`, `Ctrl+P`, the gecko and «Ноды» (09 §3.1): the search
@@ -2589,7 +2595,9 @@ export function WorkspaceScreen(props: {
     if (searching && now) searchClient().set('net', netItems(now.nodes.values(), netRef.current));
   }, [searching]);
 
-  /** The keys go to the picture: the canvas, or the space in 3D over it. */
+  /** What takes the keys in the middle of the screen: the canvas, or the space in 3D over it. */
+  const pictureNow = (): HTMLElement | null =>
+    (view3dRef.current === '3d' ? space3d.current?.stage?.keys : viewRef.current?.canvas) ?? null;
   const focusCanvas = useCallback(() => {
     const three = view3dRef.current === '3d' ? space3d.current?.stage : null;
     if (three) three.focus();
@@ -4250,11 +4258,7 @@ export function WorkspaceScreen(props: {
       if (document.querySelector('.menu-backdrop, .dialog-backdrop, .context-menu')) return;
       const screen = host.current?.closest('.workspace');
       if (!screen) return;
-      const to = nextArea(
-        areasOf(screen, pictureNow()),
-        document.activeElement,
-        e.shiftKey,
-      );
+      const to = nextArea(areasOf(screen, pictureNow()), document.activeElement, e.shiftKey);
       if (!to) return;
       e.preventDefault();
       e.stopPropagation();
@@ -5399,7 +5403,9 @@ export function WorkspaceScreen(props: {
           edge={panelEdge('layers')}
           items={tree}
           current={view3d === '3d' ? (mapFocus ?? net.net) : net.net}
-          selected={new Set(view3d === '3d' ? (mapChosen ? [mapChosen] : []) : (ed?.selection ?? []))}
+          selected={
+            new Set(view3d === '3d' ? (mapChosen ? [mapChosen] : []) : (ed?.selection ?? []))
+          }
           trash={trash ?? []}
           onSelect={(id) => void selectLayer(id)}
           onOpen={(id, as) => void selectLayer(id, as)}

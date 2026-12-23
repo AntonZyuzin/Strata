@@ -26,7 +26,7 @@ export interface LookScenario {
 export interface LookResult extends FrameReport {
   nodes: number;
   wires: number;
-  /** Frame time waiting for the GPU, 120 frames of the path (see `MapResult.gpuSyncMs`). */
+  /** Frame time waiting for the GPU, 120 frames of the path (see `Space3dResult.gpuSyncMs`). */
   gpuSyncMs: Summary;
   setupMs: number;
 }

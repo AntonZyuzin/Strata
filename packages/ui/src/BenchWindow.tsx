@@ -198,12 +198,8 @@ function formatHeadline(locale: Locale, h: Headline): string {
       return t(locale, 'bench.r.board', { open: n(h.openMs, 0), fps: n(h.fps), p95: n(h.p95) });
     case 'note':
       return t(locale, 'bench.r.note', { open: n(h.openMs, 0), key: n(h.keyP95) });
-    case 'bridge':
-      return t(locale, 'bench.r.bridge', {
-        diff: n(h.diff * 100, 2),
-        first: n(h.firstFrame, 0),
-        p95: n(h.p95),
-      });
+    case 'space3d':
+      return t(locale, 'bench.r.space3d', { first: n(h.firstFrame, 0), p95: n(h.p95) });
     case 'index':
       return t(locale, 'bench.r.index', {
         importMs: n(h.importMs, 0),

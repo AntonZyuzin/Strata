@@ -1,13 +1,13 @@
 import type { CoreOp, NetworkView, NodeKind, NodeSize, TreeItem } from '@strata/backend';
 import { radiusOf } from '@strata/canvas';
-import { FLAG } from '@strata/view3d/map';
-import type { MapItem } from '../proto/map3d';
+import { FLAG } from '@strata/view3d';
 import { nearDue } from './due';
+import type { Item3d } from './space3d/model';
 
 /**
- * The star map's steps written by the core (08 §6.4, §6.7): where a node
- * made on the map lies in its network's 2D layout, what removing a star
- * does to its wires, the path of a cluster, the map's items from the tree.
+ * The steps of the 3D view written by the core (08 §6.4, §6.7): where a node
+ * made there lies in its network's 2D layout, what removing one does to its
+ * wires, the path of a folder, the view's items from the tree.
  */
 
 /** 06 §5.4: under the parent, a row down; clear of the others by the gap. */
@@ -80,7 +80,7 @@ export function placeIn(
 }
 
 /**
- * `Delete` on a star (08 §6.7, 05 §8.4): its wires seen in network `net` are
+ * `Delete` in 3D (08 §6.7, 05 §8.4): its wires seen in network `net` are
  * cut, and with one input there the chain heals — that input to every
  * output; then «Убрать отсюда», or «Удалить везде» to the trash.
  */
@@ -115,12 +115,12 @@ export function pathTo(tree: readonly TreeItem[], id: string): [string, string][
   return out;
 }
 
-/** The tree's items as the map draws them: flags as bits, a near deadline's state (08 §4.3). */
-export function mapItems(tree: readonly TreeItem[], day?: string): MapItem[] {
+/** The tree's items as the 3D view draws them: flags as bits, a near deadline's state (08 §4.3). */
+export function mapItems(tree: readonly TreeItem[], day?: string): Item3d[] {
   return tree.map((i) => {
     let flags = 0;
     if (i.flags?.includes('key')) flags |= FLAG.key;
-    // «Приостановлено» is a status (ADR-0014); the star's bit is its look.
+    // «Приостановлено» is a status (ADR-0014); the bit is its look.
     if (i.status === 'paused') flags |= FLAG.pause;
     if (i.flags?.includes('template')) flags |= FLAG.template;
     // The same near or past deadline the canvas marks (07 §4.6, Q-07-22).
@@ -132,8 +132,9 @@ export function mapItems(tree: readonly TreeItem[], day?: string): MapItem[] {
       status: i.status,
       name: i.name,
       deadline: i.deadline,
+      color: i.color,
       flags,
-      // Its reflections in the networks it also appears in (08 §2.3).
+      // Its figures in the networks it also appears in (08 §2.3).
       ...(i.appears && i.appears.length > 0 ? { appears: i.appears } : {}),
       ...(due ? { due } : {}),
     };

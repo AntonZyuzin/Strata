@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  isCluster,
-  KIND,
-  STATE,
-  type StarMapExtract,
-  subtreeSizes,
-  syntheticExtract,
-} from './extract';
+import { type Bodies, isCluster, KIND, STATE, subtreeSizes, syntheticExtract } from './extract';
 import {
   BOARD,
   CELL,
@@ -22,7 +15,7 @@ import {
 } from './shelves';
 
 /** A space of its own: kinds and parents by hand. */
-function space(kinds: number[], parents: number[], state?: number[]): StarMapExtract {
+function space(kinds: number[], parents: number[], state?: number[]): Bodies {
   const primaryNet = Int32Array.from(parents);
   return {
     count: kinds.length,

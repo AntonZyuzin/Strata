@@ -1,7 +1,7 @@
 /**
- * The 3D extract of 08 §8.3: what the star map reads instead of the CRDT —
+ * The 3D extract of 08 §8.3: what the 3D view reads instead of the CRDT —
  * kinds, flags, states, the tree of primary placements, wires. Binary arrays,
- * index = body. Spike 2 runs on a synthetic one shaped like a real space:
+ * index = body. The benchmark runs on a synthetic one shaped like a real space:
  * networks nested a few levels deep, a few big projects and many small ones,
  * most wires inside a network and some between (14 §1.3, W-sets).
  */
@@ -17,7 +17,7 @@ export const KIND = {
   task: 6,
 } as const;
 
-/** A folder or a project: a cluster of stars (08 §3.3). */
+/** A folder or a project: a bookcase, or shelves in one (08 §3). */
 export function isCluster(kind: number): boolean {
   return kind === KIND.network || kind === KIND.project;
 }
@@ -28,7 +28,7 @@ export const FLAG = { key: 1, pause: 2, template: 4, here: 8 } as const;
 /** 08 §8.3: 0 plain, 1 soon, 2 today, 3 overdue, 4 final status. */
 export const STATE = { plain: 0, soon: 1, today: 2, overdue: 3, closed: 4 } as const;
 
-export interface StarMapExtract {
+export interface Bodies {
   count: number;
   kind: Uint8Array;
   flags: Uint8Array;
@@ -41,7 +41,7 @@ export interface StarMapExtract {
   subtreeSize: Uint32Array;
   /**
    * Appearances (05 §5, 08 §2.3): pairs (node's body, body of a network it
-   * also appears in, its primary aside). Each has a reflection there.
+   * also appears in, its primary aside).
    */
   appear?: Uint32Array;
 }
@@ -69,7 +69,7 @@ export interface ExtractOptions {
  * a skewed branching (a few big projects), other nodes go to networks with a
  * Zipf-like preference, 70 % of wires stay inside one network.
  */
-export function syntheticExtract(o: ExtractOptions): StarMapExtract {
+export function syntheticExtract(o: ExtractOptions): Bodies {
   const r = rng(o.seed ?? 3);
   const n = o.nodes;
   const nets = Math.max(1, Math.round(n * (o.networkShare ?? 0.08)));

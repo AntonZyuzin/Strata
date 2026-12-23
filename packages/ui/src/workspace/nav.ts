@@ -7,17 +7,15 @@
  * to the last place and back. A quick mark is an entry without the
  * selection, in one of five slots.
  */
+import type { Camera3d } from './space3d/stage';
 
 export interface NavEntry {
   mode: '2d' | '3d';
-  /** The network on the canvas; in 3D — the cluster in focus. */
+  /** The network on the canvas; in 3D — the folder one is in. */
   net: string;
   camera?: { x: number; y: number; zoom: number };
-  /** The star map's camera, without the bridge's offset (09 §6.2: a mark keeps it). */
-  camera3d?: {
-    position: [number, number, number];
-    target: [number, number, number];
-  };
+  /** The camera of the 3D view (09 §6.2: a mark keeps it). */
+  camera3d?: Camera3d;
   /** At most `MAX_SELECTION` nodes. */
   selection?: string[];
   /**
@@ -27,6 +25,17 @@ export interface NavEntry {
   way?: string[];
   at: number;
 }
+
+const CAMERA: readonly (keyof Camera3d)[] = [
+  'yaw',
+  'pitch',
+  'dist',
+  'x',
+  'y',
+  'z',
+  'front',
+  'slide',
+];
 
 /** Entries kept back and forward in a tab (09 §6.1). */
 export const NAV_DEPTH = 100;
@@ -44,6 +53,8 @@ function valid(e: unknown): e is NavEntry {
     (v.mode === '2d' || v.mode === '3d') &&
     typeof v.net === 'string' &&
     typeof v.at === 'number' &&
+    // A place of the star map this view came after (ADR-0020) is no place in it.
+    (v.camera3d === undefined || CAMERA.every((k) => Number.isFinite(v.camera3d?.[k]))) &&
     (v.way === undefined || (Array.isArray(v.way) && v.way.every((id) => typeof id === 'string')))
   );
 }

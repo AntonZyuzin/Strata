@@ -9,12 +9,14 @@ const area = (tag: string, ...inside: object[]): Area => {
   } as unknown as Element;
   return { box, target: {} as HTMLElement };
 };
+/** The picture: the canvas in 2D, the 3D view's surface over it. */
+const picture = (tag: string): Area => ({ ...area(tag), picture: true });
 
 describe('F6 between the areas of the screen (06 §1.1, §17)', () => {
   const field = {};
   const editor = {};
   const layers = area('ASIDE', field);
-  const canvas = area('CANVAS');
+  const canvas = picture('CANVAS');
   const note = area('SECTION', editor);
   const panel = area('ASIDE');
   const areas = [layers, canvas, note, panel];
@@ -34,5 +36,7 @@ describe('F6 between the areas of the screen (06 §1.1, §17)', () => {
     expect(nextArea(areas, null, false)).toBe(note);
     expect(nextArea(areas, {} as Element, true)).toBe(layers);
     expect(nextArea([], null, false)).toBeNull();
+    const three = [layers, picture('DIV'), panel];
+    expect(nextArea(three, null, false)).toBe(panel);
   });
 });

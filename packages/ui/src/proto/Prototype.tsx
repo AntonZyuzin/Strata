@@ -33,7 +33,6 @@ import { SearchWindow, searchOpening } from '../workspace/SearchWindow';
 import { choiceOf, type SmartAsk, type SmartNode, wiredFrom } from '../workspace/smartSearch';
 import { BoardWindow } from './BoardWindow';
 import { Layouter } from './layouter';
-import { Map3D, type MapState } from './map3d';
 import { NameInput } from './NameInput';
 import { NoteWindow } from './NoteWindow';
 import { NoteStore } from './notes';
@@ -156,7 +155,6 @@ export function Prototype(props: {
   const { locale } = props;
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
-  const map3d = useRef<Map3D | null>(null);
   const notes = useRef<NoteStore | null>(null);
   const [board, setBoard] = useState<string | null>(null);
   const [boardFocus, setBoardFocus] = useState(false);
@@ -164,7 +162,6 @@ export function Prototype(props: {
     id: string;
     at: { x: number; y: number; side: 'left' | 'right' };
   } | null>(null);
-  const [view3d, setView3d] = useState<MapState>('2d');
   const viewRef = useRef<CanvasView | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [backdrop, setBackdrop] = useState<Backdrop>('fog');
@@ -226,7 +223,8 @@ export function Prototype(props: {
       },
       hint: (k) => setHint(k),
       change: () => setVersion((v) => v + 1),
-      map: () => map3d.current?.toggle(),
+      // 3D is a workspace's (08): the prototype has none.
+      map: () => undefined,
       layout: (ids) => {
         const g = graph.current;
         const v = viewRef.current;
@@ -325,12 +323,6 @@ export function Prototype(props: {
       notes.current = store;
       store.restore();
       ed.textWire = (a, b) => store.fromText(a, b);
-      const m3 = new Map3D(el, v, g, setView3d);
-      map3d.current = m3;
-      // The space and its layout ahead of `M`, off the first interactions (08 §7.2).
-      setTimeout(() => {
-        if (!cancelled) void m3.prepare();
-      }, 1_000);
       // Test hook for e2e: where the bubbles are drawn.
       (window as unknown as { __strataProto: unknown }).__strataProto = {
         view: v,
@@ -362,8 +354,6 @@ export function Prototype(props: {
       cancelled = true;
       window.removeEventListener('pagehide', leave);
       notes.current?.flush();
-      map3d.current?.destroy();
-      map3d.current = null;
       layouter.current?.destroy();
       layouter.current = null;
       editor.current?.destroy();
@@ -374,20 +364,8 @@ export function Prototype(props: {
   }, []);
 
   useEffect(() => {
-    // In 3D the canvas's keys are off; `M` comes back here (08 §5.2).
-    editor.current?.setOverlayOpen(
-      searching !== null || name !== null || view3d !== '2d' || boardFocus,
-    );
-  }, [searching, name, view3d, boardFocus]);
-
-  useEffect(() => {
-    if (view3d !== '3d') return;
-    const key = (e: KeyboardEvent) => {
-      if (e.code === 'KeyM' && !e.metaKey && !e.ctrlKey && !e.altKey) map3d.current?.toggle();
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [view3d]);
+    editor.current?.setOverlayOpen(searching !== null || name !== null || boardFocus);
+  }, [searching, name, boardFocus]);
 
   /** The canvas's nodes and nothing else: the prototype has no workspace and no commands. */
   const ask = useMemo((): SmartAsk | null => {
@@ -447,12 +425,7 @@ export function Prototype(props: {
   });
 
   return (
-    <div
-      className="proto"
-      data-nodes={g?.nodes.size ?? 0}
-      data-wires={g?.edges().length ?? 0}
-      data-view={view3d}
-    >
+    <div className="proto" data-nodes={g?.nodes.size ?? 0} data-wires={g?.edges().length ?? 0}>
       <div ref={host} className="proto-canvas" />
       <section className="window proto-top" aria-labelledby="proto-title">
         <header className="window-title">
@@ -548,24 +521,6 @@ export function Prototype(props: {
                   <span>{t(locale, `proto.ends.${s}` as const)}</span>
                 </label>
               ))}
-            </fieldset>
-            <fieldset className="segmented proto-view" title={t(locale, 'proto.view.hint')}>
-              <legend className="sr-only">{t(locale, 'proto.view')}</legend>
-              {(['2d', '3d'] as const).map((m) => {
-                const on = (m === '3d') === (view3d === '3d' || view3d === 'to3d');
-                return (
-                  <label key={m} className={on ? 'is-active' : undefined}>
-                    <input
-                      type="radio"
-                      name="view"
-                      value={m}
-                      checked={on}
-                      onChange={() => map3d.current?.toggle()}
-                    />
-                    <span>{t(locale, `proto.view.${m}` as const)}</span>
-                  </label>
-                );
-              })}
             </fieldset>
           </div>
           <div className="proto-ends-row">
@@ -668,7 +623,7 @@ export function Prototype(props: {
       </section>
       <footer className="proto-status">
         {/* Hints are short enough to fit at the minimum window width (800 px). */}
-        <span className="hint">{t(locale, view3d === '2d' ? hint : 'proto.hint.map')}</span>
+        <span className="hint">{t(locale, hint)}</span>
         <span className="last-step" title={lastStep}>
           {lastStep}
         </span>

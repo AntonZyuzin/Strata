@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Connection } from './connection';
 import { ServerApi, ServerError } from './server-api';
+import { serverHome } from './server-home';
 import { type DeskWires, frame, ServerDesk, unframe } from './servers';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -83,6 +85,39 @@ describe('the servers of a device (11 §7.5)', () => {
     const api = new ServerApi(desk.carrier('http://nas', 'A1'));
     await expect(api.info()).rejects.toMatchObject({ code: 'offline', status: 0 });
     await expect(api.info()).rejects.toMatchObject({ code: 'forbidden', status: 403 });
+  });
+
+  it('a file over what the server takes is not sent; what a proxy cut is said so too', async () => {
+    const paths: string[] = [];
+    const { desk } = shell({
+      request: async (f) => {
+        const { head, body } = unframe<Asked>(f);
+        paths.push(head.path);
+        if (head.path === '/api/v1/server') {
+          return frame({ status: 200 }, bytes('{"name":"Дом","uploadMax":4}'));
+        }
+        // The proxy in front takes less, and answers with a page of its own.
+        return body.length > 2
+          ? frame({ status: 413 }, bytes('<html>413</html>'))
+          : frame({ status: 200 }, bytes('{"sha":"ab"}'));
+      },
+    });
+    const api = new ServerApi(desk.carrier('http://nas', 'A1'));
+    await api.info();
+    const put = (size: number) => api.putAsset('S', new Uint8Array(size));
+    await expect(put(5)).rejects.toMatchObject({ code: 'too-large' });
+    await expect(api.importSpace(new Uint8Array(5))).rejects.toMatchObject({ code: 'too-large' });
+    expect(paths).toEqual(['/api/v1/server']);
+    await expect(put(3)).rejects.toMatchObject({ code: 'too-large', status: 413 });
+    await expect(put(2)).resolves.toBe('ab');
+    // The screens hear of it as of any refusal of the core, in the interface's words.
+    const line = { subscribe: () => () => undefined } as unknown as Connection;
+    const home = serverHome(api, line, null, (code) => `<${code}>`);
+    await expect(home.at('S').core.putAsset(new Uint8Array(5))).rejects.toMatchObject({
+      name: 'CoreError',
+      code: 'too-large',
+      message: '<too-large>',
+    });
   });
 
   it('messages go in their order, one call at a time, also those said before the line has a number', async () => {

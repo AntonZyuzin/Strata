@@ -232,6 +232,9 @@ const path = (parts: TemplateStringsArray, ...ids: string[]) =>
   parts.reduce((s, p, i) => s + encodeURIComponent(ids[i - 1] ?? '') + p);
 
 export class ServerApi {
+  /** Bytes a file or an archive may have, once the server has said. */
+  private uploadMax = Number.POSITIVE_INFINITY;
+
   constructor(readonly carrier: Carrier) {}
 
   private send(
@@ -240,6 +243,14 @@ export class ServerApi {
     body?: { json: unknown } | { bytes: Uint8Array },
   ): Promise<Uint8Array> {
     return this.answer(this.carrier.request(method, `/api/v1${at}`, body));
+  }
+
+  /** A file, as it is. One over the limit is not sent: refused half-way, it looks like a lost line. */
+  private async sendFile(method: string, at: string, bytes: Uint8Array): Promise<Uint8Array> {
+    if (bytes.length > this.uploadMax) {
+      throw new ServerError('too-large', `over ${this.uploadMax} bytes`, 413);
+    }
+    return this.send(method, at, { bytes });
   }
 
   private async answer(asked: ReturnType<Carrier['request']>): Promise<Uint8Array> {
@@ -257,8 +268,9 @@ export class ServerApi {
     } catch {
       // A proxy's own page: its status is all there is to say.
     }
+    const plain = r.status === 413 ? 'too-large' : r.status >= 500 ? 'failed' : 'refused';
     throw new ServerError(
-      said.error ?? (r.status >= 500 ? 'failed' : 'refused'),
+      said.error ?? plain,
       said.message ?? `HTTP ${r.status}`,
       r.status,
       said.retryAfter,
@@ -272,8 +284,10 @@ export class ServerApi {
 
   // --- the account
 
-  info(): Promise<ServerInfo> {
-    return this.ask('GET', '/server');
+  async info(): Promise<ServerInfo> {
+    const info = await this.ask<ServerInfo>('GET', '/server');
+    this.uploadMax = info.uploadMax;
+    return info;
   }
 
   /** The first account, the administrator's. */
@@ -356,7 +370,7 @@ export class ServerApi {
   }
 
   async importSpace(zip: Uint8Array): Promise<{ id: string }> {
-    const r = await this.send('POST', '/spaces/import', { bytes: zip });
+    const r = await this.sendFile('POST', '/spaces/import', zip);
     return JSON.parse(new TextDecoder().decode(r)) as { id: string };
   }
 
@@ -402,7 +416,7 @@ export class ServerApi {
   }
 
   async putAsset(space: string, bytes: Uint8Array): Promise<string> {
-    const r = await this.send('POST', path`/spaces/${space}/assets`, { bytes });
+    const r = await this.sendFile('POST', path`/spaces/${space}/assets`, bytes);
     return (JSON.parse(new TextDecoder().decode(r)) as { sha: string }).sha;
   }
 

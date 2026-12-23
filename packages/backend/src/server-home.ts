@@ -9,7 +9,7 @@ import {
   type Opened,
   type WorkspaceEntry,
 } from './core';
-import type { Me, ServerApi, SpaceRow } from './server-api';
+import { type Me, type ServerApi, ServerError, type SpaceRow } from './server-api';
 
 /**
  * The home and the core of a server (ADR-0018): the screens speak to it as
@@ -36,7 +36,7 @@ class ServerCore extends Core {
     line: Connection,
     private readonly api: ServerApi,
     private readonly space: () => string,
-    words: Words,
+    private readonly words: Words,
   ) {
     super(async (json) => {
       let answer: string;
@@ -54,11 +54,21 @@ class ServerCore extends Core {
   }
 
   override asset(sha: string): Promise<Uint8Array> {
-    return this.api.asset(this.space(), sha);
+    return this.worded(this.api.asset(this.space(), sha));
   }
 
   override putAsset(bytes: Uint8Array): Promise<string> {
-    return this.api.putAsset(this.space(), bytes);
+    return this.worded(this.api.putAsset(this.space(), bytes));
+  }
+
+  /** A refusal over HTTP reads as one over the line: the core's error, in the interface's words. */
+  private async worded<T>(asked: Promise<T>): Promise<T> {
+    try {
+      return await asked;
+    } catch (e) {
+      if (!(e instanceof ServerError)) throw e;
+      throw new CoreError(this.words(e.code, e.message), false, e.code);
+    }
   }
 }
 

@@ -47,7 +47,7 @@
 Сборка шага или вехи **готова**, когда выполнены три условия:
 
 1. Запуск CI на коммите шага зелёный: fmt, clippy с `-D warnings`, тесты Rust и TypeScript, Biome, typecheck, CPU-бенчмарки ([15](15-architecture.md) §8).
-2. В этом запуске есть артефакты десктопа: `strata-macos` (образ диска `.dmg`, universal — Apple Silicon и Intel), `strata-windows` (установщик NSIS `.exe`, x64), `strata-linux` (`.AppImage`, для CI и желающих). Артефакты не подписаны (☑ Q-15-11) и хранятся 30 дней ([15](15-architecture.md) §8.6).
+2. В этом запуске есть артефакты десктопа: `strata-macos` (образ диска `.dmg`, universal — Apple Silicon и Intel), `strata-windows` (установщик NSIS `.exe`, x64), `strata-linux` (`.AppImage`) и `strata-flatpak` (`.flatpak`) — для Linux, x64. Артефакты не подписаны (☑ Q-15-11) и хранятся 30 дней ([15](15-architecture.md) §8.6).
 3. Claude прислал сообщение о сборке: ссылку на запуск CI, что изменилось, чек-лист шага (§3.2) или вехи (§4.7) и, если шаг этого требует, ссылку на веб-страницу бенчмарка.
 
 Что делает владелец:

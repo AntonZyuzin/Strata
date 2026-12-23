@@ -84,6 +84,32 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
+  # The tests of the server's interface run against the real programs: built
+  # on the same system as the e2e job's image, which has no Rust.
+  server:
+    name: The server's programs for the e2e job
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: server
+      - run: cargo build -p strata-cli
+      - run: cargo build -p strata-client --example device
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-programs
+          path: |
+            target/debug/strata
+            target/debug/examples/device
+          if-no-files-found: error
+          retention-days: 1
+
   # Playwright's own image carries the browsers and their system libraries:
   # `playwright install --with-deps` on the bare runner took 19 minutes and
   # once hung for an hour.
@@ -91,7 +117,7 @@ jobs:
   # software WebGL of both sharing four vCPUs.
   e2e:
     name: E2E · ${{ matrix.name }}
-    needs: web
+    needs: [web, server]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -117,6 +143,12 @@ jobs:
         with:
           name: wasm-pkg
           path: packages
+      - uses: actions/download-artifact@v7
+        with:
+          name: server-programs
+          path: target/debug
+      # An artifact keeps no executable bit.
+      - run: chmod +x target/debug/strata target/debug/examples/device
       - name: Layout and gesture tests
         run: pnpm --filter @strata/ui e2e --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v7

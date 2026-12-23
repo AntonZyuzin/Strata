@@ -141,7 +141,8 @@ strata/
 │   ├── strata-interop         импорт и экспорт: Obsidian, JSON Canvas, .excalidraw.md; зеркало на notify (этап 2)
 │   ├── strata-mcp             MCP на rmcp: ToolRouter, Policy, ResponseFormatter, IPC-сервер сокета
 │   ├── strata-ai              этап 2: эмбеддинги, VectorIndex, LlmProvider, ImageProvider
-│   ├── strata-server          axum: /sync, /api/v1, /mcp, /auth, /admin; аккаунты, роли, токены
+│   ├── strata-server          axum: /sync, /api/v1, страница; аккаунты, роли, доступы, комментарии; /mcp — потом
+│   ├── strata-client          серверы, которые помнит устройство: токены в хранилище ключей ОС, запросы, живые линии
 │   ├── strata-cli             бинарник strata: serve, core --headless, mcp, doctor, backup, migrate, export, reproject, gc, admin
 │   └── strata-desktop         приложение Tauri 2: команды и каналы TauriBackend, окна, апдейтер, глубокие ссылки, ключи ОС
 ├── packages/
@@ -176,9 +177,10 @@ strata/
 | `strata-interop` | Импорт Obsidian, JSON Canvas, `.excalidraw.md` (сжатие — формат JS-библиотеки `lz-string` 1.5.0, MIT, [R2](research/R2-obsidian-format.md); Rust-крейт — спайк 11, §2.6); экспорт (MVP+ 1.2); зеркало (этап 2) ([13](13-interop.md)). 💡 2026-10-28: импорт MVP живёт в ядре — `strata-core/src/vault.rs` и `workspace/import.rs`: он пишет один набор изменений операциями ядра и работает в браузере (WASM); крейт заводится с экспортом | core, markdown, layout | native |
 | `strata-mcp` | rmcp, две ревизии; слои ToolRouter → Policy → DomainOps → ResponseFormatter ([12](12-mcp-ai.md) §2.4); IPC-сервер | core | native |
 | `strata-ai` | Этап 2: fastembed, `VectorIndex` на sqlite-vec, `LlmProvider`, `ImageProvider` ([12](12-mcp-ai.md) §8–10) | core | native |
-| `strata-server` | HTTP и WebSocket, аккаунты, сессии, роли, токены, `server.sqlite`, акторы пространств ([11](11-server-selfhost.md)) | core, sync, mcp, ai | native |
+| `strata-server` | HTTP и WebSocket, аккаунты, сеансы, роли и доступы, `server.sqlite`, пространства — по одному писателю на каждое ([11](11-server-selfhost.md), [ADR-0018](adr/0018-network-space.md)). Сейчас — поверх `core`; `sync`, `mcp` и `ai` — когда появятся | core | native |
+| `strata-client` | Серверы, которые помнит устройство: список, токены в хранилище ключей ОС, запросы и живые линии ([11](11-server-selfhost.md) §7.0) | — | native |
 | `strata-cli` | Бинарник `strata` | server, mcp, core, interop | native |
-| `strata-desktop` | Tauri 2: команды, каналы, окна, апдейтер, глубокие ссылки, `SecretStore` | core, mcp, sync, interop, ai | native |
+| `strata-desktop` | Tauri 2: команды, каналы, окна, апдейтер, глубокие ссылки, серверы устройства | core, client, mcp, sync, interop, ai | native |
 
 Почему `strata-markdown` в Rust, а не только Lezer в UI: нити `text` пересчитывает ядро по итоговому тексту после слияния, импорта и правок агента, когда UI нет ([10](10-storage-sync-collab.md) §7.2). Lezer-грамматика UI нужна для подсветки, live preview и автодополнения `[[`. Расхождение ловит тест паритета на корпусе (§8.2).
 
@@ -215,12 +217,14 @@ flowchart BT
   iop["strata-interop"] --> core
   mcp["strata-mcp"] --> core
   ai["strata-ai"] --> core
-  srv["strata-server"] --> sync
-  srv --> mcp
-  srv --> ai
+  srv["strata-server"] --> core
+  srv -. потом .-> sync
+  srv -. потом .-> mcp
+  srv -. потом .-> ai
   cli["strata-cli"] --> srv
   cli --> iop
-  desk["strata-desktop"] --> mcp
+  desk["strata-desktop"] --> client["strata-client"]
+  desk --> mcp
   desk --> sync
   desk --> iop
   desk --> ai
@@ -278,7 +282,7 @@ interface SceneStore {
 | Задача | Выбор (💡) | Почему | Что не проверено |
 |---|---|---|---|
 | Раскладка `L`, `A`-drag, автоместо ([06](06-canvas-ux.md) Q-06-9) | Свой крейт `strata-layout`, нативно и в WASM — ☑ подтверждено спайком 10 ([S10](spikes/S10-layout.md)) | Нужна и в ядре (импорт раскладывает сети один раз, [06](06-canvas-ux.md) §9.3; автоместо для `apply_graph_plan`, [12](12-mcp-ai.md)), и в UI-воркере; одна реализация — одна выдача. Три алгоритма `L` в WASM в воркере: 5 000 нод — до 458 мс при бюджете NFR-08 2 с | `A`-drag и автоместо — веха 1B |
-| Хранилище ключей ОС ([11](11-server-selfhost.md) §6.2, [12](12-mcp-ai.md) §8.6) | Трейт `SecretStore`, реализация — крейт `keyring` | Keychain, Credential Manager, Secret Service ([R6](research/R6-mcp-ai.md) §5.6) | Версия и лицензия `keyring`; Keychain и Credential Manager проверяет спайк 1 на машинах владельца; Secret Service на Linux — только в CI (✅ R2: Q-15-1). Запасной путь — файл с правами 0600 и предупреждением |
+| Хранилище ключей ОС ([11](11-server-selfhost.md) §7.0, [12](12-mcp-ai.md) §8.6) | Трейт `Keys` в `strata-client`, реализация — крейт `keyring` 4.2 (MIT или Apache-2.0) | Keychain, Credential Manager, Secret Service ([R6](research/R6-mcp-ai.md) §5.6) | Проверено на macOS (Keychain, 2026-12-23); Windows и Linux — не проверено. Запасной путь — токен живёт до закрытия приложения; файл — нет (☑ Q-11-18) |
 | LLM-клиент, этап 2 ([12](12-mcp-ai.md) §8.5) | Трейт `LlmProvider`, первая реализация на `genai` 0.6.5 (MIT OR Apache-2.0, мультипровайдер, [R6](research/R6-mcp-ai.md) §5.6) | Один клиент на Anthropic и OpenAI | Поддержка Ollama в `genai`; запасной — прямой HTTP к Ollama. `ollama-rs` не берём: лицензия «non-standard» |
 | S3, этап 3 ([11](11-server-selfhost.md) §3.3) | Трейт `AssetBackend`; в v1 — диск | Выбор клиента не нужен до этапа 3 | Клиентские библиотеки S3 не исследовались |
 | Глубокие ссылки `strata://` (MVP+ 1.4), один экземпляр приложения ([09](09-search-navigation.md) §5.4) | Механизмы Tauri | — | Не проверено; пункт спайка 1 |

@@ -12,6 +12,8 @@
 | WASM-ядро для браузера | `crates/strata-core-wasm/src/lib.rs` | высокий |
 | Раскладки (Barnes-Hut 3D, 2D сети) | `crates/strata-layout/src/lib.rs` | средний |
 | Markdown / Поиск | `crates/strata-markdown/src/lib.rs`, `crates/strata-search/src/lib.rs` | средний |
+| Свой сервер: права, комментарии, живая линия | `crates/strata-server/src/lib.rs`, `crates/strata-server/src/roles.rs`, `crates/strata-server/src/space.rs` | высокий |
+| Серверы на устройстве | `crates/strata-client/src/lib.rs`, `packages/backend/src/connection.ts`, `packages/ui/src/server/ServerShell.tsx` | высокий |
 | Десктоп Tauri 2 | `crates/strata-desktop` | высокий |
 | Синхронизация и бэкенд-клиент | `packages/backend/src/sync.ts` | высокий |
 | UI (React 19 + Vite, панели, окна, e2e) | `packages/ui/src/Shell.tsx` | средний |

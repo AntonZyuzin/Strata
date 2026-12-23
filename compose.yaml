@@ -1,4 +1,4 @@
-# Gexogon's server (11 §3.3).
+# Gexogon's server (11 §3.0).
 #
 #   docker compose up -d      then http://<this machine>:8080 — the first to
 #                             come, within half an hour, is its administrator

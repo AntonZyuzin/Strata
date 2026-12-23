@@ -304,9 +304,10 @@ test('a picture over what a server takes at once is drawn smaller; no picture is
     );
   await expect.poll(kinds, { timeout: 15_000 }).toEqual(['image']);
   await write(ann.page, 200, 60, 'После неё');
-  await expect.poll(() => ann.page.locator('.srv-waiting').count()).toBe(0);
   // In base64 twice, and still under a third of the limit; the line never ended.
-  expect(Math.max(...largest)).toBeGreaterThan(100_000);
+  await expect.poll(() => Math.max(...largest)).toBeGreaterThan(100_000);
+  await expect.poll(() => ann.page.locator('.srv-waiting').count()).toBe(0);
+  await ann.page.waitForTimeout(600);
   expect(Math.max(...largest)).toBeLessThan(10 * 1024 * 1024);
   expect(lines).toBe(1);
   await ann.page.reload();

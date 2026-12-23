@@ -192,7 +192,9 @@ export function ServerGate(props: {
         ? t(locale, 'sign.setupLate')
         : stage.t === 'other'
           ? codeText(locale, stage.info.protocol > PROTOCOL ? 'newer' : 'older')
-          : serverErrorText(locale, stage.error);
+          : stage.error instanceof ServerError && stage.error.code === 'offline'
+            ? t(locale, 'sign.unreachableHint')
+            : serverErrorText(locale, stage.error);
     const title =
       stage.t === 'late'
         ? t(locale, 'sign.setup')

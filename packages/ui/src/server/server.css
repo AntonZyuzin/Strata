@@ -239,7 +239,7 @@
 .srv-offline {
   display: flex;
   flex: none;
-  gap: calc(8 * var(--u));
+  gap: calc(16 * var(--u));
   margin: 0;
   padding: calc(2 * var(--u)) calc(8 * var(--u));
   color: var(--st-color-selection-fg);
@@ -279,9 +279,20 @@
   font: inherit;
 }
 
-.srv-guest-note {
+.srv-guest-note,
+.srv-only-looks {
   flex: none;
   color: var(--st-color-text-muted);
+}
+
+/* One line with the bell and the account beside it. */
+.srv-only-looks {
+  display: inline-flex;
+  align-self: flex-end;
+  align-items: center;
+  min-height: var(--st-size-control);
+  margin: 0 calc(4 * var(--u)) calc(2 * var(--u)) auto;
+  white-space: nowrap;
 }
 
 .srv-guest-in {

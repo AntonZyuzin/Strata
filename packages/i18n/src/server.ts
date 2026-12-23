@@ -37,6 +37,7 @@ export const serverRu = {
     'Пароль и данные идут по сети открытым текстом. В своей сети это терпимо, через интернет — подключите домен с HTTPS',
   'sign.toBoard': 'Войдите, чтобы открыть доску «{name}»',
   'sign.unreachable': 'Сервер не отвечает',
+  'sign.unreachableHint': 'Как только ответит, вход откроется сам. Проверьте, что вы в той же сети',
   'sign.retry': 'Повторить',
   'sign.show': 'Показать пароль',
   'sign.again': 'Вход на этом устройстве закончился: введите пароль',
@@ -456,6 +457,8 @@ export const serverEn: Texts = {
     'The password and the data cross the network as plain text. Fine in your own network; over the internet, use a domain with HTTPS',
   'sign.toBoard': 'Sign in to open the board “{name}”',
   'sign.unreachable': 'The server does not answer',
+  'sign.unreachableHint':
+    'The way in opens by itself once it answers. Check that you are on the same network',
   'sign.retry': 'Try again',
   'sign.show': 'Show the password',
   'sign.again': 'You are signed out on this device: enter the password',

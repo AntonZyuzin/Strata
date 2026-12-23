@@ -101,6 +101,7 @@ import { NameInput } from '../proto/NameInput';
 import { NoteWindow } from '../proto/NoteWindow';
 import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
+import { useOnlyLooks } from '../server/context';
 import { followOthers, viewerLock } from '../server/follow';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
@@ -494,6 +495,8 @@ export function WorkspaceScreen(props: {
 }) {
   const { locale, home, opened, covered } = props;
   const core = home.core;
+  /** A viewer of a server's workspace (05 §16): nothing here is offered to be made. */
+  const onlyLooks = useOnlyLooks();
   /** An asset's bytes from the core: the backgrounds' pictures (07 §7.1). */
   const assetOf = useCallback((sha: string) => core.asset(sha), [core]);
   const host = useRef<HTMLDivElement>(null);
@@ -5806,7 +5809,7 @@ export function WorkspaceScreen(props: {
           context={commandContext}
           acts={searchActs}
           // On the star map only where the map said a node goes (08 §6.4).
-          creates={view3d === '2d' || searching.map !== undefined}
+          creates={!onlyLooks && (view3d === '2d' || searching.map !== undefined)}
           resolve={searching.map ? undefined : resolvePath}
           tree={tree}
           onPick={pickFound}

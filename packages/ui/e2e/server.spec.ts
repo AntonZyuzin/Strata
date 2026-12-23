@@ -260,17 +260,22 @@ test('two in one workspace: steps and undo of each, a viewer changes nothing', a
   await expect.poll(() => names(bob.page)).toEqual(['Зима']);
   expect(await names(ann.page)).toEqual(['Зима']);
 
-  // A viewer now: the same key says so, and nothing comes of it.
+  // A viewer now: told so in the bar, and offered nothing to make.
   await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'viewer' });
+  await expect(bob.page.getByText('Только просмотр')).toBeVisible();
   await bob.page.keyboard.press('Escape');
-  await expect
-    .poll(async () => {
-      await bob.page.locator('.proto-canvas').first().focus();
-      await folder(bob.page, 0.4, 0.7, 'Весна');
-      await bob.page.keyboard.press('Escape');
-      return bob.page.getByText('Вы здесь зритель: изменить нельзя').count();
-    })
-    .toBeGreaterThan(0);
+  await bob.page.locator('.proto-canvas').first().focus();
+  await bob.page.keyboard.press('Tab');
+  await bob.page.locator('.search-window input').fill('Весна');
+  await expect(bob.page.locator('.tab-menu-empty')).toBeVisible();
+  await bob.page.keyboard.press('Enter');
+  await bob.page.keyboard.press('Escape');
+  await expect(bob.page.locator('.search-window')).toHaveCount(0);
+  // By a key a step is refused, and it is said why.
+  await bob.page.locator('.proto-canvas').first().focus();
+  await bob.page.keyboard.press('ControlOrMeta+KeyA');
+  await bob.page.keyboard.press('Delete');
+  await expect(bob.page.getByText('Вы здесь зритель: изменить нельзя')).toBeVisible();
   expect(await names(bob.page)).toEqual(['Зима']);
   expect(await names(ann.page)).toEqual(['Зима']);
 });

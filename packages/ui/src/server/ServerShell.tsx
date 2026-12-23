@@ -7,7 +7,7 @@ import {
   type ServerHome,
   type ServerInfo,
 } from '@strata/backend';
-import { t } from '@strata/i18n';
+import { type Locale, t } from '@strata/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
@@ -25,7 +25,7 @@ import { AccessWindow, type Shared } from './AccessWindow';
 import { AdminWindow } from './AdminWindow';
 import { BoardScreen } from './BoardScreen';
 import { NoticesButton } from './comments/NoticesButton';
-import { ServerContext, type ServerScope } from './context';
+import { ServerContext, type ServerScope, useOnlyLooks } from './context';
 import type { DeviceSide } from './DeviceServers';
 import { LinkStrip } from './LinkStrip';
 import { ProfileWindow } from './ProfileWindow';
@@ -72,6 +72,13 @@ type Screen =
   | { t: 'board'; space: string; board: string; thread?: { id: string } | undefined };
 
 type Over = 'settings' | 'welcome' | 'keys' | 'profile' | 'admin';
+
+/** A viewer is told so before a step is refused. */
+function OnlyLooks({ locale }: { locale: Locale }) {
+  return useOnlyLooks() ? (
+    <span className="srv-only-looks">{t(locale, 'role.onlyLook')}</span>
+  ) : null;
+}
 
 /**
  * The home and the open tabs on a server (ADR-0018), under the same bar as
@@ -404,6 +411,7 @@ export function ServerShell(props: {
           onNew={create}
           end={
             <>
+              {screen.t === 'space' ? <OnlyLooks locale={locale} /> : null}
               <NoticesButton
                 locale={locale}
                 home={home}

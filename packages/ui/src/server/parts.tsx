@@ -162,13 +162,15 @@ export function Failure(props: { text: string | null; id?: string | undefined })
 /** The rest of what may be done with a row or a card: its menu, under the button. */
 export function MoreButton(props: {
   label: string;
+  /** A plate's own button instead of a row's. */
+  className?: string | undefined;
   disabled?: boolean | undefined;
   onOpen: (x: number, y: number) => void;
 }) {
   return (
     <button
       type="button"
-      className="icon-button srv-more"
+      className={props.className ?? 'icon-button srv-more'}
       aria-label={props.label}
       aria-haspopup="menu"
       title={props.label}

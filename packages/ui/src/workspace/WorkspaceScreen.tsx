@@ -2,6 +2,7 @@ import {
   type AttrKey,
   assetType,
   type Background,
+  type BoardFacts,
   type ChangeLabel,
   CoreError,
   type CoreOp,
@@ -24,6 +25,7 @@ import {
   type ImportProgress,
   type ImportReport,
   isTask,
+  type KnownServer,
   linkOf,
   mimeOfName,
   type NetworkView,
@@ -36,6 +38,7 @@ import {
   type PathHit,
   type Person,
   type Placeable,
+  type ServerDesk,
   sniffMime,
   type TrashItem,
   type TrashPreview,
@@ -95,7 +98,10 @@ import { NoteWindow } from '../proto/NoteWindow';
 import { useReadable } from '../readable';
 import { netItems, searchClient, visited, visits } from '../search';
 import { useAnothers, useFixed, useOnlyLooks, useOwns, useServer } from '../server/context';
+import type { ServerPlace } from '../server/DeviceServers';
 import { followOthers, viewerLock } from '../server/follow';
+import { SendBoardWindow, type SentBoard, type SentHow } from '../server/SendBoardWindow';
+import { arrived } from '../server/transfer';
 import { Glyph } from '../TabBar';
 import { AssetWindow, type Viewable, viewable } from './AssetWindow';
 import { areasOf, nextArea, windowKeys } from './areas';
@@ -360,6 +366,21 @@ export interface WorkspaceBridge {
    * benchmark's `import` scenario flies its camera as batches land (NFR-41).
    */
   canvas(): { view: CanvasView; editor: Editor } | null;
+  /** A word of the shell's among the canvas's own, with a step to take: a board copied (06 §21.2). */
+  say(
+    key: MessageKey,
+    params: Record<string, string | number>,
+    action: MessageKey,
+    run: () => void,
+  ): void;
+}
+
+/** A board of this device about to go to a server (06 §21.1): what the window is told of it. */
+interface Sending {
+  id: string;
+  name: string;
+  facts: BoardFacts;
+  servers: KnownServer[];
 }
 
 /** What the bar shows of the open workspace: undo and redo, 3D. */
@@ -452,6 +473,7 @@ export function keepsFocusFromCanvas(state: {
   search: unknown;
   removal: unknown;
   emptying: unknown;
+  sending: unknown;
   interrupted: unknown;
   importReport: unknown;
   ownPick: unknown;
@@ -468,6 +490,7 @@ export function keepsFocusFromCanvas(state: {
     state.search !== null ||
     state.removal !== null ||
     state.emptying !== null ||
+    state.sending !== null ||
     state.interrupted !== null ||
     state.importReport !== null ||
     state.ownPick !== null ||
@@ -488,17 +511,23 @@ export function WorkspaceScreen(props: {
   covered: boolean;
   /** The tab bar's steps for the commands (09 §3.5); none in the bench's host. */
   app?: AppActions | undefined;
+  /** The way to one's servers, for a board to go there (06 §21.1); none — there is no such way. */
+  transfer?: { desk: ServerDesk; onServer: (p: ServerPlace) => void } | undefined;
+  /** A board to be opened as this workspace comes: copied into it from a server (06 §21.2). */
+  aim?: string | undefined;
+  onAimed?: (() => void) | undefined;
   bridge: MutableRefObject<WorkspaceBridge | null>;
   onUndoState: (s: UndoState) => void;
 }) {
-  const { locale, home, opened, covered } = props;
+  const { locale, home, opened, covered, transfer } = props;
   const core = home.core;
   /** A viewer of a server's workspace (05 §16): nothing here is offered to be made. */
   const onlyLooks = useOnlyLooks();
   const owns = useOwns();
   const isFixed = useFixed();
   const isAnothers = useAnothers();
-  const server = useServer()?.home;
+  const scope = useServer();
+  const server = scope?.home;
   /** Whose the changes of the history are, and who takes them back (11 §5). */
   const writers = useMemo((): Writers | undefined => {
     if (!server) return undefined;
@@ -801,6 +830,8 @@ export function WorkspaceScreen(props: {
    * where the focus goes back when it is cancelled.
    */
   const [emptying, setEmptying] = useState<{ count: number; back?: HTMLElement } | null>(null);
+  /** «Перенести на сервер» (06 §21.1): the board it is about. */
+  const [sending, setSending] = useState<Sending | null>(null);
   /** Who hears «the folder one is in or the node chosen has changed» in 3D. */
   const mapChanged = useRef(new Set<() => void>());
   /** «Клавиши» (06 §17), `?`. */
@@ -2472,12 +2503,13 @@ export function WorkspaceScreen(props: {
   }, [locale]);
 
   // A list or a dialog over the screen behind its backdrop — «↗N», «Удалить
-  // везде?», «Очистить корзину?», «Импорт прерван», the import's report,
-  // «Своя иконка» — holds the keys while open.
+  // везде?», «Очистить корзину?», «Перенести на сервер», «Импорт прерван», the
+  // import's report, «Своя иконка» — holds the keys while open.
   const modal =
     external !== null ||
     removal !== null ||
     emptying !== null ||
+    sending !== null ||
     interrupted !== null ||
     importReport !== null ||
     ownPick !== null;
@@ -2512,6 +2544,7 @@ export function WorkspaceScreen(props: {
     search: searching?.lead === 'create' ? null : searching,
     removal,
     emptying,
+    sending,
     interrupted,
     importReport,
     ownPick,
@@ -2971,6 +3004,7 @@ export function WorkspaceScreen(props: {
         const ed = editor.current;
         return view && ed ? { view, editor: ed } : null;
       },
+      say: (key, params, label, run) => toast(key, params, false, { label, run }),
       leave: async () => {
         if (leaving.current) return { picture: Promise.resolve() };
         leaving.current = true;
@@ -2985,7 +3019,7 @@ export function WorkspaceScreen(props: {
         return { picture };
       },
     };
-  }, [home, opened.workspace.id, props.bridge, walk]);
+  }, [home, opened.workspace.id, props.bridge, walk, toast]);
 
   // Another tab: the same canvas, the other workspace's root network.
   useEffect(() => {
@@ -3224,6 +3258,66 @@ export function WorkspaceScreen(props: {
     }
     refreshTrash();
     await loadRef.current();
+  };
+
+  /**
+   * «Перенести на сервер…» (06 §21.1): the window opens with all it says —
+   * what stays here, how large the board is, the servers this device knows.
+   */
+  const askSend = async (id: string) => {
+    if (!transfer) return;
+    await allSettled();
+    await docs.current?.flush();
+    const [facts, servers] = await Promise.all([core.boardFacts(id), transfer.desk.servers()]);
+    setSending({ id, name: facts.name || t(locale, 'note.untitled'), facts, servers });
+  };
+  /** The board as it is now, every letter of it. */
+  const packBoard = async (id: string) => {
+    await allSettled();
+    await docs.current?.flush();
+    return core.boardArchive(id);
+  };
+  /**
+   * The board is on the server, and only now it leaves for the trash (05 §17
+   * rule 4) — or stays: by one's wish, or as the window was closed before the
+   * answer. A trash that is refused leaves it here too, and the transfer known.
+   */
+  const boardSent = async ({ id, name }: Sending, at: SentBoard, how: SentHow) => {
+    // Closed before the answer, its window may have given way to another board's.
+    if (how !== 'late') setSending(null);
+    const { origin, account, space, board: there } = at;
+    let gone = how === 'moved';
+    if (gone) {
+      try {
+        await coreStep([{ op: 'trash', ids: [id] }], 'ws.change.toServer', { name });
+        await (view3dRef.current === '3d' ? afterMapStep() : loadRef.current());
+        refreshTrash();
+      } catch (e) {
+        gone = false;
+        failed(e);
+      }
+    }
+    if (gone || how === 'both') {
+      arrived(`${opened.workspace.id}/${id}`, { origin, account: account.id, space });
+    }
+    const key = gone ? 'send.done' : how === 'late' ? 'send.late' : 'send.doneBoth';
+    const place = { t: 'board', space, board: there } as const;
+    toast(key, { name }, false, {
+      label: 'home.openCard',
+      run: () => transfer?.onServer({ origin, account, place }),
+    });
+  };
+  /** One board's way between the computer and a server (05 §17): what its menu offers. */
+  const boardWays = (n: { id: string; kind: NodeKind }): MenuEntry[] => {
+    if (n.kind !== 'board') return [];
+    const copyBoard = scope?.copy;
+    if (copyBoard) {
+      const onSelect = () => copyBoard(opened.workspace.id, n.id);
+      return [{ label: t(locale, 'copy.open'), separated: true, onSelect }];
+    }
+    if (scope || !transfer) return [];
+    const onSelect = () => void askSend(n.id).catch(failed);
+    return [{ label: t(locale, 'send.open'), separated: true, onSelect }];
   };
 
   /**
@@ -4771,6 +4865,7 @@ export function WorkspaceScreen(props: {
             { label: t(locale, 'map.ctx.frame'), hint: 'F', onSelect: () => map.act('frame', id) },
           ]
         : []),
+      ...boardWays(item),
       // `E` turns the picture here (☑ Q-08-22): the template's flag is in this menu alone.
       ...(onlyLooks || !item.parent ? [] : [flag('key', 'R', true), flag('template')]),
       ...(onlyLooks || !item.parent
@@ -4795,6 +4890,15 @@ export function WorkspaceScreen(props: {
   /** A node's name: on the canvas, or anywhere in the workspace (a window over 3D). */
   const nameOf = (id: string) =>
     g?.nodes.get(id)?.name ?? tree.find((i) => i.id === id)?.name ?? '';
+
+  // A board copied here from a server is opened as its workspace comes (06 §21.2).
+  const { aim, onAimed } = props;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once the board is in the tree
+  useEffect(() => {
+    if (!aim || !net || !tree.some((i) => i.id === aim)) return;
+    onAimed?.();
+    void selectLayer(aim, 'float');
+  }, [aim, net, tree]);
 
   /**
    * The right button's menu (06 §5): for a node, a wire, or the bare canvas.
@@ -4904,7 +5008,9 @@ export function WorkspaceScreen(props: {
           { label: t(locale, 'ctx.copyLink'), onSelect: () => copy(`[[${n.name}]]`) },
         ]
       : [];
-    if (onlyLooks) return [...items, ...links];
+    // One board's way out (06 §21): of several chosen, none is meant.
+    const ways = ed.selected.length <= 1 ? boardWays(n) : [];
+    if (onlyLooks) return [...items, ...links, ...ways];
     // A board one is no editor of (05 §16 rule 4): its place is the network's,
     // its name and looks are not.
     const looked = isFixed(n);
@@ -5012,7 +5118,7 @@ export function WorkspaceScreen(props: {
         line('distributeY'),
       );
     }
-    items.push(...links);
+    items.push(...links, ...ways);
     // Two commands, not side by side (06 §12.3): «Убрать отсюда» and «Удалить везде».
     items.push({
       label: t(locale, 'ctx.delete'),
@@ -5441,6 +5547,7 @@ export function WorkspaceScreen(props: {
           onEmptyTrash={() =>
             askEmptyTrash(document.querySelector<HTMLElement>('.layers-trash-empty') ?? undefined)
           }
+          more={boardWays}
           onMove={(ids, to) => moves.current.layers(ids, to)}
           placeable={(to, ids) => placeableRef.current(to, ids)}
         />
@@ -5694,6 +5801,19 @@ export function WorkspaceScreen(props: {
             if (emptying.back?.isConnected) emptying.back.focus();
             else focusCanvas();
           }}
+        />
+      ) : null}
+      {sending && transfer ? (
+        <SendBoardWindow
+          locale={locale}
+          desk={transfer.desk}
+          servers={sending.servers}
+          from={`${opened.workspace.id}/${sending.id}`}
+          name={sending.name}
+          facts={sending.facts}
+          pack={() => packBoard(sending.id)}
+          onSent={(at, how) => void boardSent(sending, at, how).catch(failed)}
+          onClose={() => setSending(null)}
         />
       ) : null}
       {iconPick ? (
@@ -5961,6 +6081,7 @@ export function WorkspaceScreen(props: {
             onChange={() => undefined}
             onFocus={setBoardFocus}
             onEscape={() => escapeWindow('board')}
+            onSend={transfer && !scope ? () => void askSend(board.id).catch(failed) : undefined}
             onReady={(handle) => {
               // For e2e: the scene of the open board.
               const hook = (window as unknown as { __strataWs?: Record<string, unknown> })

@@ -57,6 +57,7 @@ const clearingScreen: Parameters<typeof keepsFocusFromCanvas>[0] = {
   search: null,
   removal: null,
   emptying: null,
+  sending: null,
   interrupted: null,
   importReport: null,
   ownPick: null,

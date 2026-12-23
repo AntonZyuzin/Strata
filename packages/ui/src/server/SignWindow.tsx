@@ -1,6 +1,7 @@
 import { type Me, type ServerApi, ServerError, type ServerInfo } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useId, useRef, useState } from 'react';
+import { keepTab } from '../focusTrap';
 import { Glyph } from '../TabBar';
 import { hostOf, serverErrorText, unencrypted } from './page';
 import { Failure, Field, PasswordField } from './parts';
@@ -43,11 +44,21 @@ export function SignWindow(props: {
   origin: string;
   /** The desktop's way back to the device. */
   onClose?: (() => void) | undefined;
+  /** A window over the screen one is on, not a screen of its own (06 §21.1): what is behind hears no key. */
+  over?: boolean | undefined;
   onIn: (me: Me) => void;
   /** The server is not as it was said: someone was first to set it up. */
   onStale: () => void;
 }) {
-  const { locale, api, info } = props;
+  const { locale, api, info, over } = props;
+  const box = useRef<HTMLFormElement>(null);
+  // Over a screen the keys go back to what opened it; read before a field takes them.
+  useEffect(() => {
+    const from = over ? document.activeElement : null;
+    return () => {
+      if (from instanceof HTMLElement && from.isConnected) from.focus();
+    };
+  }, [over]);
   const [mode, setMode] = useState<SignMode>(info.setup === 'open' ? 'setup' : 'in');
   const [login, setLogin] = useState(props.login);
   const [name, setName] = useState('');
@@ -171,10 +182,15 @@ export function SignWindow(props: {
     ((mode === 'up' || mode === 'setup') && !name.trim()) ||
     (mode === 'new' && !next);
 
+  const Screen = over ? 'div' : 'main';
+  const Title = over ? 'h2' : 'h1';
+  const back = t(locale, over ? 'home.cancel' : 'servers.back');
   return (
-    <main className="srv-door">
+    <Screen className={over ? 'dialog-backdrop' : 'srv-door'}>
       <form
+        ref={box}
         className="window srv-sign"
+        {...(over ? { role: 'dialog', 'aria-modal': true, tabIndex: -1 } : {})}
         aria-labelledby={`${id}-title`}
         data-mode-sign={mode}
         noValidate
@@ -183,19 +199,23 @@ export function SignWindow(props: {
           if (!empty) void send();
         }}
         onKeyDown={(e) => {
+          if (over) {
+            e.stopPropagation();
+            keepTab(e, box.current);
+          }
           if (e.key === 'Escape') onClose?.();
         }}
       >
         <header className="window-title">
-          <h1 id={`${id}-title`} title={title}>
+          <Title id={`${id}-title`} title={title}>
             {title}
-          </h1>
+          </Title>
           {onClose ? (
             <button
               type="button"
               className="window-close"
-              aria-label={t(locale, 'servers.back')}
-              title={t(locale, 'servers.back')}
+              aria-label={back}
+              title={back}
               onClick={onClose}
             >
               ×
@@ -340,6 +360,6 @@ export function SignWindow(props: {
           </p>
         ) : null}
       </form>
-    </main>
+    </Screen>
   );
 }

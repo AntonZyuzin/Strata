@@ -14,7 +14,7 @@ import { loadPrefs, type Prefs, savePrefs } from './prefs';
 import { Prototype } from './proto/Prototype';
 import { useReadable } from './readable';
 import { Shell } from './Shell';
-import type { ServerPlace } from './server/DeviceServers';
+import type { BoardHere, ServerPlace } from './server/DeviceServers';
 import { onServer } from './server/page';
 import { ServerGate } from './server/ServerGate';
 
@@ -103,6 +103,9 @@ export function App() {
   }, [served]);
   const [visit, setVisit] = useState<{ n: number; to: ServerPlace } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** The board copied from the server one comes back from (06 §21.2). */
+  const [aim, setAim] = useState<BoardHere | null>(null);
+  const onAimed = useCallback(() => setAim(null), []);
   const [starting, setStarting] = useState(true);
   const goTo = useCallback((to: ServerPlace) => {
     setNote(null);
@@ -156,7 +159,7 @@ export function App() {
     );
   }
 
-  if (screen === 'home' && desk && visit && way) {
+  if (screen === 'home' && desk && home && visit && way) {
     const { origin, account, place } = visit.to;
     return (
       <ServerGate
@@ -168,9 +171,11 @@ export function App() {
         place={place}
         device={{
           desk,
+          home,
           account,
-          onLeave: (said) => {
+          onLeave: (said, board) => {
             setNote(said ?? null);
+            setAim(board ?? null);
             setVisit(null);
           },
           onAccount: (a) => goTo({ origin, account: a }),
@@ -203,6 +208,8 @@ export function App() {
         onServer={goTo}
         note={note}
         starting={starting}
+        aim={aim}
+        onAimed={onAimed}
       />
     );
   }

@@ -77,6 +77,29 @@ export interface Notice {
   seen: boolean;
 }
 
+/** An answer to a call about the talk; a refusal is thrown. */
+function answered(text: string): unknown {
+  const v = JSON.parse(text) as {
+    type: string;
+    message?: string;
+    invalid?: boolean;
+    code?: string;
+  };
+  if (v.type === 'error') throw new CoreError(v.message ?? '', v.invalid === true, v.code);
+  return v;
+}
+
+/** How many comments one sees on a board: what a copy of it leaves behind (05 §17, 06 §21.2). */
+export async function countComments(
+  line: Pick<Connection, 'call'>,
+  ws: string,
+  canvas: string,
+): Promise<number> {
+  const said = answered(await line.call(ws, JSON.stringify({ call: 'threads', canvas })));
+  const { threads } = said as { threads: Thread[] };
+  return threads.reduce((n, th) => n + th.comments.length, 0);
+}
+
 /** The talk of one board while its window is open. */
 export class Talk {
   private now: TalkState = { ready: false, threads: [], people: new Map() };
@@ -222,13 +245,6 @@ export class Talk {
     if (!reads && this.line.state !== 'online') {
       throw new CoreError('no connection to the server', false, 'offline');
     }
-    const v = JSON.parse(await this.line.call(this.ws, JSON.stringify(request))) as {
-      type: string;
-      message?: string;
-      invalid?: boolean;
-      code?: string;
-    };
-    if (v.type === 'error') throw new CoreError(v.message ?? '', v.invalid === true, v.code);
-    return v;
+    return answered(await this.line.call(this.ws, JSON.stringify(request)));
   }
 }

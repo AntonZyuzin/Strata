@@ -84,6 +84,58 @@ describe('the browser keeps what a call wrote (10 §3.3)', () => {
     expect((await again.tree()).map((n) => n.id)).not.toContain(note);
   });
 
+  it('a board copied from a server comes into a workspace, open or not, or with a new one', async () => {
+    // 05 §17, 06 §21.2: the shelf has it at once, and no tab opens or closes.
+    const shelf = memoryShelf();
+    const home = await browserHome(shelf);
+    const from = await home.create('Откуда');
+    const board = newId();
+    await home.core.apply(
+      [{ op: 'createNode', id: board, kind: 'board', name: 'Эскиз', net: from.root, x: 0, y: 0 }],
+      { key: 'proto.change.create', params: { name: 'Эскиз' } },
+    );
+    expect(await home.core.boardFacts(board)).toMatchObject({
+      name: 'Эскиз',
+      wires: 0,
+      locked: false,
+    });
+    const zip = await home.core.boardArchive(board);
+    const names = async (id: string) =>
+      (await (await reread(shelf, id)).tree()).flatMap((n) => (n.parent ? [n.name] : []));
+
+    const open = await home.create('Открытое');
+    const into = await home.takeBoard(zip, { id: open.workspace.id });
+    expect(into.workspace.name).toBe('Открытое');
+    expect(into.board).not.toBe(board);
+    expect(await names(open.workspace.id)).toEqual(['Эскиз']);
+    // It is a step of the undo of the tab it came into.
+    expect((await home.core.history()).undo?.key).toBe('core.change.board');
+    await home.core.undo();
+    expect(await names(open.workspace.id)).toEqual([]);
+
+    await home.release(from.workspace.id);
+    await home.takeBoard(zip, { id: from.workspace.id });
+    expect(await names(from.workspace.id)).toEqual(['Эскиз', 'Эскиз']);
+    expect((await home.home()).current).toBe(open.workspace.id);
+
+    const made = await home.takeBoard(zip, { name: ' Эскиз ' });
+    expect(made.workspace.name).toBe('Эскиз');
+    expect(await names(made.workspace.id)).toEqual(['Эскиз']);
+    const list = (await browserHome(shelf)).home();
+    expect((await list).workspaces.map((w) => w.name).sort()).toEqual([
+      'Открытое',
+      'Откуда',
+      'Эскиз',
+    ]);
+
+    // What is no board leaves no workspace.
+    const whole = await home.exportArchive(from.workspace.id);
+    await expect(
+      home.takeBoard(whole ?? new Uint8Array(), { name: 'Пусто' }),
+    ).rejects.toMatchObject({ code: 'not-a-board' });
+    expect((await home.home()).workspaces).toHaveLength(3);
+  });
+
   it('a call that reads leaves the shelf as it was', async () => {
     const shelf = memoryShelf();
     const writes: string[] = [];

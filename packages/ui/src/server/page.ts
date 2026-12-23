@@ -106,6 +106,9 @@ const CODES = new Set([
   'depends',
   'not-archive',
   'newer-archive',
+  // A board brought (05 §17).
+  'not-a-board',
+  'taken',
 ]);
 const SAME: Record<string, string> = {
   'no-such': 'closed',

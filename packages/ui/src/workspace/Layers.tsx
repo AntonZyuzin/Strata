@@ -3,7 +3,7 @@ import type { OpenAs } from '@strata/canvas';
 import { people } from '@strata/design-tokens';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { ContextMenu } from '../ContextMenu';
+import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { Icon, nodeIcon } from '../icons/Icon';
 import { useFixed, useOnlyLooks, useOwns } from '../server/context';
 import { Glyph, IconButton } from '../TabBar';
@@ -69,6 +69,8 @@ export function Layers(props: {
   onFixed: () => void;
   /** What a network may take (05 §5 rules 3–4); null until the core answers. */
   placeable: (net: string, ids: readonly string[]) => Placeable | null;
+  /** What else may be done with a node, at the end of its menu: a board's way to a server (06 §21). */
+  more?: ((item: TreeItem) => MenuEntry[]) | undefined;
   /** Its inner edge, which sizes it (06 §2.1, 07 §8.2). */
   edge?: ReactNode;
 }) {
@@ -366,6 +368,7 @@ export function Layers(props: {
                     onSelect: () => props.onColor(menu.id, menu.x, menu.y),
                   },
                 ]),
+            ...(menuItem ? (props.more?.(menuItem) ?? []) : []),
           ]}
           onClose={() => setMenu(null)}
         />

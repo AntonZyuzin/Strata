@@ -241,6 +241,8 @@ export type CoreRequest =
   | { call: 'external'; net: string; id: string }
   | { call: 'people' }
   | { call: 'ownIcons' }
+  | { call: 'boardFacts'; id: string }
+  | { call: 'boardArchive'; id: string }
   | { call: 'putAsset'; bytes: string }
   | { call: 'asset'; sha: string }
   | {
@@ -491,6 +493,17 @@ export interface NodeDetails extends NodeAttrs {
   aliases?: string[];
   /** User attributes (05 §6.2): a vault's other properties (13 §2.3). */
   props?: { key: string; value: unknown }[];
+}
+
+/** What does not go with a board, and what may keep it from going (05 §17, 06 §21). */
+export interface BoardFacts {
+  name: string;
+  /** Bytes of its drawing, pictures in it. */
+  size: number;
+  /** Wires to other nodes: they stay. */
+  wires: number;
+  /** It is locked (05 §7): not one to go to the trash. */
+  locked: boolean;
 }
 
 /**
@@ -755,6 +768,8 @@ type CoreResponse =
   | { type: 'external'; wires: ExternalWire[] }
   | { type: 'people'; people: Person[] }
   | { type: 'ownIcons'; icons: string[] }
+  | { type: 'boardFacts'; facts: BoardFacts }
+  | { type: 'boardArchive'; zip: string }
   | { type: 'asset'; sha: string; bytes?: string }
   | { type: 'importing'; progress: ImportProgress | null; history: History }
   | { type: 'interrupted'; label: ChangeLabel | null }
@@ -963,6 +978,16 @@ export class Core {
     return expect(await this.call({ call: 'ownIcons' }), 'ownIcons').icons;
   }
 
+  /** What one is told of a board before it goes somewhere else (05 §17). */
+  async boardFacts(id: string): Promise<BoardFacts> {
+    return expect(await this.call({ call: 'boardFacts', id }), 'boardFacts').facts;
+  }
+
+  /** The board alone as a `.strata.zip` (05 §17 rule 1); of a server's — `ServerApi`. */
+  async boardArchive(id: string): Promise<Uint8Array> {
+    return fromBase64(expect(await this.call({ call: 'boardArchive', id }), 'boardArchive').zip);
+  }
+
   /** A picture or a file into the workspace; its SHA-256 back. */
   async putAsset(bytes: Uint8Array): Promise<string> {
     return expect(await this.call({ call: 'putAsset', bytes: toBase64(bytes) }), 'asset').sha;
@@ -1097,6 +1122,12 @@ export interface Opened {
   root: string;
 }
 
+/** A board that came into a workspace of this device (05 §17): where it lies, and its id there. */
+export interface TakenBoard {
+  workspace: WorkspaceEntry;
+  board: string;
+}
+
 /** The home screen's side of the core: the workspaces of this device. */
 /** A copy of a workspace's store (10 §3.5): a day's, or the store as it was before a restore. */
 export interface Backup {
@@ -1188,6 +1219,11 @@ export interface HomeBackend {
    * `import` scenario measures the canvas meanwhile (14 §6, NFR-41).
    */
   importSynth(notes: number, options: ImportOptions): Promise<Opened & { job: ImportJob }>;
+  /**
+   * The board of an archive made for it (05 §17) into workspace `into`, or
+   * into a new one called so; no tab opens or closes for it.
+   */
+  takeBoard(zip: Uint8Array, into: { id: string } | { name: string }): Promise<TakenBoard>;
   /** Calls for the open workspace. */
   readonly core: Core;
   /** What the open workspace hears from its server (ADR-0018); none — all are this device's. */
@@ -1215,6 +1251,7 @@ type HomeResponse =
   | { type: 'preview'; png: string | null }
   | { type: 'backups'; backups: Backup[]; second?: Backup[] }
   | { type: 'copies'; path: string; name: string; backups: Backup[] }
+  | ({ type: 'taken' } & TakenBoard)
   | { type: 'done' };
 
 /**
@@ -1325,5 +1362,11 @@ export function jsonHome(
       return importing({ call: 'importVault', path: from, options });
     },
     importSynth: (notes, options) => importing({ call: 'importSynth', notes, options }),
+    takeBoard: async (zip, to) => {
+      const into = 'id' in to ? { into: to.id } : { name: to.name };
+      const r = await call({ call: 'takeBoard', zip: toBase64(zip), ...into });
+      if (r.type !== 'taken') throw new CoreError(`expected taken, got ${r.type}`, false);
+      return { workspace: r.workspace, board: r.board };
+    },
   };
 }

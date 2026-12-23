@@ -961,6 +961,20 @@
   width: min(48ch, calc(100vw - 32px));
 }
 
+/* --- a board between the computer and a server */
+
+/* One width for what it does and what it is doing: «Отмена» stays under the pointer. */
+.srv-move-go {
+  min-width: 14ch;
+}
+
+/* While the board is on its way nothing is chosen anew: off, as every control that is. */
+.srv-move .field:disabled,
+.srv-move .check:has(:disabled) {
+  color: var(--st-color-text-disabled);
+  cursor: default;
+}
+
 /* On a server from the device: the way back, and which server it is. */
 .srv-crumb {
   display: flex;

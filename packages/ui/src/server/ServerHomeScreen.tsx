@@ -8,7 +8,7 @@ import {
   type SpaceRow,
 } from '@strata/backend';
 import { formatAgo, type Locale, t } from '@strata/i18n';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
 import { Icon } from '../icons/Icon';
@@ -66,6 +66,10 @@ export function ServerHomeScreen(props: {
   onSpace: (id: string) => void;
   onBoard: (b: Pick<BoardRow, 'space' | 'id' | 'name'>) => void;
   onShare: (what: Shared) => void;
+  /** «Скопировать на компьютер…» of a board (06 §21.2). */
+  onCopy?: ((space: string, board: string) => void) | undefined;
+  /** A word of the shell's, among this screen's own. */
+  toast?: ReactNode;
 }) {
   const { locale, home, me, lists } = props;
   const { api } = home;
@@ -220,6 +224,14 @@ export function ServerHomeScreen(props: {
   const boardMenu = (b: BoardRow): MenuEntry[] => [
     { label: t(locale, 'home.openCard'), onSelect: () => props.onBoard(b) },
     { label: t(locale, 'share.open'), onSelect: () => share(b) },
+    ...(props.onCopy
+      ? [
+          {
+            label: t(locale, 'copy.open'),
+            onSelect: () => props.onCopy?.(b.space, b.id),
+          },
+        ]
+      : []),
     ...(atLeast(b.role, 'editor')
       ? [
           {
@@ -465,6 +477,7 @@ export function ServerHomeScreen(props: {
             </button>
           </li>
         ) : null}
+        {props.toast}
       </ul>
       {menu ? (
         <ContextMenu

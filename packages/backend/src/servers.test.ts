@@ -130,6 +130,19 @@ describe('the servers of a device (11 §7.5)', () => {
     });
   });
 
+  it('a board goes to a server by one request, its ids in the address (05 §17)', async () => {
+    const { desk, asked } = shell();
+    const api = new ServerApi(desk.carrier('http://nas', 'A1'));
+    await api.takeBoard('S1', 'B1', bytes('zip'));
+    await api.takeBoard('S2', 'B1', bytes('zip'), 'Моё & всё');
+    await api.boardArchive('S1', 'B1');
+    expect(asked.map((a) => [a.method, a.path, a.body])).toEqual([
+      ['PUT', '/api/v1/spaces/S1/boards/B1', 'zip'],
+      ['PUT', `/api/v1/spaces/S2/boards/B1?name=${encodeURIComponent('Моё & всё')}`, 'zip'],
+      ['GET', '/api/v1/spaces/S1/boards/B1/archive', ''],
+    ]);
+  });
+
   it('messages go in their order, one call at a time, also those said before the line has a number', async () => {
     const sent: string[][] = [];
     let let_go: (() => void) | null = null;

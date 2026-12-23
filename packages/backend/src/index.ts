@@ -1,5 +1,6 @@
 export {
   type Comment,
+  countComments,
   type Notice,
   type Reaction,
   type Spot,

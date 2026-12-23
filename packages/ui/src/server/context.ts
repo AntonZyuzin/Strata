@@ -12,6 +12,8 @@ export interface ServerScope {
   origin: string;
   /** Opens «Поделиться» of a board. */
   share: (space: string, board: string) => void;
+  /** Opens «Скопировать на компьютер» of a board (06 §21.2); null — one has no account here. */
+  copy: ((space: string, board: string) => void) | null;
 }
 
 export const ServerContext = createContext<ServerScope | null>(null);

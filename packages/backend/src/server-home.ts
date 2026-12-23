@@ -184,5 +184,7 @@ export function serverHome(
     },
     importVault: none('no vaults'),
     importSynth: none('no vaults'),
+    // A board comes to a server by a request of its own (`ServerApi.takeBoard`).
+    takeBoard: none('the boards brought to it'),
   };
 }

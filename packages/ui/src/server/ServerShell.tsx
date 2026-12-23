@@ -1,11 +1,13 @@
 import {
   type BoardRow,
+  countComments,
   type KnownAccount,
   type Me,
   type Opened,
   ServerError,
   type ServerHome,
   type ServerInfo,
+  type TakenBoard,
 } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +27,7 @@ import {
 import { AccessWindow, type Shared } from './AccessWindow';
 import { AdminWindow } from './AdminWindow';
 import { BoardScreen } from './BoardScreen';
+import { type BoardToCopy, CopyBoardWindow } from './CopyBoardWindow';
 import { NoticesButton } from './comments/NoticesButton';
 import { ServerContext, type ServerScope, useOnlyLooks } from './context';
 import type { DeviceSide } from './DeviceServers';
@@ -72,6 +75,9 @@ type Screen =
 
 type Over = 'settings' | 'welcome' | 'keys' | 'profile' | 'admin';
 
+/** How long it is said that a board is copied, with the way to it: as a toast with a step, ms. */
+const COPIED_MS = 10_000;
+
 /** A viewer is told so before a step is refused. */
 function OnlyLooks({ locale }: { locale: Locale }) {
   return useOnlyLooks() ? (
@@ -116,6 +122,14 @@ export function ServerShell(props: {
   const [boardUndo, setBoardUndo] = useState<BoardUndo | null>(null);
   const [over, setOver] = useState<Over | null>(null);
   const [shared, setShared] = useState<Shared | null>(null);
+  /** «Скопировать на компьютер» (06 §21.2), and the board it has just copied. */
+  const [copying, setCopying] = useState<BoardToCopy | null>(null);
+  const [copied, setCopied] = useState<{ name: string; b: TakenBoard } | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(null), COPIED_MS);
+    return () => clearTimeout(id);
+  }, [copied]);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   /** The lists changed on the server: the home reads them again. */
   const [lists, setLists] = useState(0);
@@ -309,10 +323,27 @@ export function ServerShell(props: {
         })
     : undefined;
 
+  const deviceHome = device?.home;
+  const { boardMax } = props.info;
   const scope = useMemo<ServerScope>(
     () => ({
       home,
       origin: props.origin,
+      // What stays behind is known before the window is there: nothing moves in it then.
+      copy: (space, board) =>
+        void act(async () => {
+          if (home.line.state !== 'online') throw new ServerError('offline', 'no line');
+          // A server of before boards were copied knows of no such thing (05 §17).
+          if (boardMax === undefined) throw new ServerError('older', 'no boards');
+          await home.line.open(space);
+          const [facts, comments, here] = await Promise.all([
+            home.at(space).core.boardFacts(board),
+            countComments(home.line, space, board),
+            deviceHome?.home(),
+          ]);
+          const workspaces = here?.workspaces.filter((w) => !w.missing) ?? null;
+          setCopying({ space, board, facts, comments, workspaces });
+        }),
       share: (space, board) =>
         void home
           .at(space)
@@ -320,7 +351,7 @@ export function ServerShell(props: {
           .then((n) => setShared({ t: 'board', space, board, name: n.name }))
           .catch((e: unknown) => setError(errorText(localeRef.current, e))),
     }),
-    [home, props.origin],
+    [home, props.origin, deviceHome, boardMax, act],
   );
 
   /** What one had open here is named by one's tabs: they go as one goes. */
@@ -367,6 +398,26 @@ export function ServerShell(props: {
       to();
     });
   const back = device ? () => leave(() => device.onLeave()) : undefined;
+
+  /** The copy is there: said where one is, with the way to it (06 §21.2). */
+  const tellCopied = (name: string, b: TakenBoard) => {
+    const params = { name, space: b.workspace.name };
+    if (screen.t !== 'space' || !bridge.current) setCopied({ name, b });
+    else bridge.current.say('copy.done', params, 'home.openCard', () => toCopy(b));
+  };
+  const toCopy = (b: TakenBoard) =>
+    leave(() => device?.onLeave(undefined, { workspace: b.workspace.id, board: b.board }));
+  const copiedText = copied
+    ? t(locale, 'copy.done', { name: copied.name, space: copied.b.workspace.name })
+    : '';
+  const copiedToast = copied ? (
+    <li className="toast">
+      <span title={copiedText}>{copiedText}</span>
+      <button type="button" onClick={() => toCopy(copied.b)}>
+        {t(locale, 'home.openCard')}
+      </button>
+    </li>
+  ) : null;
 
   const entries: MenuEntry[] = [
     { label: t(locale, 'account.profile'), onSelect: () => setOver('profile') },
@@ -488,7 +539,7 @@ export function ServerShell(props: {
               home={home}
               opened={screen.opened}
               prefs={prefs}
-              covered={over !== null || shared !== null || menu !== null}
+              covered={over !== null || shared !== null || copying !== null || menu !== null}
               app={{
                 save,
                 open: () => importInput.current?.click(),
@@ -502,17 +553,22 @@ export function ServerShell(props: {
               onUndoState={setUndo}
             />
           ) : screen.t === 'board' ? (
-            <BoardScreen
-              key={`${screen.space}/${screen.board}`}
-              locale={locale}
-              space={screen.space}
-              board={screen.board}
-              thread={screen.thread}
-              onName={(name) => addTab(boardTab(screen.space, screen.board, name))}
-              onUndo={setBoardUndo}
-              onSpace={(space) => void act(() => openSpace(space))}
-              onHome={goHome}
-            />
+            <>
+              <BoardScreen
+                key={`${screen.space}/${screen.board}`}
+                locale={locale}
+                space={screen.space}
+                board={screen.board}
+                thread={screen.thread}
+                onName={(name) => addTab(boardTab(screen.space, screen.board, name))}
+                onUndo={setBoardUndo}
+                onSpace={(space) => void act(() => openSpace(space))}
+                onHome={goHome}
+              />
+              <ul className="toasts srv-toasts" aria-live="polite">
+                {copiedToast}
+              </ul>
+            </>
           ) : (
             <ServerHomeScreen
               locale={locale}
@@ -527,6 +583,8 @@ export function ServerShell(props: {
                 void act(() => openBoard(b.space, b.id, b.name))
               }
               onShare={setShared}
+              onCopy={scope.copy ?? undefined}
+              toast={copiedToast}
             />
           )}
           {over === 'settings' ? (
@@ -563,6 +621,19 @@ export function ServerShell(props: {
               setShared(null);
               setLists((n) => n + 1);
             }}
+          />
+        ) : null}
+        {copying ? (
+          <CopyBoardWindow
+            locale={locale}
+            api={home.api}
+            what={copying}
+            home={deviceHome}
+            onDone={(b) => {
+              setCopying(null);
+              if (b) tellCopied(copying.facts.name || t(locale, 'note.untitled'), b);
+            }}
+            onClose={() => setCopying(null)}
           />
         ) : null}
         {over === 'profile' ? (

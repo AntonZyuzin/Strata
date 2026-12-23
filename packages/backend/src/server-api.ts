@@ -101,6 +101,8 @@ export interface ServerInfo {
   guests: boolean;
   passwordMin: number;
   uploadMax: number;
+  /** The largest drawing a board brought here may have, bytes; none — a server before it took any. */
+  boardMax?: number;
   /** Where the source of this version is (AGPL §13). */
   source: string;
 }
@@ -452,6 +454,23 @@ export class ServerApi {
 
   async boards(): Promise<BoardRow[]> {
     return (await this.ask<{ boards: BoardRow[] }>('GET', '/boards')).boards;
+  }
+
+  /**
+   * A board of the device (05 §17, 11 §7.3) as node `board` of workspace
+   * `space`: one's own there, closed to the rest. `name` — the workspace is
+   * a new one, of this name. The ids are the sender's choice: the same ones
+   * after a lost answer bring no second board, and one that is not free is
+   * `taken`.
+   */
+  async takeBoard(space: string, board: string, zip: Uint8Array, name?: string): Promise<void> {
+    const as = name === undefined ? '' : `?name=${encodeURIComponent(name)}`;
+    await this.sendFile('PUT', path`/spaces/${space}/boards/${board}` + as, zip);
+  }
+
+  /** A copy of the board alone as a `.strata.zip` (05 §17, 11 §7.4). */
+  boardArchive(space: string, board: string): Promise<Uint8Array> {
+    return this.send('GET', path`/spaces/${space}/boards/${board}/archive`);
   }
 
   boardAccess(space: string, board: string): Promise<BoardAccess> {

@@ -24,6 +24,7 @@ import { CommentList } from '../server/comments/CommentList';
 import { useComments } from '../server/comments/useComments';
 import { useBoardRole, useServer } from '../server/context';
 import { pathOf } from '../server/page';
+import { MoreButton } from '../server/parts';
 import { Glyph } from '../TabBar';
 import {
   DockEdge,
@@ -153,6 +154,8 @@ export function BoardWindow(props: {
   /** `Esc` Excalidraw has no use for, or `U`: out of the board (06 §13.1). */
   onEscape: () => void;
   onClose: () => void;
+  /** «Перенести на сервер…» of a board of the device (06 §21.1); none — there is no way to one. */
+  onSend?: (() => void) | undefined;
   onReady?: (handle: BoardHandle) => void;
   /**
    * The board is the whole screen (06 §16, ADR-0018), its name on the tab: a
@@ -308,6 +311,29 @@ export function BoardWindow(props: {
         {t(locale, 'share.open')}
       </button>
     ) : null;
+  // What is done with the whole board: its way between the computer and a server (06 §21).
+  const { onSend } = props;
+  const copyBoard = server?.copy;
+  const whole: MenuEntry[] =
+    copyBoard && ids
+      ? [
+          {
+            label: t(locale, 'copy.open'),
+            onSelect: () => copyBoard(ids.workspace, ids.board),
+          },
+        ]
+      : onSend
+        ? [{ label: t(locale, 'send.open'), onSelect: onSend }]
+        : [];
+  const [more, setMore] = useState<{ x: number; y: number } | null>(null);
+  const moreButton =
+    whole.length > 0 ? (
+      <MoreButton
+        label={t(locale, 'home.actions', { name: title })}
+        className={alone ? undefined : 'window-tool'}
+        onOpen={(x, y) => setMore({ x, y })}
+      />
+    ) : null;
   const talking = comments ? (
     <button
       type="button"
@@ -436,6 +462,7 @@ export function BoardWindow(props: {
           </div>
           {talking}
           {share}
+          {moreButton}
         </header>
       ) : (
         <WindowTitle
@@ -448,11 +475,12 @@ export function BoardWindow(props: {
           onClose={props.onClose}
           onGrab={onTitleGrab}
           extra={
-            roleText || share || talking ? (
+            roleText || share || talking || moreButton ? (
               <>
                 {roleText ? <span className="srv-role-note">{roleText}</span> : null}
                 {talking}
                 {share}
+                {moreButton}
               </>
             ) : null
           }
@@ -639,6 +667,15 @@ export function BoardWindow(props: {
           label={t(locale, 'board.insert')}
           items={insertItems(inserting)}
           onClose={() => setInserting(null)}
+        />
+      ) : null}
+      {more ? (
+        <ContextMenu
+          x={more.x}
+          y={more.y}
+          label={t(locale, 'home.actions', { name: title })}
+          items={whole}
+          onClose={() => setMore(null)}
         />
       ) : null}
       {viewOnly ? null : (

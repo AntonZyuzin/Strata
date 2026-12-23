@@ -60,6 +60,7 @@ const READS = new Set([
   'external',
   'people',
   'ownIcons',
+  'boardFacts',
   'asset',
   'importProgress',
   'interrupted',

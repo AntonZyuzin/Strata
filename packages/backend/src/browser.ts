@@ -10,6 +10,7 @@ import {
   importJob,
   type Opened,
   type Profile,
+  type TakenBoard,
   toBase64,
   type WorkspaceEntry,
 } from './core';
@@ -390,6 +391,16 @@ export async function browserHome(
     });
     return { ...opened, job };
   };
+  /** One call of a workspace that may be behind the canvas; a refusal is thrown. */
+  const said = <T>(c: WasmCore, request: Record<string, unknown>): T => {
+    const out = JSON.parse(c.call(JSON.stringify(request))) as
+      | (T & { type: string })
+      | { type: 'error'; message: string; invalid: boolean; code?: string };
+    if (out.type !== 'error') return out as T;
+    const e = out as { message: string; invalid: boolean; code?: string };
+    throw new CoreError(e.message, e.invalid, e.code);
+  };
+
   return {
     where: 'browser',
     core,
@@ -417,16 +428,11 @@ export async function browserHome(
         const n = name.trim();
         if (!n) throw new CoreError('a workspace needs a name', true);
         const c = tabs.get(id) ?? (await load(id));
-        const out = JSON.parse(
-          c.call(
-            JSON.stringify({
-              call: 'apply',
-              label: { key: 'home.change.rename', params: { name: n } },
-              ops: [{ op: 'rename', id: c.root(), name: n }],
-            }),
-          ),
-        ) as { type: string; message?: string };
-        if (out.type === 'error') throw new CoreError(out.message ?? 'rename', true);
+        said(c, {
+          call: 'apply',
+          label: { key: 'home.change.rename', params: { name: n } },
+          ops: [{ op: 'rename', id: c.root(), name: n }],
+        });
         await shelf.set(ws(id), c.bytes());
         if (!tabs.has(id)) c.free();
         saved.workspaces = saved.workspaces.map((e) => (e.id === id ? { ...e, name: n } : e));
@@ -534,6 +540,42 @@ export async function browserHome(
     // V-10k, made by the core: the benchmark's `import` scenario (NFR-41).
     importSynth: (notes, options) =>
       later(() => importing('V-10k', { call: 'importSynth', notes, options })),
+    // As the desktop's: into a tab, a step of its undo, or into one taken from
+    // the shelf for the while of it. A new one is kept with the board in it.
+    takeBoard: (zip, to) =>
+      later(async (): Promise<TakenBoard> => {
+        const take = (c: WasmCore) =>
+          said<{ id: string }>(c, { call: 'takeBoard', zip: toBase64(zip) }).id;
+        if ('id' in to) {
+          const entry = saved.workspaces.find((e) => e.id === to.id);
+          if (!entry) throw new CoreError(`no workspace ${to.id} in this browser`, true);
+          const open = tabs.get(to.id);
+          const c = open ?? (await load(to.id));
+          try {
+            const board = take(c);
+            await shelf.set(ws(to.id), c.bytes());
+            return { workspace: entry, board };
+          } finally {
+            if (!open) c.free();
+          }
+        }
+        const name = to.name.trim();
+        if (!name) throw new CoreError('a workspace needs a name', true);
+        const c = WasmCore.create(name);
+        try {
+          const board = take(c);
+          const entry: WorkspaceEntry = { id: c.id(), name: c.rootName(), openedAt: now() };
+          const next: Saved = { ...saved, workspaces: [...saved.workspaces, entry] };
+          await shelf.batch([
+            [ws(entry.id), c.bytes()],
+            [HOME, encoded(next)],
+          ]);
+          saved = next;
+          return { workspace: entry, board };
+        } finally {
+          c.free();
+        }
+      }),
   };
 }
 

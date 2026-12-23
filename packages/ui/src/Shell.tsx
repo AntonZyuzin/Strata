@@ -1,6 +1,6 @@
 import type { HomeBackend, KnownServer, Opened, ServerDesk } from '@strata/backend';
 import { t } from '@strata/i18n';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   checkUpdate,
   installUpdate,
@@ -13,7 +13,12 @@ import { errorText } from './errors';
 import { download, HomeScreen } from './home/HomeScreen';
 import { SecondPlaceQuestion } from './home/SecondPlaceQuestion';
 import { type Prefs, reading } from './prefs';
-import { ConnectWindow, DeviceServers, type ServerPlace } from './server/DeviceServers';
+import {
+  type BoardHere,
+  ConnectWindow,
+  DeviceServers,
+  type ServerPlace,
+} from './server/DeviceServers';
 import { placeOf } from './server/page';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { type Tab, TabBar } from './TabBar';
@@ -65,6 +70,9 @@ export function Shell(props: {
   note: string | null;
   /** The app starts: the welcome and the updates are for then, not for a return from a server. */
   starting: boolean;
+  /** A board copied here from a server: one comes back to it (06 §21.2). */
+  aim: BoardHere | null;
+  onAimed: () => void;
 }) {
   const { prefs, home, desk } = props;
   const locale = prefs.locale;
@@ -84,9 +92,14 @@ export function Shell(props: {
    */
   const [welcome, setWelcome] = useState(() => props.starting && prefs.welcome === 'show');
   const [keys, setKeys] = useState(false);
+  /** The home screen reads its list again after a workspace was open. */
+  const [homeKey, setHomeKey] = useState(0);
   /** The servers this device knows; null till the shell says. */
   const [servers, setServers] = useState<KnownServer[] | null>(null);
   const [connecting, setConnecting] = useState(false);
+  // Read again with every return to the home: a board's way to a server may
+  // have begun with a new one (06 §21.1).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `homeKey` — the home comes back
   useEffect(() => {
     let live = true;
     void desk?.servers().then(
@@ -96,7 +109,7 @@ export function Shell(props: {
     return () => {
       live = false;
     };
-  }, [desk]);
+  }, [desk, homeKey]);
   /** The last server was forgotten, and its list went: the focus goes to the button left of it. */
   const forgot = useRef(false);
   const toConnect = useCallback((el: HTMLButtonElement | null) => {
@@ -113,8 +126,6 @@ export function Shell(props: {
   const [undo, setUndo] = useState<UndoState | null>(null);
   /** The tab just clicked: lit at once, before its workspace is open. */
   const [pending, setPending] = useState<string | null>(null);
-  /** The home screen reads its list again after a workspace was open. */
-  const [homeKey, setHomeKey] = useState(0);
   const bridge = useRef<WorkspaceBridge | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
   /** The home's «Импорт из Obsidian…» while the home is shown; asked for before, it waits for the home. */
@@ -216,6 +227,8 @@ export function Shell(props: {
     bridge.current = null;
     if (b) picture.current = (await b.leave()).picture;
   };
+  const awayRef = useRef(away);
+  awayRef.current = away;
 
   const show = useCallback((o: Opened) => {
     const tab = { id: o.workspace.id, name: o.workspace.name };
@@ -251,6 +264,38 @@ export function Shell(props: {
         setHomeKey((k) => k + 1);
       }),
     [],
+  );
+
+  // Back from a server to the board copied from there: its workspace first.
+  const { aim, onAimed } = props;
+  useEffect(() => {
+    if (!aim) return;
+    void act(async () => {
+      try {
+        show(await home.open(aim.workspace));
+      } catch (e) {
+        // It does not open: said here, and not tried again with the next workspace.
+        onAimed();
+        throw e;
+      }
+    });
+  }, [aim, onAimed, home, act, show]);
+
+  /** From a workspace to a server: everything written, as on the way home. */
+  const { onServer } = props;
+  const toServer = useCallback(
+    (to: ServerPlace) =>
+      void act(async () => {
+        await awayRef.current();
+        await picture.current;
+        await home.close();
+        onServer(to);
+      }),
+    [act, home, onServer],
+  );
+  const transfer = useMemo(
+    () => (desk ? { desk, onServer: toServer } : undefined),
+    [desk, toServer],
   );
 
   // The tab bar's steps: its buttons, and the palette's «Пространство» (09 §3.5).
@@ -401,6 +446,9 @@ export function Shell(props: {
               welcome: () => setWelcome(true),
               vault,
             }}
+            transfer={transfer}
+            aim={aim?.workspace === opened.workspace.id ? aim.board : undefined}
+            onAimed={onAimed}
             bridge={bridge}
             onUndoState={setUndo}
           />
@@ -521,6 +569,7 @@ export function Shell(props: {
             const known = servers?.find((s) => s.origin === origin)?.accounts[0];
             const [path = '/', hash = ''] = rest.split(/(?=#)/);
             props.onServer({ origin, account: known ?? null, place: placeOf(path, hash) });
+            return undefined;
           }}
         />
       ) : null}

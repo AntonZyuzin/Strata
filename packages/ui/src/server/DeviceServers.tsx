@@ -1,5 +1,6 @@
 import {
   type FoundServer,
+  type HomeBackend,
   type KnownAccount,
   type KnownServer,
   ServerApi,
@@ -22,12 +23,20 @@ export interface ServerPlace {
   place?: Place | undefined;
 }
 
+/** A board of this device to be opened. */
+export interface BoardHere {
+  workspace: string;
+  board: string;
+}
+
 /** A server opened in the desktop app: the way back, and the accounts one has there. */
 export interface DeviceSide {
   desk: ServerDesk;
+  /** The device's own workspaces: a board of the server may be copied into one (06 §21.2). */
+  home: HomeBackend;
   account: ServerPlace['account'];
-  /** Back to the device; `note` — what is to be said there. */
-  onLeave: (note?: string) => void;
+  /** Back to the device; `note` — what is to be said there, `board` — what is to be opened. */
+  onLeave: (note?: string, board?: BoardHere) => void;
   /** Another account of the same server; null — one signs in anew. */
   onAccount: (a: KnownAccount | null) => void;
 }
@@ -223,7 +232,8 @@ export function DeviceServers(props: {
 export function ConnectWindow(props: {
   locale: Locale;
   desk: ServerDesk;
-  onFound: (f: FoundServer) => void;
+  /** What is said back is why there is no going there: the window stays with it. */
+  onFound: (f: FoundServer) => string | undefined;
   onClose: () => void;
 }) {
   const { locale, desk } = props;
@@ -246,7 +256,8 @@ export function ConnectWindow(props: {
     setError(null);
     try {
       const found = await desk.find(address);
-      if (live.current) props.onFound(found);
+      const no = live.current ? props.onFound(found) : undefined;
+      if (no) throw new Error(no);
     } catch (e) {
       if (!live.current) return;
       setError(e);

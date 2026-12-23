@@ -101,10 +101,12 @@ export const serverRu = {
   'server.error.silent': 'Не отвечает: проверьте адрес и порт',
   'server.error.not-gexogon': 'Там отвечает не Gexogon: проверьте порт',
   'server.error.newer': 'Сервер новее приложения: обновите приложение',
-  'server.error.older': 'Приложение новее сервера: пусть администратор обновит сервер',
+  'server.error.older': 'Сервер старее приложения: попросите обновить его',
   'server.error.depends':
     'Отменить нельзя: после этого здесь уже работали. Ненужное уберите в корзину',
   'server.error.not-archive': 'Это не архив пространства',
+  'server.error.not-a-board': 'В этом архиве не одна доска',
+  'server.error.taken': 'Там уже есть другая доска с тем же номером',
   'server.error.newer-archive': 'Архив сделан в более новой версии: обновите приложение',
   'server.error.other': 'Не получилось. Попробуйте ещё раз',
 
@@ -145,6 +147,52 @@ export const serverRu = {
 
   'server.welcomeWhere':
     'Пространства живут на этом сервере. Их видят участники, а ваши доски — только вы, пока не поделитесь',
+
+  // A board between the computer and a server (05 §17, 06 §21)
+  'send.open': 'Перенести на сервер…',
+  'send.title': 'На сервер: {name}',
+  'send.server': 'Сервер',
+  'send.asking': 'Спрашиваю сервер…',
+  'send.keep': 'Оставить и на компьютере',
+  'send.keepHint': 'Без этого доска уйдёт в корзину, откуда её можно вернуть',
+  'send.keepLocked': 'Доска под замком, в корзину её не убрать',
+  'send.wires': [
+    '{n} нить к другой ноде не переедет',
+    '{n} нити к другим нодам не переедут',
+    '{n} нитей к другим нодам не переедут',
+  ],
+  'send.wiresHint': 'Доска едет одна. [[Ссылки]] в ней останутся текстом',
+  'send.do': 'Перенести',
+  'send.doHint': 'На сервере доску видите только вы, пока не поделитесь ею',
+  'send.doing': 'Переношу…',
+  'send.signIn': 'Войти…',
+  'send.large': 'Доска весит {size} МБ, сервер берёт до {max} МБ',
+  'send.refusedLarge': 'Сервер не взял доску: она слишком большая',
+  'send.nowhere': 'Вам негде создать доску: спросите администратора',
+  'send.broken': 'Связь оборвалась. Доска на месте, повторите',
+  'send.done': 'Доска теперь на сервере: {name}',
+  'send.doneBoth': 'Доска теперь и на сервере: {name}',
+  'send.late': 'Доска всё же попала на сервер: {name}',
+  'copy.open': 'Скопировать на компьютер…',
+  'copy.title': 'На компьютер: {name}',
+  'copy.inNew': 'Новое пространство «{name}»',
+  'copy.file': 'Файл',
+  'copy.fileHint': 'Его открывает «Импорт…» в приложении Gexogon',
+  'copy.wires': [
+    '{n} нить к другой ноде останется на сервере',
+    '{n} нити к другим нодам останутся на сервере',
+    '{n} нитей к другим нодам останутся на сервере',
+  ],
+  'copy.comments': [
+    '{n} комментарий останется на сервере',
+    '{n} комментария останутся на сервере',
+    '{n} комментариев останутся на сервере',
+  ],
+  'copy.do': 'Скопировать',
+  'copy.doing': 'Копирую…',
+  'copy.download': 'Скачать',
+  'copy.downloading': 'Скачиваю…',
+  'copy.done': 'Доска скопирована в «{space}»: {name}',
 
   // The account
   'account.menu': 'Учётка: {name}',
@@ -358,6 +406,8 @@ export const serverRu = {
   'audit.board-link': 'Ссылка на доску',
   'audit.board-link-new': 'Ссылка заменена',
   'audit.board-owner': 'Хозяин доски',
+  'audit.board-brought': 'Доска с компьютера',
+  'audit.board-copied': 'Копия доски',
 
   // Comments on a board (06 §20)
   'cmt.title': 'Комментарии',
@@ -529,10 +579,12 @@ export const serverEn: Texts = {
   'server.error.silent': 'No answer: check the address and the port',
   'server.error.not-gexogon': 'Not a Gexogon server: check the port',
   'server.error.newer': 'The server is newer than the app: update the app',
-  'server.error.older': 'The app is newer than the server: ask for the server to be updated',
+  'server.error.older': 'The server is older than the app: ask to update it',
   'server.error.depends':
     'It cannot be undone: there has been work on it since. What is not needed can go to the trash',
   'server.error.not-archive': 'This is not a workspace archive',
+  'server.error.not-a-board': 'This archive holds more than one board',
+  'server.error.taken': 'Another board there has the same number',
   'server.error.newer-archive': 'The archive is of a newer version: update the app',
   'server.error.other': 'It did not work. Try again',
 
@@ -572,6 +624,43 @@ export const serverEn: Texts = {
 
   'server.welcomeWhere':
     'Workspaces live on this server. Members see them, and your boards are only yours until you share them',
+
+  // A board between the computer and a server
+  'send.open': 'Move to a server…',
+  'send.title': 'To a server: {name}',
+  'send.server': 'Server',
+  'send.asking': 'Asking the server…',
+  'send.keep': 'Keep it on this computer too',
+  'send.keepHint': 'Otherwise the board goes to the trash, where it can be restored from',
+  'send.keepLocked': 'The board is locked and does not go to the trash',
+  'send.wires': ['{n} wire to another node stays here', '{n} wires to other nodes stay here'],
+  'send.wiresHint': 'The board goes alone. [[Links]] in it stay as text',
+  'send.do': 'Move',
+  'send.doHint': 'On the server only you see the board until you share it',
+  'send.doing': 'Moving…',
+  'send.signIn': 'Sign in…',
+  'send.large': 'The board is {size} MB, the server takes up to {max} MB',
+  'send.refusedLarge': 'The server did not take the board: it is too large',
+  'send.nowhere': 'You cannot make a board here: ask the administrator',
+  'send.broken': 'The connection broke. The board is here, try again',
+  'send.done': 'The board is now on the server: {name}',
+  'send.doneBoth': 'The board is now on the server too: {name}',
+  'send.late': 'The board did get to the server: {name}',
+  'copy.open': 'Copy to this computer…',
+  'copy.title': 'To computer: {name}',
+  'copy.inNew': 'New workspace “{name}”',
+  'copy.file': 'File',
+  'copy.fileHint': '“Import…” in the Gexogon app opens it',
+  'copy.wires': [
+    '{n} wire to another node stays on the server',
+    '{n} wires to other nodes stay on the server',
+  ],
+  'copy.comments': ['{n} comment stays on the server', '{n} comments stay on the server'],
+  'copy.do': 'Copy',
+  'copy.doing': 'Copying…',
+  'copy.download': 'Download',
+  'copy.downloading': 'Downloading…',
+  'copy.done': 'The board is copied to “{space}”: {name}',
 
   'account.menu': 'Account: {name}',
   'account.profile': 'Profile and password…',
@@ -778,6 +867,8 @@ export const serverEn: Texts = {
   'audit.board-link': 'Board link',
   'audit.board-link-new': 'Link replaced',
   'audit.board-owner': 'Board owner',
+  'audit.board-brought': 'Board from a computer',
+  'audit.board-copied': 'Copy of a board',
 
   // Comments on a board (06 §20)
   'cmt.title': 'Comments',

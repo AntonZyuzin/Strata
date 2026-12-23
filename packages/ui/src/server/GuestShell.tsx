@@ -22,7 +22,7 @@ export function GuestShell(props: {
   const locale = prefs.locale;
   const thread = useMemo(() => (props.thread ? { id: props.thread } : undefined), [props.thread]);
   const scope = useMemo<ServerScope>(
-    () => ({ home, origin, share: () => undefined }),
+    () => ({ home, origin, share: () => undefined, copy: null }),
     [home, origin],
   );
   return (

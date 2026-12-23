@@ -1,7 +1,9 @@
-//! Barnes–Hut force layout in 3D: the physics of the star map (08 §3.2).
+//! Barnes–Hut force layout, the engine of the free `L` (`force2d`). Written
+//! in 3D for the star map, which «Стан» has replaced (ADR-0020); a network
+//! lies on one plane of it.
 //!
-//! The model is the one spike 2 measured in TypeScript (`packages/view3d`,
-//! `docs/spikes/S2-starmap.md`): repulsion −k·mᵢ·mⱼ/d² with the opening angle
+//! The model is the one spike 2 measured (`docs/spikes/S2-starmap.md`):
+//! repulsion −k·mᵢ·mⱼ/d² with the opening angle
 //! θ, springs with a rest length and a stiffness, a weak pull to the origin,
 //! velocity damping and a speed limit per tick.
 //!
@@ -14,7 +16,7 @@
 
 use wide::{f32x4, u32x4};
 
-/// Settings of the force model (08 §3.2), as `MODEL` in `packages/view3d`.
+/// Settings of the force model.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
     /// k of the repulsion.
@@ -29,7 +31,7 @@ pub struct Params {
     pub max_step: f32,
 }
 
-/// Springs between bodies: nesting and wires (08 §3.2), as parallel arrays.
+/// Springs between bodies, as parallel arrays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Springs {
     pub a: Vec<u32>,
@@ -278,11 +280,6 @@ impl Force3d {
         &self.pos
     }
 
-    /// Positions to move bodies by hand (a pinned body, a drag in 3D).
-    pub fn positions_mut(&mut self) -> &mut [f32] {
-        &mut self.pos
-    }
-
     /// Fixes body `i` in place, or frees it.
     ///
     /// # Panics
@@ -293,40 +290,6 @@ impl Force3d {
         if fixed {
             self.vel[i * 3..i * 3 + 3].fill(0.0);
         }
-    }
-
-    /// Fixes every body whose `mask` entry is not 0 and frees the rest: the
-    /// live physics of the star map moves only the bodies near a touched star
-    /// (08 §3.1 p. 4) and keeps the pinned ones (08 §3.6).
-    ///
-    /// # Panics
-    ///
-    /// When `mask` is not one entry per body.
-    pub fn set_frozen(&mut self, mask: &[u8]) {
-        assert_eq!(mask.len(), self.len(), "one entry per body");
-        for (i, &m) in mask.iter().enumerate() {
-            self.set_fixed(i, m != 0);
-        }
-    }
-
-    /// Gives body `i` a velocity, world units per tick: a star thrown (08 §3.6).
-    ///
-    /// # Panics
-    ///
-    /// When `i` is not a body.
-    pub fn set_velocity(&mut self, i: usize, v: [f32; 3]) {
-        self.vel[i * 3..i * 3 + 3].copy_from_slice(&v);
-    }
-
-    /// The fastest free body's speed, world units per tick: the live physics
-    /// stops once it stays small (08 §3.6, «Затухание»).
-    pub fn max_speed(&self) -> f32 {
-        self.vel
-            .chunks_exact(3)
-            .zip(&self.fixed)
-            .filter(|&(_, &f)| !f)
-            .map(|(v, _)| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
-            .fold(0.0, f32::max)
     }
 
     /// One tick at cooling `alpha`; a full layout cools 1 → 0.001 (08 §3.3).
@@ -703,35 +666,6 @@ mod tests {
         }
         let p = sim.positions();
         assert!((p[3] - p[0] - 60.0).abs() < 0.5, "length {}", p[3] - p[0]);
-    }
-
-    #[test]
-    fn a_thrown_body_slows_down_and_frozen_ones_stay() {
-        // 08 §3.6: a star thrown among frozen ones flies, slows by the decay
-        // and is pulled back; the frozen ones do not move.
-        let springs = Springs {
-            a: vec![0],
-            b: vec![1],
-            length: vec![60.0],
-            k: vec![0.08],
-        };
-        let start = vec![0.0, 0.0, 0.0, 60.0, 0.0, 0.0, 0.0, 300.0, 0.0];
-        let mut sim = Force3d::new(start.clone(), vec![1.0; 3], springs, MODEL);
-        sim.set_frozen(&[1, 0, 1]);
-        sim.set_velocity(1, [20.0, 0.0, 0.0]);
-        assert!((sim.max_speed() - 20.0).abs() < 1e-4);
-        sim.tick(1.0);
-        let p = sim.positions();
-        assert!(p[3] > 70.0, "thrown on {}", p[3]);
-        for _ in 0..300 {
-            sim.tick(1.0);
-        }
-        let p = sim.positions();
-        assert_eq!(&p[0..3], &start[0..3]);
-        assert_eq!(&p[6..9], &start[6..9]);
-        assert!(sim.max_speed() < 0.01, "still at {}", sim.max_speed());
-        // Back near the spring's rest length, pushed off a little by repulsion.
-        assert!((p[3] - 60.0).abs() < 20.0, "settled at {}", p[3]);
     }
 
     #[test]

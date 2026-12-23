@@ -270,7 +270,7 @@ interface Clip {
   nodes: { id: string; name: string; x: number; y: number; size: NodeSize | undefined }[];
 }
 
-/** Where a node made on the star map goes (08 §6.4). */
+/** Where a node made in 3D goes (08 §6.4). */
 interface MapTarget {
   net: string;
   from: string | null;
@@ -350,7 +350,7 @@ export interface WorkspaceBridge {
   /** Undo and redo from the app's bar (owner, 2026-10-24). */
   undo(): void;
   redo(): void;
-  /** The star map and back (08 §7), as `M` does. */
+  /** 3D and back (08 §7), as `M` does. */
   map(): void;
   /** Back and forward over the places left (09 §6.1), as `Alt+←` / `Alt+→`. */
   back(): void;
@@ -362,13 +362,13 @@ export interface WorkspaceBridge {
   canvas(): { view: CanvasView; editor: Editor } | null;
 }
 
-/** What the bar shows of the open workspace: undo and redo, the star map. */
+/** What the bar shows of the open workspace: undo and redo, 3D. */
 export interface UndoState {
   canUndo: boolean;
   canRedo: boolean;
   /** The step undo would take back, for its tooltip. */
   step: string;
-  /** The star map is shown, or on its way. */
+  /** 3D is shown, or on its way. */
   map: boolean;
   /** There is a place to go back or forward to (09 §6.1). */
   canBack: boolean;
@@ -394,7 +394,7 @@ const GESTURE_HINTS: ReadonlySet<HintKey> = new Set<HintKey>([
 
 /**
  * Anything that holds the keys over the canvas (Д3): the search, a pick, a
- * dialog, the star map, a board's focus. The values arrive as the screen
+ * dialog, the 3D view, a board's focus. The values arrive as the screen
  * holds them — `null` for a closed search or pick, a boolean for a switch —
  * so the rule reads as the component reads it.
  */
@@ -440,7 +440,7 @@ export function keepsOverlayKeys(active: boolean, overlay: boolean): boolean {
 /**
  * The overlays a shown network does NOT close (Д3): `showIn` clears the
  * search opened to make a node there, the name, the external list and the
- * star map of the active canvas, but one opened to find (`search`), a pick, a
+ * 3D view of the active canvas, but one opened to find (`search`), a pick, a
  * dialog or a board's focus stays over it. While one is open the canvas must
  * not take the focus.
  */
@@ -608,7 +608,7 @@ export function WorkspaceScreen(props: {
     named?: string;
     /** Each opening is a window of its own (see `searchOpening`). */
     seq: number;
-    /** Opened on the star map to make a node (08 §6.4): where it goes, and the line saying so. */
+    /** Opened in 3D to make a node (08 §6.4): where it goes, and the line saying so. */
     map?: MapTarget;
   } | null>(null);
   const [name, setName] = useState<{
@@ -616,12 +616,12 @@ export function WorkspaceScreen(props: {
     sx: number;
     sy: number;
     name: string;
-    /** A node just made on the star map: its name is written by the core. */
+    /** A node just made in 3D: its name is written by the core. */
     map?: MapTarget;
   } | null>(null);
-  /** The right button's menu on the star map (08 §5.4): of a star, or of the map. */
+  /** The right button's menu in 3D (08 §5.4): of a node, or of the space. */
   const [mapCtx, setMapCtx] = useState<{ x: number; y: number; id: string | null } | null>(null);
-  /** The cluster in focus on the star map: its path and the quick marks show under it. */
+  /** The folder one is in in 3D: its path and the quick marks show under it. */
   const [mapFocus, setMapFocus] = useState<string | null>(null);
   /** What is chosen in 3D: «Ноды» shows it, as what is chosen on the canvas. */
   const [mapChosen, setMapChosen] = useState<string | null>(null);
@@ -792,7 +792,7 @@ export function WorkspaceScreen(props: {
     everywhere: boolean;
     placed: NodeDetails[];
     preview: TrashPreview;
-    /** From the star map (08 §6.7): the contextual network it leaves. */
+    /** From the 3D view (08 §6.7): the contextual network it leaves. */
     map?: string;
   } | null>(null);
   const askDeleteRef = useRef<(ids: string[], everywhere: boolean) => boolean>(() => false);
@@ -801,7 +801,7 @@ export function WorkspaceScreen(props: {
    * where the focus goes back when it is cancelled.
    */
   const [emptying, setEmptying] = useState<{ count: number; back?: HTMLElement } | null>(null);
-  /** Who hears «the cluster in focus or the selected star changed» on the map. */
+  /** Who hears «the folder one is in or the node chosen has changed» in 3D. */
   const mapChanged = useRef(new Set<() => void>());
   /** «Клавиши» (06 §17), `?`. */
   const [help, setHelp] = useState(false);
@@ -894,7 +894,7 @@ export function WorkspaceScreen(props: {
   const besideAsk = useRef<{ net: string; way: string[] } | null>(null);
   /** `activate` for the canvas's own callbacks, which are made once. */
   const activateRef = useRef<(which: 'first' | 'second') => void>(() => undefined);
-  /** To the star map, set below. */
+  /** To 3D, set below. */
   const toMapRef = useRef<() => void>(() => undefined);
   /**
    * Makes the second canvas in its element and lets it go; shows a network on
@@ -928,9 +928,9 @@ export function WorkspaceScreen(props: {
   };
   /** The history's own step is going on: it leaves no entry. */
   const walking = useRef(false);
-  /** A place in 2D to show once the star map is gone. */
+  /** A place in 2D to show once 3D is gone. */
   const pending = useRef<NavEntry | null>(null);
-  /** A place on the map to fly to once the map is shown. */
+  /** A place in 3D to fly to once it is shown. */
   const pending3d = useRef<NavEntry | null>(null);
   const view3dRef = useRef<ViewState>('2d');
   /** The minimap (06 §10.3): open or closed for every network of the session. */
@@ -941,11 +941,11 @@ export function WorkspaceScreen(props: {
   localeRef.current = locale;
   const prefsRef = useRef(props.prefs);
   prefsRef.current = props.prefs;
-  /** A network loads under the star map for it (08 §7.2): the map stays and lands there. */
+  /** A network loads under 3D for the way back (08 §7): the view stays till it is there. */
   const keepMap = useRef(false);
-  /** Steps on the star map changed the core: the canvas reads its network again before 2D. */
+  /** Steps in 3D changed the core: the canvas reads its network again before 2D. */
   const canvasStale = useRef(false);
-  /** The map's steps written by the core, as this render has them. */
+  /** The 3D view's steps written by the core, as this render has them. */
   const mapCalls = useRef<MapCalls | null>(null);
   /** The companion on the canvas (07 §10.4): it reacts to the user's steps. */
   const gecko = useRef<GeckoHandle>(null);
@@ -1292,7 +1292,7 @@ export function WorkspaceScreen(props: {
           })
           .catch(refused);
       },
-      // The star map is the first canvas's view (ADR-0015): one canvas first.
+      // The 3D view is the first canvas's view (ADR-0015): one canvas first.
       map: () => toMapRef.current(),
       minimap: (open) => {
         minimapRef.current = open;
@@ -1681,7 +1681,7 @@ export function WorkspaceScreen(props: {
       ed.minimap.open = minimapRef.current;
       // The keys are the active canvas's (ADR-0015); an overlay open when it
       // arrives keeps its keys until it goes (Д3). A shown active canvas has
-      // its name, external list and star map cleared below, so only the
+      // its name, external list and 3D view cleared below, so only the
       // overlays it keeps can hold the keys; a quiet pane keeps them all.
       if (keepsOverlayKeys(active, quiet ? overlayOpenRef.current : keepFocusRef.current))
         ed.setOverlayOpen(true);
@@ -1733,7 +1733,7 @@ export function WorkspaceScreen(props: {
       if (kept.length > 0) ed.selectNodes(kept);
       if (active && !quiet) {
         // Focus stays on the open overlay's control, never on a canvas it
-        // covers (Д3). The name, external list and star map are cleared
+        // covers (Д3). The name, external list and 3D view are cleared
         // above, so only an overlay a shown network keeps can hold the focus.
         if (!keepFocusRef.current) v.canvas.focus();
         setDetails(null);
@@ -2579,7 +2579,7 @@ export function WorkspaceScreen(props: {
   /**
    * `Ctrl+F`, `Ctrl+O`, `Ctrl+P`, the gecko and «Ноды» (09 §3.1): the search
    * window. On the canvas the editor opens it, for it knows where a node made
-   * in it goes; on the star map it looks through the workspace.
+   * in it goes; in 3D it looks through the workspace.
    */
   const openSearch = useCallback(
     (lead: Exclude<SearchLead, 'create'> = 'nodes') => {
@@ -2623,7 +2623,7 @@ export function WorkspaceScreen(props: {
   }, []);
 
   activateRef.current = activate;
-  /** `M` and the bar's «2D | 3D»: the star map, one canvas first (ADR-0015). */
+  /** `M` and the bar's «2D | 3D»: the 3D view, one canvas first (ADR-0015). */
   toMapRef.current = () => {
     if (panes.current.second) closeSplit();
     space3d.current?.toggle();
@@ -2633,7 +2633,7 @@ export function WorkspaceScreen(props: {
   const closeSplit = useCallback(() => {
     if (!panes.current.second) return;
     splitRef.current.close();
-    // At once: the star map opened next measures the first canvas whole.
+    // At once: the 3D view opened next measures the first canvas whole.
     flushSync(() => setSplit(null));
     focusCanvas();
   }, [focusCanvas]);
@@ -2726,7 +2726,7 @@ export function WorkspaceScreen(props: {
   }, [view3d, searching, covered, help, modal, name, mapCtx, removal, toggleSplit]);
 
   // `Ctrl+F`, `Ctrl+O`, `Ctrl+P` (09 §3.1): the search window, on the canvas
-  // and on the star map, from a text and a window's content too (06 §1.1) —
+  // and in 3D, from a text and a window's content too (06 §1.1) —
   // caught before the note's editor and Excalidraw, whose «open» asks for a file.
   useLayoutEffect(() => {
     if (view3d === 'to3d' || view3d === 'to2d') return;
@@ -2746,7 +2746,7 @@ export function WorkspaceScreen(props: {
     return () => window.removeEventListener('keydown', key, true);
   }, [view3d, searching, covered, help, modal, name, mapCtx, openSearch]);
 
-  // A window opened over the star map belongs to it (08 §6.3): back in 2D it
+  // A window opened over the 3D view belongs to it (08 §6.3): back in 2D it
   // stays only for a node of the canvas's network.
   // biome-ignore lint/correctness/useExhaustiveDependencies: on the view's change only
   useEffect(() => {
@@ -2767,7 +2767,7 @@ export function WorkspaceScreen(props: {
   }, [view3d]);
 
   // A window's node gone to the trash by any path — `Del`, «Удалить везде»,
-  // its network's cascade, an undo, «Откатить», the star map, the canvas
+  // its network's cascade, an undo, «Откатить», the 3D view, the canvas
   // beside (06 §2.2): its window closes, as at «Очистить», and «Вернуть» does
   // not open it again. The tree has live nodes only; a node missing from it is
   // asked of the core, so the window of a node made after that tree was read
@@ -2819,8 +2819,8 @@ export function WorkspaceScreen(props: {
     editor.current?.menuCancel();
   }, [view3d]);
 
-  // The history's place in 2D, once the star map has gone (09 §6.1); its
-  // place on the map once the map is there.
+  // The history's place in 2D, once the 3D view has gone (09 §6.1); its
+  // place in 3D once it is there.
   useEffect(() => {
     view3dRef.current = view3d;
     const e3 = pending3d.current;
@@ -2875,8 +2875,8 @@ export function WorkspaceScreen(props: {
     void walkRef.current(m);
   }, []);
 
-  // The history's and the marks' keys (06 §10.3), on the canvas and the star
-  // map; a layout effect for the same reason as the view's keys above.
+  // The history's and the marks' keys (06 §10.3), on the canvas and in
+  // 3D; a layout effect for the same reason as the view's keys above.
   useLayoutEffect(() => {
     if (view3d === 'to3d' || view3d === 'to2d' || searching || covered || modal) return;
     // A digit held: its timer, or -1 once the mark is set.
@@ -2939,7 +2939,7 @@ export function WorkspaceScreen(props: {
     return new DOMRect(r.left, r.top, Math.max(0, r.width - covered), r.height);
   };
 
-  /** A choice of the search window opened on the star map to make a node (08 §6.4). Set below. */
+  /** A choice of the search window opened in 3D to make a node (08 §6.4). Set below. */
   const mapChooseRef = useRef<(choice: MenuChoice, m: MapTarget) => void>(() => undefined);
   /** The search window goes to a node (☑ Q-06-26); `open` — `Shift+Enter`. Set below. */
   const goToRef = useRef<(id: string, open: boolean, way?: readonly string[]) => void>(
@@ -2958,7 +2958,7 @@ export function WorkspaceScreen(props: {
     };
     props.bridge.current = {
       save,
-      // On the star map the bar's undo is the core's (08 §6.4: one step).
+      // In 3D the bar's undo is the core's (08 §6.4: one step).
       undo: () =>
         view3dRef.current === '3d' ? mapCalls.current?.undo(false) : editor.current?.undo(),
       redo: () =>
@@ -4532,8 +4532,8 @@ export function WorkspaceScreen(props: {
         ]
       : [];
   /**
-   * After a step on the star map (08 §3.4): the map reads the space again —
-   * a new star by its source — and the canvas its network before 2D; a
+   * After a step in 3D (08 §3.4): the view reads the space again and the
+   * canvas its network before 2D; a
    * network gone with the step leaves the root on the canvas.
    */
   const afterMapStep = async () => {
@@ -4552,7 +4552,7 @@ export function WorkspaceScreen(props: {
     await space3d.current?.refresh();
   };
 
-  /** A star's node out of the canvas's network: «Убрать отсюда» or «Удалить везде» (08 §6.7). */
+  /** A node out of the network it is met in: «Убрать отсюда» or «Удалить везде» (08 §6.7). */
   const mapRemoveNow = async (id: string, net: string, everywhere: boolean, places: number) => {
     await sync.current?.settled();
     const view = await core.view(net);
@@ -4566,7 +4566,7 @@ export function WorkspaceScreen(props: {
     await afterMapStep();
   };
 
-  /** Removing on the map asks first as on the canvas (06 §12.3). */
+  /** Removing in 3D asks first as on the canvas (06 §12.3). */
   const mapRemove = async (id: string, net: string, everywhere: boolean) => {
     await sync.current?.settled();
     const d = await core.node(id);
@@ -4593,7 +4593,7 @@ export function WorkspaceScreen(props: {
   };
 
   /**
-   * A star's content over the map (08 §6.3, 06 §13): a note or a picture
+   * A node's content over the 3D view (08 §6.3, 06 §13): a note or a picture
    * beside it, a board in its window; anything else has none there.
    */
   const openOverMap = (id: string, at: { x: number; y: number; r: number }): boolean => {
@@ -4625,9 +4625,9 @@ export function WorkspaceScreen(props: {
   };
 
   /**
-   * A choice of the search window opened on the map (08 §6.4): the node goes into
+   * A choice of the search window opened in 3D (08 §6.4): the node goes into
    * the target network where autoPlace puts it, wired from the selected
-   * star; one step of undo; its star is born by its source and selected.
+   * node; one step of undo; its figure is chosen.
    */
   const mapChoose = async (c: MenuChoice, m: MapTarget) => {
     await sync.current?.settled();
@@ -4679,7 +4679,7 @@ export function WorkspaceScreen(props: {
     );
     await afterMapStep();
     space3d.current?.selectId(id);
-    // A kind without a name: its name is typed under its star, as on the canvas (06 §5.2).
+    // A kind without a name: its name is typed under its figure, as on the canvas (06 §5.2).
     const s = c.rename ? space3d.current?.screenOf(id) : null;
     if (s) {
       const pt = screenPoint({ x: s.x, y: s.y + 24 });
@@ -4687,7 +4687,7 @@ export function WorkspaceScreen(props: {
     }
   };
 
-  /** Undo and redo on the map: the core's history (05 §11, 08 §6.4). */
+  /** Undo and redo in 3D: the core's history (05 §11, 08 §6.4). */
   const mapUndo = async (redo: boolean) => {
     await sync.current?.settled();
     const h = redo ? await core.redo() : await core.undo();
@@ -4697,7 +4697,7 @@ export function WorkspaceScreen(props: {
   };
 
   mapChooseRef.current = (choice, m) => void mapChoose(choice, m).catch(failed);
-  /** One who only looks at the workspace (05 §16) is told so; the map has no lock of its own. */
+  /** One who only looks at the workspace (05 §16) is told so; 3D has no lock of its own. */
   const looksOnly = (): boolean => {
     if (onlyLooks) toast('role.viewOnlyToast');
     return onlyLooks;
@@ -4739,7 +4739,7 @@ export function WorkspaceScreen(props: {
     open: openOverMap,
   };
 
-  /** The right button's menu on the star map (08 §5.4): a star's steps, or the map's. */
+  /** The right button's menu in 3D (08 §5.4): a node's steps, or the space's. */
   const mapCtxItems = (id: string | null): MenuEntry[] => {
     const map = space3d.current;
     if (!map) return [];
@@ -4789,7 +4789,7 @@ export function WorkspaceScreen(props: {
     ];
   };
 
-  /** A node's name: on the canvas, or anywhere in the workspace (a window over the map). */
+  /** A node's name: on the canvas, or anywhere in the workspace (a window over 3D). */
   const nameOf = (id: string) =>
     g?.nodes.get(id)?.name ?? tree.find((i) => i.id === id)?.name ?? '';
 
@@ -5068,12 +5068,12 @@ export function WorkspaceScreen(props: {
         : [],
     );
   }, [tree]);
-  /** What the search window looks through: the canvas under it, or on the star map the workspace. */
+  /** What the search window looks through: the canvas under it, or in 3D the workspace. */
   const searchAsk = useMemo((): SmartAsk | null => {
     if (!searching) return null;
     const now = view3d === '2d' ? graph.current : null;
     const nodes = new Map(space.map((n) => [n.id, n]));
-    // The workspace itself is a star too; on the canvas it is the board, not a node.
+    // The workspace itself is a node too; on the canvas it is the board, not one.
     const root = now || searching.map ? undefined : tree.find((i) => !i.parent);
     if (root) nodes.set(root.id, { id: root.id, name: root.name, kind: root.kind });
     const ghosts: SmartGhost[] = [];
@@ -5096,7 +5096,7 @@ export function WorkspaceScreen(props: {
       commands: true,
       canvas: now !== null,
       context: {
-        // On the star map the cluster in focus is where one is.
+        // In 3D the folder one is in is where one is.
         here: (now ? null : mapFocus) ?? netRef.current,
         visits: visits(openedRef.current.workspace.id),
         now: Date.now(),
@@ -5113,7 +5113,7 @@ export function WorkspaceScreen(props: {
       .sort(([, a], [, b]) => b.at - a.at)
       .flatMap(([id]) => (there.includes(id) ? [] : (searchAsk.nodes.get(id) ?? [])));
   }, [searchAsk]);
-  /** On the star map: what lies already in the network a choice goes to (08 §6.4). */
+  /** In 3D: what lies already in the network a choice goes to (08 §6.4). */
   const searchLying = useMemo((): ReadonlySet<string> => {
     const net = searching?.map?.net;
     if (net === undefined) return new Set();
@@ -5121,7 +5121,7 @@ export function WorkspaceScreen(props: {
       tree.flatMap((i) => (i.parent === net || i.appears?.includes(net) ? [i.id] : [])),
     );
   }, [searching, tree]);
-  /** The line under the window's field: what a choice is wired from (06 §5.3), on the star map where it goes too. */
+  /** The line under the window's field: what a choice is wired from (06 §5.3), in 3D where it goes too. */
   const searchTarget = (): string | undefined => {
     if (!searching) return undefined;
     if (searching.map) return searching.map.target;
@@ -5133,7 +5133,7 @@ export function WorkspaceScreen(props: {
   const searchActs = (n: SmartNode): NodeActs => {
     const other = (ids: Iterable<string>) => [...ids].some((id) => id !== n.id);
     const from = searching?.from ?? [];
-    // On the star map: wired from its star or placed in its network (08 §6.4), else flown to.
+    // In 3D: wired from the node chosen or placed in its network (08 §6.4), else flown to.
     if (searching?.map) {
       const enter = other(from) ? 'link' : searchLying.has(n.id) ? 'go' : 'place';
       return { enter, shift: null, alt: null };
@@ -5145,7 +5145,7 @@ export function WorkspaceScreen(props: {
     const alt = other(ed?.selection ?? []) ? 'link' : n.here ? null : 'place';
     return { enter: 'go', shift: 'open', alt };
   };
-  /** A row chosen in the search window: the canvas's, the star map's, or a command. */
+  /** A row chosen in the search window: the canvas's, the 3D view's, or a command. */
   const pickFound = (row: SmartRow, act: NodeAct) => {
     if (!searching) return;
     const { lead, map } = searching;
@@ -5163,7 +5163,7 @@ export function WorkspaceScreen(props: {
       if (choice) mapChooseRef.current(choice, map);
     } else if (view3d !== '2d') {
       if (row.t === 'node') {
-        // The star chosen is the visit (09 §2.5).
+        // The node chosen is the visit (09 §2.5).
         visited(openedRef.current.workspace.id, row.node.id);
         if (act === 'open') space3d.current?.act('open', row.node.id);
         else space3d.current?.flyTo(row.node.id);
@@ -5262,7 +5262,7 @@ export function WorkspaceScreen(props: {
   useEffect(() => {
     paintGround(activePane(panes.current), shownBackground, readable, assetOf);
   }, [shownKey, shownDots]);
-  // The entry path with the tree's names (05 §9.3); on the star map, the way
+  // The entry path with the tree's names (05 §9.3); in 3D, the way
   // to the cluster in focus (08 §5.1).
   const barPath: NamedPath = useMemo(() => {
     if (!net) return [];
@@ -5479,7 +5479,7 @@ export function WorkspaceScreen(props: {
           ref={gecko}
           scale={1.5}
           paused={covered}
-          // A dweller of the canvas: away while the star map is shown.
+          // A dweller of the canvas: away while the 3D view is shown.
           hidden={view3d !== '2d'}
           onLaunch={() => openSearch()}
           label={t(locale, 'gecko.label')}
@@ -5907,7 +5907,7 @@ export function WorkspaceScreen(props: {
           target={searchTarget()}
           context={commandContext}
           acts={searchActs}
-          // On the star map only where the map said a node goes (08 §6.4).
+          // In 3D only where the view said a node goes (08 §6.4).
           creates={!onlyLooks && (view3d === '2d' || searching.map !== undefined)}
           resolve={searching.map ? undefined : resolvePath}
           tree={tree}

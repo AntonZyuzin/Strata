@@ -528,7 +528,7 @@ button:focus-visible {
   outline: none;
 }
 
-/* What the star map lays over its stars (labels, cards, pins) stays under
+/* What the 3D view lays over its picture (names, the card) stays under
    the menus and windows of the screen, whatever its own z-order (08 §6.2). */
 .workspace .proto-canvas {
   isolation: isolate;
@@ -1387,7 +1387,7 @@ button:focus-visible {
 }
 
 /* Under the search window's field: what a choice is wired from (06 §5.3), on
-   the star map where it goes too (08 §6.4). One line. */
+   the 3D view where it goes too (08 §6.4). One line. */
 .tab-menu-target {
   padding: calc(2 * var(--u)) calc(4 * var(--u)) 0;
   color: var(--st-color-text-muted);
@@ -2284,11 +2284,6 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
 
 .proto-top .proto-ends label {
   width: 9ch;
-  padding: 0;
-}
-
-.proto-top .proto-view label {
-  width: 4ch;
   padding: 0;
 }
 

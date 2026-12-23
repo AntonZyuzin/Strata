@@ -73,7 +73,7 @@ export function TabBar(props: {
   onNew: (() => void) | undefined;
   /**
    * Undo and redo of the open workspace, back and forward over its places
-   * (09 §6.1), its star map; absent on the home screen. A board on its own
+   * (09 §6.1), its 3D view; absent on the home screen. A board on its own
    * has undo and redo only.
    */
   undo:

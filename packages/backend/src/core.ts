@@ -944,7 +944,7 @@ export class Core {
     return expect(await this.call({ call: 'tree' }), 'tree').items;
   }
 
-  /** Every live wire of the workspace, for the star map (08 §10). */
+  /** Every live wire of the workspace, for the 3D view (08 §10). */
   async wires(): Promise<WireEnds[]> {
     return expect(await this.call({ call: 'wires' }), 'wires').wires;
   }

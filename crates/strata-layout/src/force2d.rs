@@ -1,4 +1,4 @@
-//! Free: forces with constraints (06 §9.2), on the star map's Barnes–Hut
+//! Free: forces with constraints (06 §9.2), on the Barnes–Hut
 //! engine with every body on one plane.
 //!
 //! Repulsion grows with the bubble, a wire is a spring the length of both

@@ -213,7 +213,7 @@ export interface EditorEvents {
   hint(key: HintKey): void;
   /** The graph, the selection or the undo stack changed. */
   change(): void;
-  /** `M`: to the star map and back (08 §7, 06 §17). */
+  /** `M`: to the 3D view and back (08 §7, 06 §17). */
   map?(): void;
   /** `O` opened or closed the minimap (06 §10.3). */
   minimap?(open: boolean): void;

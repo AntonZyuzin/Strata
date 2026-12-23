@@ -281,7 +281,7 @@ export function WindowTitle(props: {
   mode: WindowMode;
   /** ▭ and □; none — a window that stays where it is (the prototype's). */
   onMode?: ((step: ModeStep) => void) | undefined;
-  /** ◎: to the bubble; none — no button (a window over the star map). */
+  /** ◎: to the bubble; none — no button (a window over the 3D view). */
   onLocate?: (() => void) | undefined;
   closeLabel: string;
   onClose: () => void;

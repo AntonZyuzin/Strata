@@ -147,7 +147,7 @@ describe('the dictionary of the search window (09 §3.5)', () => {
   });
 
   it('leaves the title of a command to it: no phrase of another says the same', () => {
-    // One of the canvas and one of the star map may: only one of the two can run.
+    // One of the canvas and one of the 3D view may: only one of the two can run.
     const view = (id: string) => /^(canvas|map)\./.exec(id)?.[1];
     const titles = COMMANDS.flatMap((c) =>
       (['ru', 'en'] as const).map((l) => ({ id: c.id, title: titleOf(l, c).toLowerCase() })),
@@ -220,7 +220,7 @@ describe('commands in plain words (09 §3.5)', () => {
     expect(await commandsFor('баг')).toEqual([]);
     // A title begun and a whole word are no guess.
     expect(await commandsFor('мин')).toContain('canvas.minimap');
-    expect((await commandsFor('fix'))[0]).toBe('map.pin');
+    expect((await commandsFor('cut'))[0]).toBe('canvas.cut');
   });
 
   it('lets a typo find a command only where no node has the query', async () => {
@@ -329,7 +329,7 @@ describe('rankSmart (09 §2.7)', () => {
     await rankSmart(engine, 'звук', askOf(SPACE, { context }));
     expect(asked.map(([c]) => c).sort()).toEqual(['net', 'space']);
     expect(asked.find(([c]) => c === 'space')?.[1]).toMatchObject(context);
-    // The star map has no canvas under it.
+    // The 3D view has no canvas under it.
     asked.length = 0;
     await rankSmart(engine, 'звук', askOf(SPACE, { canvas: false, light: 'space' }));
     expect(asked.map(([c]) => c)).toEqual(['space']);
@@ -577,14 +577,14 @@ describe('the rows of a query (09 §3.2)', () => {
     expect(typed.indexOf(all as SmartRow)).toBe(3);
     const mask = await rowsOf('звук*', {}, {}, space);
     expect(mask.map((r) => r.id)).toEqual(['all', 'node:a', 'node:b', 'node:c']);
-    // One node needs no «all»; the star map chooses none.
+    // One node needs no «all»; the 3D view chooses none.
     expect((await rowsOf('мельница')).some((r) => r.t === 'all')).toBe(false);
     const map = { context: commandContext({ view: '3d' }) };
     const lit = { light: 'space', canvas: false } as const;
     expect((await rowsOf('звук', lit, map, space)).some((r) => r.t === 'all')).toBe(false);
   });
 
-  it('makes nothing where a node cannot go: the star map (08 §6.4)', async () => {
+  it('makes nothing where a node cannot go: the 3D view (08 §6.4)', async () => {
     expect(await rowsOf('Нет такой', {}, { creates: false })).toEqual([]);
   });
 });

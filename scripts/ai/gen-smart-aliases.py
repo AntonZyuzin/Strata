@@ -204,7 +204,7 @@ def clean_phrases(items: object, limit: int = 12) -> list[str]:
 
 
 def view_of(command_id: str) -> str:
-    """Where a command runs: on the canvas, on the star map, or in both."""
+    """Where a command runs: on the canvas, in the 3D view, or in both."""
     return command_id.split(".")[0] if command_id.startswith(("canvas.", "map.")) else ""
 
 
@@ -212,7 +212,7 @@ def drop_taken(phrases: dict[str, dict[str, list[str]]], commands: list[dict]) -
     """Drop each phrase that is another command's title: that command's word, not a guess for this one.
 
     «назад» of «Отменить» undid the last step where there was nowhere to go
-    back to (09 §3.5). A command of the canvas and one of the star map may
+    back to (09 §3.5). A command of the canvas and one of the 3D view may
     share a phrase: only one of the two can run at a time.
     """
     titles: dict[str, set[str]] = {}
@@ -237,7 +237,7 @@ def drop_taken(phrases: dict[str, dict[str, list[str]]], commands: list[dict]) -
     return dropped
 
 
-SYSTEM_PROMPT = """You generate compact, high-recall colloquial search synonym dictionaries for Strata (Gexogon), a visual node-based knowledge & project canvas app (notes, tasks, projects, folders/networks, boards, checklists, files, wires, 3D star map).
+SYSTEM_PROMPT = """You generate compact, high-recall colloquial search synonym dictionaries for Strata (Gexogon), a visual node-based knowledge & project canvas app (notes, tasks, projects, folders/networks, boards, checklists, files, wires, 3D 3D view).
 
 Users often type naive, conversational, "dumb", or everyday phrases when they do NOT remember the official command or entity name.
 Examples:

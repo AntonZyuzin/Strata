@@ -119,7 +119,7 @@ pub enum Request {
     },
     /// Every network for the «Структура» tree.
     Tree,
-    /// Every live wire, for the star map (08 §10).
+    /// Every live wire, for the 3D view (08 §10).
     Wires,
     /// The wires of `id` in `net` to nodes not placed there: «↗N» (05 §8.3).
     External {

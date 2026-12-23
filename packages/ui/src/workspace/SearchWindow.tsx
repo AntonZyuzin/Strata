@@ -119,7 +119,7 @@ export function SearchWindow(props: {
   named?: string | undefined;
   /**
    * What a choice does that its row does not show, under the field: the node
-   * it is wired from (06 §5.3), on the star map where it goes too (08 §6.4).
+   * it is wired from (06 §5.3), in 3D where it goes too (08 §6.4).
    */
   target?: string | undefined;
   /** What the commands may do here; none — no commands. */

@@ -299,7 +299,7 @@ export interface SmartAsk {
   readonly canvas: boolean;
   /** The network on the canvas and this device's visits (09 §2.5). */
   readonly context: SearchContext;
-  /** Where the matches light up (07 §4.5): on the canvas or on the star map; null — nowhere. */
+  /** Where the matches light up (07 §4.5): on the canvas or in 3D; null — nowhere. */
   readonly light: 'net' | 'space' | null;
 }
 
@@ -479,7 +479,7 @@ export interface SmartInput
   readonly recent?: readonly string[] | undefined;
   /** What `Enter` does to a node here. */
   readonly acts: (node: SmartNode) => NodeActs;
-  /** A node can be made here: on the canvas, on the star map only with its place told. */
+  /** A node can be made here: on the canvas, in 3D only with its place told. */
   readonly creates: boolean;
   /** The rows «Ещё N» has added to a group, by its name. */
   readonly more?: ReadonlyMap<MessageKey, number> | undefined;
@@ -740,7 +740,7 @@ function queryRows(input: SmartInput, r: SmartRanking, q: string): SmartRow[] {
   const nodes = r.nodeIds.flatMap((id) => input.nodes.get(id) ?? []);
   const nodeRows = (n: number) =>
     groupRows(input, 'search.nodes', nodes, n, (x) => nodeRow(input, x, 'search.nodes'));
-  // Many nodes are chosen at once on the canvas, not on the star map.
+  // Many nodes are chosen at once on the canvas, not in 3D.
   const lit = context?.view === '3d' ? [] : (r.lit ?? []);
   const all: SmartRow[] =
     lit.length > 1
@@ -829,7 +829,7 @@ export function smartRows(input: SmartInput): SmartRow[] {
   return r && r.query.trim() === q ? queryRows(input, r, q) : [];
 }
 
-/** What the canvas or the star map does with a row (06 §5.3); null — not theirs to do. */
+/** What the canvas or the 3D view does with a row (06 §5.3); null — not theirs to do. */
 export function choiceOf(row: SmartRow, act: NodeAct): MenuChoice | null {
   switch (row.t) {
     case 'node':

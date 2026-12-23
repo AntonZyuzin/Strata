@@ -550,7 +550,7 @@ pub struct Prop {
     pub value: Val,
 }
 
-/// A wire's ends, for the star map's whole space (08 §10).
+/// A wire's ends, for the 3D view's whole space (08 §10).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireEnds {
     pub from: String,
@@ -3223,7 +3223,7 @@ impl<S: Store> Workspace<S> {
     /// «Слои» panel (owner, 2026-10-24: like Figma's layers); the root has
     /// no parent.
     /// Every wire whose ends are both alive (a wire of a node in the trash
-    /// stays hidden, 05 §11): the star map draws the whole space (08 §10).
+    /// stays hidden, 05 §11): the 3D view draws the whole space (08 §10).
     pub fn wires(&self) -> Vec<WireEnds> {
         let mut out: Vec<WireEnds> = self
             .wires_out()

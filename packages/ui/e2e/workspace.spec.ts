@@ -2133,7 +2133,7 @@ for (const deviceScaleFactor of [1, 2]) {
       await page.keyboard.press('Shift+Slash');
       const help = page.locator('.help-window');
       await expect(help).toBeVisible();
-      await expect(help.locator('.help-group')).toHaveCount(8);
+      await expect(help.locator('.help-group')).toHaveCount(9);
       expect(await overflowing(page, '.help-window'), `${locale} the keys must fit`).toEqual([]);
       boxes.push({
         window: await box(page, '.help-window'),

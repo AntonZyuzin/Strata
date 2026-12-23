@@ -11,6 +11,9 @@ import { box, overflowing } from './helpers';
 /** The software WebGL of CI is slow to show a picture. */
 const SLOW = process.env.CI ? 30_000 : 8_000;
 
+// One at a time: software renderers side by side take the processor from each other.
+test.describe.configure({ mode: 'default' });
+
 interface View3d {
   state: string;
   still: boolean;
@@ -433,8 +436,11 @@ test.describe('the space in 3D (08)', () => {
       'aria-checked',
       'true',
     );
+    // A press has flown to a figure already: «Приблизить» is a folder's (owner, 2026-12-22).
+    await expect(menu.getByRole('menuitem', { name: /Приблизить/ })).toHaveCount(0);
     await menu.getByRole('menuitemcheckbox', { name: /Шаблон/ }).click();
     await expect.poll(async () => (await ask(page, 'flagsOf', retro))?.template).toBe(true);
+    await expect(page.locator('.v3-state')).toHaveText('ключевая, шаблон');
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => (await ask(page, 'flagsOf', retro))?.template).toBe(false);
     await flyTo(page, 'Планёрка');

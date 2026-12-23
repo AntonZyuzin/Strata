@@ -555,6 +555,30 @@ test.describe('the space in 3D (08)', () => {
     }
   });
 
+  test('what stands behind a bookcase is not named, the core no more than the rest (08 §2)', async ({
+    page,
+  }) => {
+    // The biggest folder is at the back of the circle: from its far side the core is behind it.
+    const notes = (n: number, name: string): Seed[] =>
+      Array.from({ length: n }, (_, k) => ({ kind: 'note', name: `${name} ${k + 1}` }));
+    await open(page, 'Склад', [
+      { kind: 'network', name: 'Архив', has: notes(120, 'Лист') },
+      ...['Почта', 'Счета', 'Планы'].map(
+        (name): Seed => ({ kind: 'network', name, has: notes(6, name) }),
+      ),
+    ]);
+    await to3d(page);
+    const core = page.locator('.v3-names > :not([hidden])').filter({ hasText: /^Склад$/ });
+    await expect(core).toHaveCount(1);
+    for (const name of ['Лист 48', 'Лист 21', 'Лист 66']) {
+      await flyTo(page, name);
+      await expect(core).toHaveCount(0);
+    }
+    await page.keyboard.press('KeyH');
+    await still(page);
+    await expect(core).toHaveCount(1);
+  });
+
   test('quick marks and the history keep places in 3D (09 §6)', async ({ page }) => {
     const ids = await open(page, 'Игра', STUDIO);
     await to3d(page);

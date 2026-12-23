@@ -1477,8 +1477,8 @@ export class SpaceStage {
   /** Nothing of a figure is seen: something stands before it. */
   private covered(b: number): boolean {
     const { shelves, model, scale } = this.scene;
-    if (b === 0) return false;
-    const h = BOX[shapeOf(model.x, b)][1] * (scale[b] || 1);
+    const size = scale[b] || 1;
+    const h = BOX[shapeOf(model.x, b)][1] * size;
     const down = this.view.sunkBy(shelves.tower[b] ?? -1);
     const at = b * 3;
     const [x, y, z] = [
@@ -1486,11 +1486,15 @@ export class SpaceStage {
       (shelves.pos[at + 1] as number) - down,
       shelves.pos[at + 2] as number,
     ];
-    for (const f of [0.5, 0.2, 0.85]) {
-      const p = this.view.project(x, y + h * f, z);
-      if (p && this.view.around(p[0], p[1], 2).some((n) => n.id === b + 1)) return false;
-    }
-    return true;
+    const seen = (dx: number, dy: number, dz: number): boolean => {
+      const p = this.view.project(x + dx, y + dy, z + dz);
+      return p !== null && this.view.around(p[0], p[1], 2).some((n) => n.id === b + 1);
+    };
+    if (b > 0) return ![0.5, 0.2, 0.85].some((f) => seen(0, h * f, 0));
+    // The core's place is its middle, and it is wide: looked for at its top and to both sides too.
+    const right = this.view.camera.matrixWorld.elements;
+    const [rx, rz] = [(right[0] as number) * size * 0.7, (right[2] as number) * size * 0.7];
+    return !(seen(0, 0, 0) || seen(0, size * 0.7, 0) || seen(rx, 0, rz) || seen(-rx, 0, -rz));
   }
 
   destroy(): void {

@@ -17,9 +17,18 @@ export type Place =
   | { t: 'board'; space: string; board: string; thread?: string }
   | { t: 'link'; token: string; thread?: string };
 
+/** A part of an address; one cut in the middle of a letter stays as it came. */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 /** `/w/<space>/n/<board>`, `/b/<token>`; a comment is named after `#c-` (06 §20). */
 export function placeOf(path: string, hash = ''): Place {
-  const [a, b, c, d] = path.split('/').filter(Boolean).map(decodeURIComponent);
+  const [a, b, c, d] = path.split('/').filter(Boolean).map(decoded);
   const thread = /^#c-([\w-]+)$/.exec(hash)?.[1];
   const at = thread ? { thread } : {};
   if (a === 'b' && b) return { t: 'link', token: b, ...at };

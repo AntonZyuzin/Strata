@@ -23,6 +23,10 @@ describe('the places of a server', () => {
     expect(placeOf('/w')).toEqual({ t: 'home' });
     expect(placeOf('/w/a/n/b', '#top')).toEqual({ t: 'board', space: 'a', board: 'b' });
   });
+
+  it('an address cut short is a link that leads nowhere, not a page that fails', () => {
+    expect(placeOf('/b/k3J%D0')).toEqual({ t: 'link', token: 'k3J%D0' });
+  });
 });
 
 describe('the connection', () => {

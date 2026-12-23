@@ -323,6 +323,38 @@ test('a link opens the board to one without an account, till it is taken back', 
   await expect(late.getByRole('button', { name: 'Войти' })).toBeVisible();
 });
 
+test('a board come to by its link keeps its tab, though the lists asked for before it come after', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { space, board } = await plainBoard(ann, server, 'План');
+  const at = `/spaces/${space}/boards/${board}/link`;
+  const { token } = await ann.ask<{ token: string }>('PUT', at, { role: 'viewer' });
+  let first = true;
+  let late: () => void = () => undefined;
+  const held = new Promise<void>((done) => {
+    late = done;
+  });
+  await bob.page.route('**/api/v1/boards', async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    await held;
+    return route.fulfill({ json: { boards: [] } });
+  });
+  await bob.page.goto(`${server.url}/b/${token}`);
+  await boardShown(bob.page);
+  const tab = bob.page.getByRole('tab', { name: 'План' });
+  await expect(tab).toBeVisible();
+  const came = bob.page.waitForResponse('**/api/v1/boards');
+  late();
+  await (await came).finished();
+  // The answer is read and the bar drawn after it.
+  await bob.page.waitForTimeout(300);
+  await expect(tab).toBeVisible();
+});
+
 test('a server gone and back: what was drawn meanwhile arrives', async ({ browser, server }) => {
   const ann = await join(browser, server, 'Анна', 'anna');
   const bob = await join(browser, server, 'Борис', 'boris');

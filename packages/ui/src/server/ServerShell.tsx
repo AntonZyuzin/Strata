@@ -107,6 +107,8 @@ export function ServerShell(props: {
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const [tabs, setTabs] = useState<ServerTab[]>(() => loadTabs(me.id));
+  const tabsNow = useRef(tabs);
+  tabsNow.current = tabs;
   const [screen, setScreen] = useState<Screen>({ t: 'home' });
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,13 +140,16 @@ export function ServerShell(props: {
   // A workspace or a board renamed elsewhere, or closed to one: its tab follows.
   useEffect(() => {
     const read = async () => {
+      // One opened while the lists are on their way may not be in them yet.
+      const asked = new Set(tabsNow.current.map((tab) => tab.id));
       const [spaces, boards] = await Promise.all([home.api.spaces(), home.api.boards()]);
       const names = new Map<string, string>(spaces.map((s) => [s.id, s.name]));
       for (const b of boards) names.set(`${b.space}/${b.id}`, b.name);
       setTabs((ts) =>
         ts.flatMap((tab) => {
           const name = names.get(tab.id);
-          return name === undefined ? [] : [name === tab.name ? tab : { ...tab, name }];
+          if (name === undefined) return asked.has(tab.id) ? [] : [tab];
+          return [name === tab.name ? tab : { ...tab, name }];
         }),
       );
     };

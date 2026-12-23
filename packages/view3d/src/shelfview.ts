@@ -20,9 +20,9 @@ import type { Rgb } from './tone';
 /**
  * The renderer of «Стан» (S12 §2, §9.3): the scene is drawn into a target of
  * screen / k (k — physical pixels to a scene pixel, a whole number of units
- * `u`, 07 §2.3), then onto the screen by the nearest neighbour; one pass
- * outlines what is pressed or under the pointer from the id buffer, dims what
- * is not asked for and fades the far side. Tones are flat: no hatch, dots,
+ * `u`, 07 §2.3), one pass over it outlines what is pressed or under the
+ * pointer from the id buffer, dims what is not asked for and fades the far
+ * side, and the picture goes onto the screen by the nearest neighbour. Tones are flat: no hatch, dots,
  * dither or dashes (the owner, S12 §5). Frames are drawn on demand only
  * (07 §10.2); no React here (15 §4).
  */
@@ -196,7 +196,6 @@ uniform highp sampler2D scenePick;
 uniform highp sampler2D sceneDepth;
 uniform highp sampler2D groupTex;
 uniform highp sampler2D litTex;
-uniform float kPx;
 uniform vec2 lowSize;
 uniform vec3 inkTone;
 uniform vec3 bgTone;
@@ -232,7 +231,7 @@ bool of(float id, float set) {
 
 void main() {
   ivec2 top = ivec2(lowSize) - 1;
-  ivec2 p = min(ivec2(floor(gl_FragCoord.xy / kPx)), top);
+  ivec2 p = min(ivec2(gl_FragCoord.xy), top);
   float id = idAt(p);
   vec3 tone = id < 0.5 ? bgTone : texelFetch(sceneTone, p, 0).rgb;
   float d = texelFetch(sceneDepth, p, 0).r;
@@ -269,6 +268,20 @@ void main() {
   if (hoverEdge) tone = hoverTone;
   if (pickEdge) tone = pickTone;
   outFrag = vec4(tone, 1.0);
+}
+`;
+
+/* The picture on the screen: k by k physical pixels to one of its own. */
+const SHOW_FS = /* glsl */ `
+precision highp float;
+precision highp int;
+uniform highp sampler2D picture;
+uniform float kPx;
+uniform vec2 lowSize;
+out highp vec4 outFrag;
+void main() {
+  ivec2 p = min(ivec2(floor(gl_FragCoord.xy / kPx)), ivec2(lowSize) - 1);
+  outFrag = vec4(texelFetch(picture, p, 0).rgb, 1.0);
 }
 `;
 
@@ -340,7 +353,11 @@ export class ShelfView {
   private readonly compose = new THREE.Scene();
   private readonly flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly target: THREE.WebGLRenderTarget;
+  /** The outlined picture in scene pixels, where one of them is more than a physical one. */
+  private readonly picture: THREE.WebGLRenderTarget;
+  private readonly screen: THREE.Mesh;
   private readonly composeMat: THREE.RawShaderMaterial;
+  private readonly showMat: THREE.RawShaderMaterial;
   private readonly figureMat: THREE.RawShaderMaterial;
   private readonly partMats: Record<Part, THREE.RawShaderMaterial>;
   private readonly threadMats: [THREE.RawShaderMaterial, THREE.RawShaderMaterial];
@@ -405,6 +422,12 @@ export class ShelfView {
     depth.minFilter = THREE.NearestFilter;
     depth.magFilter = THREE.NearestFilter;
     this.target.depthTexture = depth;
+    this.picture = new THREE.WebGLRenderTarget(1, 1, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+      generateMipmaps: false,
+    });
     const tone = (t: Rgb) => ({ value: new THREE.Vector3(...t) });
     this.figureMat = figureMaterial(palette.bg, this.sink);
     const part = (define: string) =>
@@ -458,7 +481,6 @@ export class ShelfView {
         sceneDepth: { value: null },
         groupTex: { value: null },
         litTex: { value: null },
-        kPx: { value: 2 },
         lowSize: { value: new THREE.Vector2(1, 1) },
         inkTone: tone(palette.ink),
         bgTone: tone(palette.bg),
@@ -472,14 +494,26 @@ export class ShelfView {
         fogMax: { value: 0.5 },
       },
     });
+    this.showMat = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: COMPOSE_VS,
+      fragmentShader: SHOW_FS,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        picture: { value: this.picture.texture },
+        kPx: { value: 2 },
+        lowSize: { value: new THREE.Vector2(1, 1) },
+      },
+    });
     const tri = new THREE.BufferGeometry();
     tri.setAttribute(
       'position',
       new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3),
     );
-    const screen = new THREE.Mesh(tri, this.composeMat);
-    screen.frustumCulled = false;
-    this.compose.add(screen);
+    this.screen = new THREE.Mesh(tri, this.composeMat);
+    this.screen.frustumCulled = false;
+    this.compose.add(this.screen);
   }
 
   /** The canvas's CSS size and the DPR: a scene pixel is `factor · u` physical ones. */
@@ -496,6 +530,7 @@ export class ShelfView {
     this.lowW = Math.ceil(W / this.k);
     this.lowH = Math.ceil(H / this.k);
     this.target.setSize(this.lowW, this.lowH);
+    this.picture.setSize(this.k > 1 ? this.lowW : 1, this.k > 1 ? this.lowH : 1);
     this.cam.width = this.cssW;
     this.cam.height = this.cssH;
     this.idsOf = -1;
@@ -906,13 +941,21 @@ export class ShelfView {
     r.setClearColor(0x000000, 0);
     r.clear(true, true, false);
     r.render(this.stage, this.camera);
-    r.setRenderTarget(null);
     const m = this.composeMat;
     uniform(m, 'sceneTone').value = this.target.textures[0];
     uniform(m, 'scenePick').value = this.target.textures[1];
     uniform(m, 'sceneDepth').value = this.target.depthTexture;
-    uniform(m, 'kPx').value = this.k;
     uniform(m, 'lowSize').value.set(this.lowW, this.lowH);
+    // Outlines are looked for once to a scene pixel, not to each physical one of it.
+    const twice = this.k > 1;
+    r.setRenderTarget(twice ? this.picture : null);
+    this.screen.material = m;
+    r.render(this.compose, this.flat);
+    if (!twice) return;
+    r.setRenderTarget(null);
+    uniform(this.showMat, 'kPx').value = this.k;
+    uniform(this.showMat, 'lowSize').value.set(this.lowW, this.lowH);
+    this.screen.material = this.showMat;
     r.render(this.compose, this.flat);
   }
 
@@ -991,10 +1034,12 @@ export class ShelfView {
     for (const m of this.meshes) m.geometry.dispose();
     this.dropTables();
     this.target.dispose();
+    this.picture.dispose();
     for (const m of [
       this.figureMat,
       this.groundMat,
       this.composeMat,
+      this.showMat,
       ...Object.values(this.partMats),
       ...this.threadMats,
     ])

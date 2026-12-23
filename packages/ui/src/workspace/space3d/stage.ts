@@ -1504,27 +1504,6 @@ export class SpaceStage {
     return true;
   }
 
-  /** The spike's frame measure (S12 §6): whole frames of a full turn, each waited on by a pixel's read-back. */
-  measureFrames(frames = 120): { median: number; p95: number } {
-    const times: number[] = [];
-    const { cam } = this.view;
-    const yaw = cam.goal.yaw;
-    for (let i = 0; i < frames; i++) {
-      cam.fly({ yaw: yaw + (i / frames) * Math.PI * 2 }, 0);
-      const t0 = performance.now();
-      this.view.frame();
-      this.view.finish();
-      times.push(performance.now() - t0);
-    }
-    cam.fly({ yaw }, 0);
-    this.view.invalidate();
-    times.sort((a, b) => a - b);
-    return {
-      median: times[times.length >> 1] ?? 0,
-      p95: times[Math.floor(times.length * 0.95)] ?? 0,
-    };
-  }
-
   destroy(): void {
     this.abort.abort();
     this.resizer.disconnect();

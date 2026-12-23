@@ -23,6 +23,7 @@ import {
   lastLogin,
   type Place,
   placeOf,
+  refusalText,
   serverErrorText,
   showPlace,
 } from './page';
@@ -85,11 +86,8 @@ export function ServerGate(props: {
       if (me) last.current = me;
       // One id a page's life: a copy of the tab is another window.
       const line = new Connection(carrier, { client: newId(), ...(link ? { link } : {}) });
-      home.current = serverHome(
-        api,
-        line,
-        me,
-        (code, message) => codeText(localeRef.current, code) ?? message,
+      home.current = serverHome(api, line, me, (code, message) =>
+        refusalText(localeRef.current, code, message),
       );
       return home.current;
     },

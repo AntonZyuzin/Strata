@@ -628,7 +628,9 @@ impl Hub {
     // --- the talk on a canvas (05 §15, ADR-0019)
 
     /// A call about comments: rights are one's role on the canvas; its
-    /// answer is kept as a core call's is, so one asked again is not said twice.
+    /// answer is kept as a core call's is, so one asked again is not said
+    /// twice. A guest by a link has no part in the talk: it is said among
+    /// those with an account (05 §15, 11 §5).
     pub fn talk(&self, who: &Who, space: &str, n: u64, say: &Say) -> Arc<str> {
         self.said(who, space, n, say).unwrap_or_else(|e| {
             e.note(space);
@@ -637,6 +639,7 @@ impl Hub {
     }
 
     fn said(&self, who: &Who, space: &str, n: u64, say: &Say) -> Result<Arc<str>> {
+        let me = who.person.account().ok_or(SpaceError::Forbidden)?;
         let room = self.room(space)?;
         let mut core = lock(&room.core);
         let core = &mut *core;
@@ -653,17 +656,14 @@ impl Hub {
         if role < say.needs() {
             return Err(SpaceError::Forbidden);
         }
-        let me = who.person.account();
         if let Say::Threads { .. } = say {
             let threads = talk.threads(&canvas, me, None)?;
-            let people = self.people_of(space, &canvas, me, &threads)?;
+            let people = self.people_of(space, &canvas, &threads)?;
             let v = json!({
                 "type": "threads", "canvas": canvas, "threads": threads, "people": people,
             });
             return Ok(v.to_string().into());
         }
-        // A guest has no name to sign with, nor a place to keep what was read.
-        let me = me.ok_or(SpaceError::Forbidden)?;
         let kept = core.windows.entry(who.clone()).or_insert_with(|| Kept {
             undo: Session::default(),
             answers: VecDeque::new(),
@@ -675,7 +675,7 @@ impl Hub {
         }
         let done = talk.say(&canvas, me, role, say)?;
         let one = |talk: &Talk, id: &str| -> Result<Value> {
-            let thread = talk.threads(&canvas, Some(me), Some(id))?.pop();
+            let thread = talk.threads(&canvas, me, Some(id))?.pop();
             Ok(json!({ "type": "thread", "thread": thread }))
         };
         let answer = match &done {
@@ -692,16 +692,9 @@ impl Hub {
         Ok(answer)
     }
 
-    /// Whom the talk names: its authors, and — for one with an account —
-    /// everyone who sees the canvas, to be named in it (06 §20.3). A guest is
-    /// told no logins.
-    fn people_of(
-        &self,
-        space: &str,
-        canvas: &str,
-        me: Option<&str>,
-        threads: &[Value],
-    ) -> Result<Vec<Value>> {
+    /// Whom the talk names: its authors, and everyone who sees the canvas, to
+    /// be named in it (06 §20.3).
+    fn people_of(&self, space: &str, canvas: &str, threads: &[Value]) -> Result<Vec<Value>> {
         let mut said: HashSet<String> = HashSet::new();
         for t in threads {
             said.extend(t["resolved"]["by"].as_str().map(str::to_owned));
@@ -716,11 +709,9 @@ impl Hub {
         }
         let mut out = Vec::new();
         for a in self.db.accounts()? {
-            let sees =
-                me.is_some() && !a.disabled && self.db.role_on(&a.id, space, canvas)?.is_some();
+            let sees = !a.disabled && self.db.role_on(&a.id, space, canvas)?.is_some();
             if sees || said.contains(&a.id) {
-                let login = if me.is_some() { a.login.as_str() } else { "" };
-                out.push(json!({ "id": a.id, "name": a.name, "login": login, "sees": sees }));
+                out.push(json!({ "id": a.id, "name": a.name, "login": a.login, "sees": sees }));
             }
         }
         Ok(out)
@@ -788,7 +779,8 @@ impl Hub {
         })
     }
 
-    /// The windows that see the board, those of `to`, read its talk again.
+    /// The windows that see the board, those of `to`, read its talk again; a
+    /// guest's has none.
     fn tell_board(
         &self,
         core: &mut Core,
@@ -798,7 +790,7 @@ impl Hub {
     ) -> Result<()> {
         let e = json!({ "t": "talk", "ws": space, "canvas": canvas.to_text() });
         for (_, who, out) in self.windows_on(space) {
-            if !to(&who) {
+            if who.person.account().is_none() || !to(&who) {
                 continue;
             }
             let seer = self.seer(core, space, &who.person)?;

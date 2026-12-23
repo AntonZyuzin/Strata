@@ -23,7 +23,7 @@ export function Above(props: { children: ReactNode }) {
 }
 
 /** A comment's words (06 §20.3): people by their names, addresses as links; all of it plain text. */
-export function Words(props: { text: string; me: string | null; nameOf: (id: string) => string }) {
+export function Words(props: { text: string; me: string; nameOf: (id: string) => string }) {
   return partsOf(props.text).map((p, i) => {
     // The parts of one text never change their order.
     const key = `${i}`;
@@ -96,19 +96,15 @@ export function ThreadCard(props: {
   };
   const entries: MenuEntry[] = [
     { label: t(locale, 'cmt.copyLink'), onSelect: copy },
-    ...(me !== null
-      ? [
-          {
-            label: t(locale, 'cmt.markUnread'),
-            // One's own words are never new to one.
-            disabled: thread.comments.every((x) => x.author === me),
-            onSelect: () => {
-              c.show(null);
-              step(() => talk.mark(thread.id, false));
-            },
-          },
-        ]
-      : []),
+    {
+      label: t(locale, 'cmt.markUnread'),
+      // One's own words are never new to one.
+      disabled: thread.comments.every((x) => x.author === me),
+      onSelect: () => {
+        c.show(null);
+        step(() => talk.mark(thread.id, false));
+      },
+    },
     ...(may && (mine || c.role === 'editor' || c.role === 'owner')
       ? [
           {
@@ -338,7 +334,7 @@ function Said(props: { locale: Locale; c: Comments; comment: Comment; onDelete: 
       {x.reactions.length > 0 ? (
         <div className="cmt-given">
           {x.reactions.map((r) => {
-            const on = me !== null && r.people.includes(me);
+            const on = r.people.includes(me);
             const names = r.people.map(c.nameOf).join(', ');
             const label = t(locale, 'cmt.reacted', { sign: r.sign, names });
             return (
@@ -366,7 +362,7 @@ function Said(props: { locale: Locale; c: Comments; comment: Comment; onDelete: 
           onPick={(sign) => {
             setSigns(null);
             back('.cmt-react');
-            react(sign, !x.reactions.some((r) => r.sign === sign && me && r.people.includes(me)));
+            react(sign, !x.reactions.some((r) => r.sign === sign && r.people.includes(me)));
           }}
           onClose={() => {
             setSigns(null);

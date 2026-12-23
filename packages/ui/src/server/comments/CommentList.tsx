@@ -38,14 +38,12 @@ export function CommentList(props: { locale: Locale; c: Comments }) {
       label: t(locale, 'cmt.byUnread'),
       radio: true,
       checked: c.shown.unreadFirst,
-      disabled: c.me === null,
       onSelect: () => flip({ unreadFirst: true }),
     },
     {
       label: t(locale, 'cmt.mine'),
       separated: true,
       checked: c.shown.mine,
-      disabled: c.me === null,
       onSelect: () => flip({ mine: !c.shown.mine }),
     },
     {

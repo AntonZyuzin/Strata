@@ -16,6 +16,7 @@ export * from './curve';
 export type { Interaction, RimTarget } from './decor';
 export {
   type CanvasAction,
+  CHANGING,
   type DropHow,
   Editor,
   type EditorEvents,

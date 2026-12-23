@@ -100,6 +100,11 @@ export const serverRu = {
   'server.error.not-gexogon': 'Там отвечает не Gexogon: проверьте порт',
   'server.error.newer': 'Сервер новее приложения: обновите приложение',
   'server.error.older': 'Приложение новее сервера: пусть администратор обновит сервер',
+  'server.error.depends':
+    'Отменить нельзя: после этого здесь уже работали. Ненужное уберите в корзину',
+  'server.error.not-archive': 'Это не архив пространства',
+  'server.error.newer-archive': 'Архив сделан в более новой версии: обновите приложение',
+  'server.error.other': 'Не получилось. Попробуйте ещё раз',
 
   // The home of a server
   'server.spaces': 'Пространства',
@@ -133,6 +138,8 @@ export const serverRu = {
   'server.leaveSpaceText': 'Вернуть вас сможет хозяин. Ваши доски останутся вашими',
   'server.leave': 'Выйти',
   'server.leaveBoard': 'Убрать из списка',
+  'server.trashBoard': 'В корзину',
+  'server.boardTrashed': 'Доска «{name}» в корзине',
   'server.removeText':
     'Пространство удалится у всех, с досками всех участников. Администратор сможет вернуть его в течение 30 дней',
   'server.shared': 'Доступ открыт',
@@ -183,6 +190,9 @@ export const serverRu = {
   'share.invite': 'Кого пригласить',
   'share.invitePlaceholder': 'Имя или логин',
   'share.inviteDo': 'Пригласить',
+  'share.inviteAsk': 'Пригласить: {name}?',
+  'share.inviteText': 'Имя выбрано, но приглашение ещё не отправлено. Роль: {role}',
+  'share.inviteNo': 'Не приглашать',
   'share.role': 'Роль',
   'share.roleOf': 'Роль: {name}',
   'share.list': 'Кому доступна доска',
@@ -520,6 +530,11 @@ export const serverEn: Texts = {
   'server.error.not-gexogon': 'Not a Gexogon server: check the port',
   'server.error.newer': 'The server is newer than the app: update the app',
   'server.error.older': 'The app is newer than the server: ask for the server to be updated',
+  'server.error.depends':
+    'It cannot be undone: there has been work on it since. What is not needed can go to the trash',
+  'server.error.not-archive': 'This is not a workspace archive',
+  'server.error.newer-archive': 'The archive is of a newer version: update the app',
+  'server.error.other': 'It did not work. Try again',
 
   'server.spaces': 'Workspaces',
   'server.boards': 'Boards',
@@ -552,6 +567,8 @@ export const serverEn: Texts = {
   'server.leaveSpaceText': 'Its owner can bring you back. Your boards stay yours',
   'server.leave': 'Leave',
   'server.leaveBoard': 'Remove from the list',
+  'server.trashBoard': 'To the trash',
+  'server.boardTrashed': 'The board “{name}” is in the trash',
   'server.removeText':
     'The workspace is deleted for everyone, with the boards of all its members. The administrator can bring it back within 30 days',
   'server.shared': 'Shared',
@@ -598,6 +615,9 @@ export const serverEn: Texts = {
   'share.invite': 'Whom to invite',
   'share.invitePlaceholder': 'Name or login',
   'share.inviteDo': 'Invite',
+  'share.inviteAsk': 'Invite {name}?',
+  'share.inviteText': 'The name is chosen, but not invited yet. Role: {role}',
+  'share.inviteNo': 'Do not invite',
   'share.role': 'Role',
   'share.roleOf': 'Role: {name}',
   'share.list': 'Who has access to the board',

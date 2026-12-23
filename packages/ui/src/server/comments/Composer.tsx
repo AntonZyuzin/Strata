@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { activeOptionId, activeOptionIndex, listboxId, optionId } from '../../combobox';
 import { errorText } from '../../errors';
 import { Glyph } from '../../TabBar';
+import { calledIn } from '../page';
 import { Avatar } from '../parts';
 import { SignPicker } from './SignPicker';
 import { encode, type Named, namingAt, whoIs } from './text';
@@ -104,13 +105,16 @@ export function Composer(props: {
   };
   const take = (p: Talker | undefined) => {
     if (!p || !naming) return;
-    setChosen((c) => (c.some((x) => x.id === p.id) ? c : [...c, { id: p.id, name: p.name }]));
-    put(`@${p.name} `, naming.from, caret);
+    // Of two called the same the one chosen last would be the first: the login tells.
+    const name = calledIn(people, p);
+    setChosen((c) => [...c.filter((x) => x.id !== p.id && x.name !== name), { id: p.id, name }]);
+    put(`@${name} `, naming.from, caret);
     setIndex(0);
     setShut(true);
   };
   const send = async () => {
-    const text = encode(draft.trim(), chosen, people);
+    const everyone = people.map((p) => ({ id: p.id, name: calledIn(people, p) }));
+    const text = encode(draft.trim(), chosen, everyone);
     if (!text || busy) return;
     setBusy(true);
     setFailed(null);

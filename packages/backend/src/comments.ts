@@ -48,7 +48,6 @@ export interface Thread {
 export interface Talker {
   id: string;
   name: string;
-  /** Empty for a guest: logins are not theirs to know. */
   login: string;
   /** They see the board: may be mentioned. */
   sees: boolean;

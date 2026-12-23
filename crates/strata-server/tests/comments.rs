@@ -167,7 +167,7 @@ async fn a_role_on_the_board_is_a_role_in_its_talk() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_guest_reads_the_talk_and_learns_no_logins() {
+async fn a_guest_has_no_part_in_the_talk() {
     let mut c = Scene::new().await;
     c.a.call(c.start("Привет")).await;
     let link = Some(json!({ "role": "editor" }));
@@ -178,16 +178,21 @@ async fn a_guest_reads_the_talk_and_learns_no_logins() {
         .await
         .expect("connected");
     g.open(&c.space).await;
-    let v = g.call(c.threads()).await;
-    assert_eq!(said(&v["threads"][0]), ["Привет"]);
-    assert_eq!(v["threads"][0]["unread"], false);
-    assert_eq!(
-        v["people"],
-        json!([{ "id": c.ann.id, "name": "ann", "login": "", "sees": false }])
-    );
-    assert_eq!(got(&g.call(c.start("Я")).await), "forbidden");
+    // The board is theirs to see, and to draw on by this link; what the team says is not.
     let read = json!({ "call": "readThreads", "canvas": c.board, "on": true });
-    assert_eq!(got(&g.call(read).await), "forbidden");
+    for call in [c.threads(), c.start("Я"), read] {
+        assert_eq!(got(&g.call(call).await), "forbidden");
+    }
+    // Nor are they told that something was said, as those with an account are.
+    c.let_in(&c.bob, Some("viewer")).await;
+    let mut b = c.bob.window(&c.s, &c.space).await;
+    for w in [&mut g, &mut b] {
+        w.told().await;
+    }
+    c.a.call(c.start("Ещё")).await;
+    let talk = |news: &[Value]| news.iter().any(|e| e["t"] == "talk");
+    assert!(talk(&b.told().await));
+    assert!(!talk(&g.told().await));
 }
 
 #[tokio::test(flavor = "multi_thread")]

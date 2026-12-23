@@ -15,11 +15,15 @@ type Shown =
   | { t: 'gone' }
   | { t: 'failed'; error: unknown };
 
+/** The board is not there for whoever asks: closed, in the trash or deleted. */
+const isGone = (e: unknown) =>
+  e instanceof CoreError && (e.code === 'closed' || e.code === 'gone' || e.invalid);
+
 /**
  * A board on its own, over the whole screen (ADR-0018): from the list, by
  * its address or its link — also for one who is not in its workspace. Others'
- * edits come in as they are made; closed to one meanwhile, it says so and
- * nothing of it stays on the screen.
+ * edits come in as they are made; closed to one meanwhile, or put in the
+ * trash, it says so and nothing of it stays on the screen.
  */
 export function BoardScreen(props: {
   locale: Locale;
@@ -66,8 +70,7 @@ export function BoardScreen(props: {
     };
     void open().catch((e: unknown) => {
       if (!live) return;
-      const gone = e instanceof CoreError && (e.code === 'closed' || e.invalid);
-      setShown(gone ? { t: 'gone' } : { t: 'failed', error: e });
+      setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
     });
     const off = events.subscribe((e) => {
       if (e.type === 'changed') {
@@ -79,7 +82,9 @@ export function BoardScreen(props: {
             (name) => {
               if (name !== undefined) setShown((s) => (s.t === 'open' ? { ...s, name } : s));
             },
-            () => undefined,
+            (e: unknown) => {
+              if (live && isGone(e)) setShown({ t: 'gone' });
+            },
           );
         }
       } else if (e.type === 'access' && !e.access.boards[board]) setShown({ t: 'gone' });

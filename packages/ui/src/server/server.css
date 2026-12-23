@@ -930,3 +930,9 @@
 .srv-guest-back {
   flex: none;
 }
+
+/* The word of a board put in the trash (05 §16): over the list, wherever it is scrolled to. */
+.srv-toasts {
+  position: fixed;
+  z-index: 5;
+}

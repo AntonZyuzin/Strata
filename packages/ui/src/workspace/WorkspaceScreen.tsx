@@ -85,6 +85,7 @@ import { isTauri, linkPreview, pictureOf } from '../backend';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { copyText } from '../clipboard';
 import { typesInto } from '../dropGuard';
+import { errorText, refusedText } from '../errors';
 import { iconSrc, nodeIcon, nodeIconFile, nodeIconImages } from '../icons/Icon';
 import { loadSizes, type Prefs, reading, saveSizes } from '../prefs';
 import { BoardWindow } from '../proto/BoardWindow';
@@ -1099,7 +1100,7 @@ export function WorkspaceScreen(props: {
       if (cancelled) return;
       // Changes wait while an import is written (13 §3.3).
       if (importingRef.current) toast('import.busy');
-      else toast('ws.refused', { message: e instanceof Error ? e.message : String(e) });
+      else toast('ws.said', { message: refusedText(localeRef.current, e) });
       void loadRef.current();
     };
 
@@ -1158,6 +1159,8 @@ export function WorkspaceScreen(props: {
         detailsTimer = setTimeout(() => refreshRef.current(), 120);
       },
       contextMenu: (e) => {
+        // A wire's and a dot's menus only change them (05 §16).
+        if (graph.current?.locked && (e.at.t === 'wire' || e.at.t === 'dot')) return;
         const r = pane.view?.canvas.getBoundingClientRect();
         setCtx({ x: e.sx + (r?.left ?? 0), y: e.sy + (r?.top ?? 0), at: e.at });
       },
@@ -1314,12 +1317,15 @@ export function WorkspaceScreen(props: {
           .layout(g, v, chosen, 'layered', (a, b) => textWires.current.has(pair(a, b)))
           .then((pos) => {
             if (!pos || cancelled || graph.current !== g) return;
-            g.transaction({ key: 'proto.change.layout', params: { n: chosen.length } }, (tx) => {
-              chosen.forEach((id, i) => {
-                tx.move(id, pos[i * 2] ?? 0, pos[i * 2 + 1] ?? 0);
-              });
-            });
-            toast('proto.toast.layout', { n: chosen.length });
+            const laid = g.transaction(
+              { key: 'proto.change.layout', params: { n: chosen.length } },
+              (tx) => {
+                chosen.forEach((id, i) => {
+                  tx.move(id, pos[i * 2] ?? 0, pos[i * 2 + 1] ?? 0);
+                });
+              },
+            );
+            if (laid) toast('proto.toast.layout', { n: chosen.length });
           })
           .catch((e: unknown) => console.error('layout', e));
       },
@@ -2212,8 +2218,7 @@ export function WorkspaceScreen(props: {
     // A network the core does not give is said, not left an empty canvas.
     const load = (id?: string, way?: readonly string[]) =>
       queue(() => show(id ?? netRef.current, way)).catch((e: unknown) => {
-        if (!cancelled)
-          toast('ws.unopened', { message: e instanceof Error ? e.message : String(e) });
+        if (!cancelled) toast('ws.unopened', { message: errorText(localeRef.current, e) });
       });
     loadRef.current = load;
 
@@ -2338,7 +2343,7 @@ export function WorkspaceScreen(props: {
         activateRef.current('second');
         p.view?.canvas.focus();
       } catch (e: unknown) {
-        toast('ws.noCanvas', { message: e instanceof Error ? e.message : String(e) });
+        toast('ws.noCanvas', { message: errorText(localeRef.current, e) });
       } finally {
         opening = false;
       }
@@ -2369,7 +2374,7 @@ export function WorkspaceScreen(props: {
         activateRef.current(which);
         p.view?.canvas.focus();
       } catch (e: unknown) {
-        toast('ws.unopened', { message: e instanceof Error ? e.message : String(e) });
+        toast('ws.unopened', { message: errorText(localeRef.current, e) });
       }
     };
 
@@ -2411,8 +2416,7 @@ export function WorkspaceScreen(props: {
       })
       .catch((e: unknown) => {
         // A canvas the page cannot have (no WebGL context) is said, not an empty screen.
-        if (!cancelled)
-          toast('ws.noCanvas', { message: e instanceof Error ? e.message : String(e) });
+        if (!cancelled) toast('ws.noCanvas', { message: errorText(localeRef.current, e) });
       });
 
     const leave = () => void docs.current?.flush();
@@ -3142,7 +3146,7 @@ export function WorkspaceScreen(props: {
       });
       await loadRef.current();
     } catch (e) {
-      toast('ws.refused', { message: e instanceof Error ? e.message : String(e) });
+      toast('ws.said', { message: refusedText(localeRef.current, e) });
     }
   };
 
@@ -3239,7 +3243,9 @@ export function WorkspaceScreen(props: {
       refreshTrash();
       return { skipped: r.skipped, nothing: r.nothing };
     } catch (e) {
-      if (e instanceof CoreError && e.code === 'depends') return { refused: 'depends' };
+      // On a server what stands on it may be another's (05 §11): not theirs to revert first.
+      if (e instanceof CoreError && e.code === 'depends' && !home.live)
+        return { refused: 'depends' };
       throw e;
     }
   };
@@ -3248,7 +3254,7 @@ export function WorkspaceScreen(props: {
   const failed = (e: unknown) =>
     importingRef.current
       ? toast('import.busy')
-      : toast('ws.refused', { message: e instanceof Error ? e.message : String(e) });
+      : toast('ws.said', { message: refusedText(localeRef.current, e) });
 
   /**
    * An icon for the nodes — a preset (07 §6.3) or one's own (§6.5) — or back
@@ -3622,7 +3628,8 @@ export function WorkspaceScreen(props: {
   const addAssets = async (files: File[], links: string[], w: { x: number; y: number }) => {
     const g = graph.current;
     const v = viewRef.current;
-    if (!g || !v) return;
+    // Not one's to change (05 §16): said before the files go to the server.
+    if (!g || !v || g.refuses()) return;
     let i = 0;
     let last: string | null = null;
     const add = (name: string, attrs: [AttrKey, string][]) => {
@@ -3696,7 +3703,7 @@ export function WorkspaceScreen(props: {
     }
     const g = graph.current;
     const v = viewRef.current;
-    if (!g || !v) return;
+    if (!g || !v || g.refuses()) return;
     const { name, body } = pastedNote(text, t(locale, 'note.untitled'));
     const id = newId();
     g.transaction({ key: 'proto.change.create', params: { name } }, (tx) => {
@@ -4641,8 +4648,14 @@ export function WorkspaceScreen(props: {
   };
 
   mapChooseRef.current = (choice, m) => void mapChoose(choice, m).catch(failed);
+  /** One who only looks at the workspace (05 §16) is told so; the map has no lock of its own. */
+  const looksOnly = (): boolean => {
+    if (onlyLooks) toast('role.viewOnlyToast');
+    return onlyLooks;
+  };
   mapCalls.current = {
     create: ({ net, from }) => {
+      if (looksOnly()) return;
       const path = pathLabel(pathTo(treeRef.current, net));
       const source = from ? (treeRef.current.find((i) => i.id === from)?.name ?? '') : '';
       const target = from
@@ -4658,6 +4671,7 @@ export function WorkspaceScreen(props: {
       });
     },
     flag: (ids, flag) => {
+      if (looksOnly()) return;
       const items = treeRef.current;
       const on = ids.some((id) => !items.find((i) => i.id === id)?.flags?.includes(flag));
       void coreStep(
@@ -4668,7 +4682,9 @@ export function WorkspaceScreen(props: {
         .then(() => afterMapStep())
         .catch(failed);
     },
-    remove: (id, net, everywhere) => void mapRemove(id, net, everywhere).catch(failed),
+    remove: (id, net, everywhere) => {
+      if (!looksOnly()) void mapRemove(id, net, everywhere).catch(failed);
+    },
     menu: (x, y, id) => setMapCtx({ x, y, id }),
     undo: (redo) => void mapUndo(redo).catch(failed),
     open: openOverMap,
@@ -4680,7 +4696,9 @@ export function WorkspaceScreen(props: {
     if (!map) return [];
     if (id === null) {
       return [
-        { label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => map.act('create') },
+        ...(onlyLooks
+          ? []
+          : [{ label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => map.act('create') }]),
         { label: t(locale, 'ctx.showAll'), hint: 'H', onSelect: () => map.act('overview') },
         { label: t(locale, 'map.relayout'), onSelect: () => map.act('relayout') },
         ...(['auto', 'high', 'medium', 'economy'] as const).map(
@@ -4712,26 +4730,29 @@ export function WorkspaceScreen(props: {
         : []),
       { label: t(locale, 'map.ctx.frame'), hint: 'F', onSelect: () => map.act('frame', id) },
       { label: t(locale, 'map.ctx.card'), hint: 'Shift+I', onSelect: () => map.act('card', id) },
-      flag('key', 'R', true),
-      flag('template', 'E'),
+      ...(onlyLooks ? [] : [flag('key', 'R', true), flag('template', 'E')]),
       {
         label: t(locale, 'map.ctx.pin'),
         hint: 'B',
         checked: map.pinnedIds().includes(id),
         onSelect: () => map.act('pin', id),
       },
-      {
-        label: t(locale, 'ctx.delete'),
-        hint: 'Del',
-        separated: true,
-        onSelect: () => map.act('delete', id),
-      },
-      {
-        label: t(locale, 'ctx.deleteEverywhere'),
-        hint: 'Shift+Del',
-        separated: true,
-        onSelect: () => map.act('deleteEverywhere', id),
-      },
+      ...(onlyLooks
+        ? []
+        : [
+            {
+              label: t(locale, 'ctx.delete'),
+              hint: 'Del',
+              separated: true,
+              onSelect: () => map.act('delete', id),
+            },
+            {
+              label: t(locale, 'ctx.deleteEverywhere'),
+              hint: 'Shift+Del',
+              separated: true,
+              onSelect: () => map.act('deleteEverywhere', id),
+            },
+          ]),
     ];
   };
 
@@ -4739,7 +4760,11 @@ export function WorkspaceScreen(props: {
   const nameOf = (id: string) =>
     g?.nodes.get(id)?.name ?? tree.find((i) => i.id === id)?.name ?? '';
 
-  /** The right button's menu (06 §5): for a node, a wire, or the bare canvas. */
+  /**
+   * The right button's menu (06 §5): for a node, a wire, or the bare canvas.
+   * One who only looks at the workspace (05 §16) is offered nothing that
+   * changes it, and a wire or a dot has no menu for them.
+   */
   const ctxItems = (at: MenuTarget): MenuEntry[] => {
     if (!g || !ed) return [];
     if (at.t === 'empty') {
@@ -4747,8 +4772,7 @@ export function WorkspaceScreen(props: {
       const sx = (ctx?.x ?? 0) - (r?.left ?? 0);
       const sy = (ctx?.y ?? 0) - (r?.top ?? 0);
       const at = viewRef.current?.camera.toWorld(sx, sy) ?? { x: 0, y: 0 };
-      return [
-        { label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => ed.createAt(sx, sy) },
+      const looks: MenuEntry[] = [
         { label: t(locale, 'ctx.showAll'), hint: 'H', onSelect: () => ed.fitAll() },
         // The second canvas by the mouse too (B6.1, ADR-0015).
         {
@@ -4756,6 +4780,11 @@ export function WorkspaceScreen(props: {
           hint: 'Ctrl+\\',
           onSelect: toggleSplit,
         },
+      ];
+      if (onlyLooks) return looks;
+      return [
+        { label: t(locale, 'ctx.create'), hint: 'Tab', onSelect: () => ed.createAt(sx, sy) },
+        ...looks,
         // What was cut or copied goes where the menu was opened (06 §12.1).
         ...pasteItems(() => at),
         // The network's wire styles (06 §6.2): the one they have is ticked,
@@ -4828,6 +4857,18 @@ export function WorkspaceScreen(props: {
         onSelect: () => openBeside(n.id, [...entryRef.current, n.id]),
       });
     }
+    // 09 §4.6: its canonical path and a [[link]] to it, to the clipboard.
+    const links: MenuEntry[] = treeById.has(n.id)
+      ? [
+          {
+            label: t(locale, 'ctx.copyPath'),
+            separated: true,
+            onSelect: () => copy(pathText(pathTo(tree, n.id))),
+          },
+          { label: t(locale, 'ctx.copyLink'), onSelect: () => copy(`[[${n.name}]]`) },
+        ]
+      : [];
+    if (onlyLooks) return [...items, ...links];
     items.push({
       label: t(locale, 'ctx.rename'),
       hint: 'F2',
@@ -4925,17 +4966,7 @@ export function WorkspaceScreen(props: {
         line('distributeY'),
       );
     }
-    // 09 §4.6: its canonical path and a [[link]] to it, to the clipboard.
-    if (treeById.has(n.id)) {
-      items.push(
-        {
-          label: t(locale, 'ctx.copyPath'),
-          separated: true,
-          onSelect: () => copy(pathText(pathTo(tree, n.id))),
-        },
-        { label: t(locale, 'ctx.copyLink'), onSelect: () => copy(`[[${n.name}]]`) },
-      );
-    }
+    items.push(...links);
     // Two commands, not side by side (06 §12.3): «Убрать отсюда» and «Удалить везде».
     items.push({
       label: t(locale, 'ctx.delete'),
@@ -5127,6 +5158,7 @@ export function WorkspaceScreen(props: {
     canForward: navState.forward,
     marks: marks.map((m) => m !== null),
     clip: clipped,
+    looks: onlyLooks,
     act: (action) => editor.current?.act(action),
     toggleSplit,
     walk,

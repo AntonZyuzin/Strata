@@ -23,3 +23,14 @@ export function errorText(locale: Locale, e: unknown): string {
   if (e instanceof ServerError) return serverErrorText(locale, e);
   return e instanceof Error ? e.message : String(e);
 }
+
+/**
+ * A step refused, for a toast or a line of a window. A refusal with a code
+ * has words that say all — a server's are of this kind, every one; the
+ * device's core tells of the rest in its own, and they are named so.
+ */
+export function refusedText(locale: Locale, e: unknown): string {
+  const said = errorText(locale, e);
+  const whole = e instanceof ServerError || (e instanceof CoreError && e.code !== undefined);
+  return whole ? said : t(locale, 'ws.refused', { message: said });
+}

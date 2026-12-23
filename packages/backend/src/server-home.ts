@@ -47,9 +47,9 @@ class ServerCore extends Core {
         throw new CoreError(words(e.code, e.message), e.invalid, e.code);
       }
       if (!answer.startsWith('{"type":"error"')) return answer;
-      const said = JSON.parse(answer) as { message: string; code?: string };
-      if (!said.code) return answer;
-      return JSON.stringify({ ...said, message: words(said.code, said.message) });
+      // One with no code is worded too: the core speaks English and names ids.
+      const { code = 'other', ...said } = JSON.parse(answer) as { message: string; code?: string };
+      return JSON.stringify({ ...said, code, message: words(code, said.message) });
     });
   }
 

@@ -187,6 +187,13 @@ export function BoardCanvas(props: {
   const loaded = useRef(false);
   const changed = useRef(props.onChange);
   changed.current = props.onChange;
+  /**
+   * To look at only: the document is not written to, whatever the scene does
+   * by itself — Excalidraw puts others' elements in order, and that is an
+   * edit the server refuses one who only looks.
+   */
+  const looks = useRef(props.viewOnly === true);
+  looks.current = props.viewOnly === true;
   /** Ids of the files the document holds. */
   const stored = useRef(new Set<string>());
   const initial = useMemo(() => {
@@ -223,7 +230,7 @@ export function BoardCanvas(props: {
           elements: merged.elements as unknown as Elements,
           captureUpdate: CaptureUpdateAction.NEVER,
         });
-        writeLocal(doc, merged.elements, merged.writeBack);
+        if (!looks.current) writeLocal(doc, merged.elements, merged.writeBack);
         const shown = a.getFiles();
         const fresh = readFiles(doc).filter((f) => !shown[f.id]);
         for (const f of fresh) stored.current.add(f.id);
@@ -450,13 +457,13 @@ export function BoardCanvas(props: {
       activeTool={{ type: tool }}
       onChange={(_elements, _state, files) => {
         const fresh = Object.values(files).filter((f) => !stored.current.has(f.id));
-        if (fresh.length === 0) return;
+        if (fresh.length === 0 || looks.current) return;
         for (const f of fresh) stored.current.add(f.id);
         if (writeFiles(doc, fresh as unknown as BoardFile[]) > 0) changed.current?.();
       }}
       onIncrement={(inc) => {
         const a = api.current;
-        if (!a || inc.type !== 'durable' || !('delta' in inc)) return;
+        if (!a || looks.current || inc.type !== 'durable' || !('delta' in inc)) return;
         const d = inc.delta.elements;
         const ids = [...Object.keys(d.added), ...Object.keys(d.removed), ...Object.keys(d.updated)];
         if (ids.length === 0) return;

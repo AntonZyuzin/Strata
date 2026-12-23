@@ -13,7 +13,7 @@ import { copyText } from '../clipboard';
 import { Icon } from '../icons/Icon';
 import { Glyph } from '../TabBar';
 import { PersonPicker } from './PersonPicker';
-import { pathOf, serverErrorText } from './page';
+import { calledIn, pathOf, serverErrorText } from './page';
 import { Avatar, Confirm, Failure, Modal, type RoleDeed, RoleSelect } from './parts';
 
 /** What is shared: a board with whom its owner likes, or a workspace with its members. */
@@ -44,7 +44,9 @@ const ofSpace = (a: SpaceAccessInfo): Who => ({
   guests: false,
 });
 
-type Ask = { t: 'owner'; person: Fellow } | { t: 'link' };
+type Ask =
+  /** «Готово» with someone chosen and not invited: they would be left out in silence. */
+  { t: 'invite'; person: Fellow } | { t: 'owner'; person: Fellow } | { t: 'link' };
 
 /**
  * «Поделиться» of a board and «Участники» of a workspace (06 §16, ADR-0018),
@@ -80,6 +82,7 @@ export function AccessWindow(props: {
   /** The clipboard refused: the address to copy by hand. */
   const [address, setAddress] = useState<string | null>(null);
   const invite = useRef<HTMLInputElement>(null);
+  const done = useRef<HTMLButtonElement>(null);
 
   const read = useCallback(async () => {
     setWho(
@@ -119,6 +122,15 @@ export function AccessWindow(props: {
   };
 
   const owns = who?.role === 'owner';
+  // What the window has is known when the server answers: the focus waits on
+  // the window itself, and goes where one begins — nothing typed at once is
+  // `Enter` on «Готово».
+  const known = who !== null;
+  useEffect(() => {
+    const at = document.activeElement;
+    const waits = at === document.body || at?.matches('.window.dialog');
+    if (known && waits) (owns ? invite : done).current?.focus();
+  }, [known, owns]);
   const roles: readonly Role[] = board ? BOARD_ROLES : SPACE_ROLES;
   const hint = (r: Role) =>
     t(locale, (board ? `role.hint.${r}` : `role.hint.space.${r}`) as MessageKey);
@@ -130,7 +142,7 @@ export function AccessWindow(props: {
   const take = (p: Fellow) =>
     board ? api.removeBoardPerson(what.space, board, p.id) : api.removeMember(what.space, p.id);
 
-  const send = () => {
+  const send = (then?: () => void) => {
     if (!chosen) {
       invite.current?.focus();
       return;
@@ -138,7 +150,8 @@ export function AccessWindow(props: {
     void run(() => give(chosen, role)).then((ok) => {
       if (!ok) return;
       setChosen(null);
-      invite.current?.focus();
+      if (then) then();
+      else invite.current?.focus();
     });
   };
 
@@ -248,8 +261,10 @@ export function AccessWindow(props: {
                       : 'server.error.no-account',
                 )}
                 people={others}
+                everyone={people}
                 chosen={chosen}
                 onChoose={setChosen}
+                onSend={() => send()}
                 inputRef={invite}
               />
               <RoleSelect
@@ -264,7 +279,7 @@ export function AccessWindow(props: {
                 type="button"
                 className={chosen ? 'is-default' : undefined}
                 disabled={busy}
-                onClick={send}
+                onClick={() => send()}
               >
                 {t(locale, 'share.inviteDo')}
               </button>
@@ -385,10 +400,10 @@ export function AccessWindow(props: {
               </button>
             ) : null}
             <button
+              ref={done}
               type="button"
               className={chosen ? undefined : 'is-default'}
-              data-first={owns ? undefined : true}
-              onClick={props.onClose}
+              onClick={() => (chosen ? setAsk({ t: 'invite', person: chosen }) : props.onClose())}
             >
               {t(locale, 'share.done')}
             </button>
@@ -401,21 +416,41 @@ export function AccessWindow(props: {
           title={
             ask.t === 'link'
               ? t(locale, 'share.replaceAsk')
-              : t(locale, board ? 'share.passAsk' : 'members.passAsk', { name: what.name })
+              : ask.t === 'invite'
+                ? t(locale, 'share.inviteAsk', { name: calledIn(people, ask.person) })
+                : t(locale, board ? 'share.passAsk' : 'members.passAsk', { name: what.name })
           }
           text={
             ask.t === 'link'
               ? t(locale, 'share.replaceText')
-              : t(locale, board ? 'share.passText' : 'members.passText', {
-                  person: ask.person.name,
-                })
+              : ask.t === 'invite'
+                ? t(locale, 'share.inviteText', { role: t(locale, `role.${role}` as MessageKey) })
+                : t(locale, board ? 'share.passText' : 'members.passText', {
+                    person: calledIn(people, ask.person),
+                  })
           }
-          action={t(locale, ask.t === 'link' ? 'share.replaceDo' : 'share.passDo')}
+          action={t(
+            locale,
+            ask.t === 'link'
+              ? 'share.replaceDo'
+              : ask.t === 'invite'
+                ? 'share.inviteDo'
+                : 'share.passDo',
+          )}
           busy={busy}
+          no={
+            ask.t === 'invite'
+              ? { label: t(locale, 'share.inviteNo'), run: props.onClose }
+              : undefined
+          }
           onCancel={() => setAsk(null)}
           onConfirm={() => {
             const a = ask;
             setAsk(null);
+            if (a.t === 'invite') {
+              send(props.onClose);
+              return;
+            }
             void run(
               () =>
                 a.t === 'link'

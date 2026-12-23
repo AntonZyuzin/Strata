@@ -34,6 +34,9 @@ describe('the text of a comment (06 §20.3)', () => {
     const twins = [who('T1', 'Аня'), who('T2', 'Аня')];
     expect(encode('@Аня', [], twins)).toBe('@Аня');
     expect(encode('@Аня', [who('T2', 'Аня')], twins)).toBe('<@T2>');
+    // Told apart by their logins, both may be named.
+    const told = [who('T1', 'Аня (ann)'), who('T2', 'Аня (ann2)')];
+    expect(encode('@Аня (ann2), @Аня (ann)', told, told)).toBe('<@T2>, <@T1>');
   });
 
   it('comes back to be edited as it was typed', () => {

@@ -111,22 +111,33 @@ export function Confirm(props: {
   /** What it came to when it failed: the question stays. */
   error?: string | null | undefined;
   busy?: boolean | undefined;
+  /**
+   * A question that warns of nothing: its «no» is an answer of its own, not
+   * the way back `Esc` is, and the action is what `Enter` does.
+   */
+  no?: { label: string; run: () => void } | undefined;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const { locale } = props;
+  const { locale, no } = props;
   return (
     <Modal title={props.title} role="alertdialog" className="srv-confirm" onClose={props.onCancel}>
       <div className="window-body">
         <p className="srv-text">{props.text}</p>
         <Failure text={props.error ?? null} />
         <div className="dialog-actions">
-          <button type="button" className="is-default" data-first onClick={props.onCancel}>
-            {t(locale, 'home.cancel')}
+          <button
+            type="button"
+            className={no ? undefined : 'is-default'}
+            data-first={!no || undefined}
+            onClick={no?.run ?? props.onCancel}
+          >
+            {no?.label ?? t(locale, 'home.cancel')}
           </button>
           <button
             type="button"
-            className={props.deletes ? 'is-danger' : undefined}
+            className={props.deletes ? 'is-danger' : no ? 'is-default' : undefined}
+            data-first={no !== undefined || undefined}
             disabled={props.busy}
             onClick={props.onConfirm}
           >

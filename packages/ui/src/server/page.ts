@@ -1,4 +1,4 @@
-import { type HomeBackend, type KnownAccount, ServerError, type ServerHome } from '@strata/backend';
+import { type HomeBackend, ServerError, type ServerHome } from '@strata/backend';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 
 /** The page came from a server of Gexogon (11 §6): its `index.html` says so. */
@@ -102,8 +102,17 @@ const CODES = new Set([
   'not-gexogon',
   'newer',
   'older',
+  // The core's own refusals (05 §11, §16, 10 §3.5).
+  'depends',
+  'not-archive',
+  'newer-archive',
 ]);
-const SAME: Record<string, string> = { 'no-such': 'closed', 'bad-role': 'failed' };
+const SAME: Record<string, string> = {
+  'no-such': 'closed',
+  gone: 'closed',
+  'bad-role': 'failed',
+  'bad-request': 'failed',
+};
 
 /** A server's refusal by its code in the interface's words; null — it has none for it. */
 export function codeText(locale: Locale, code: string, wait = 0): string | null {
@@ -112,9 +121,21 @@ export function codeText(locale: Locale, code: string, wait = 0): string | null 
   return t(locale, `server.error.${known}` as MessageKey, { n: Math.max(1, Math.ceil(wait)) });
 }
 
+/**
+ * A refusal in the interface's words, whatever it was: the server's own are
+ * for whoever looks for the cause, in English and with ids in them, and go
+ * to the console.
+ */
+export function refusalText(locale: Locale, code: string, message: string, wait = 0): string {
+  const said = codeText(locale, code, wait);
+  if (said) return said;
+  console.warn('refused:', code, message);
+  return t(locale, 'server.error.other');
+}
+
 /** What a server refused, in words. */
 export function serverErrorText(locale: Locale, e: unknown): string {
-  if (e instanceof ServerError) return codeText(locale, e.code, e.retryAfter) ?? e.message;
+  if (e instanceof ServerError) return refusalText(locale, e.code, e.message, e.retryAfter);
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -137,10 +158,16 @@ export function keepLogin(login: string): void {
   }
 }
 
-/** An account as its rows and entries name it: the login with it where two are called the same. */
-export function calledIn(all: KnownAccount[], a: KnownAccount): string {
-  const same = all.some((x) => x.id !== a.id && x.name === a.name);
-  return same ? `${a.name} (${a.login})` : a.name;
+/**
+ * One as rows, fields and mentions name them: the login with the name where
+ * two are called the same. A guest knows no logins: the name alone.
+ */
+export function calledIn<P extends { id: string; name: string; login: string }>(
+  all: readonly P[],
+  p: P,
+): string {
+  const same = all.some((x) => x.id !== p.id && x.name === p.name);
+  return same && p.login ? `${p.name} (${p.login})` : p.name;
 }
 
 /** A server's address as a person says it: `192.168.1.5:8080`. */

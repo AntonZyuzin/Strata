@@ -372,6 +372,29 @@ export type CanvasAction =
   | 'distributeX'
   | 'distributeY';
 
+/** The commands that change the network: refused at once to one who only looks at it (05 §16). */
+export const CHANGING: ReadonlySet<CanvasAction> = new Set<CanvasAction>([
+  'extract',
+  'delete',
+  'deleteEverywhere',
+  'rename',
+  'wireStyle',
+  'flag:key',
+  'flag:template',
+  'layout',
+  'cut',
+  'duplicate',
+  'paste',
+  'pasteAppearance',
+  'wrap',
+  'icons',
+  'colors',
+  'alignRow',
+  'alignColumn',
+  'distributeX',
+  'distributeY',
+]);
+
 /** What the right button was pressed on. */
 export type MenuTarget =
   | { t: 'node'; id: string }
@@ -947,6 +970,7 @@ export class Editor {
    * command (06 §1 rule 6), the palette's included (09 §3.5).
    */
   act(action: CanvasAction): void {
+    if (CHANGING.has(action) && this.graph.refuses()) return;
     const cam = this.view.camera;
     const zoom = (factor: number) => {
       this.view.stopFlight();
@@ -1083,7 +1107,7 @@ export class Editor {
   setWireShape(shape: WireShape): void {
     if (this.mode.t !== 'idle' || shape === this.graph.wireShape) return;
     const label = { key: `proto.change.wires.${shape}` };
-    this.graph.transaction(label, (tx) => tx.wireShape(shape));
+    if (!this.graph.transaction(label, (tx) => tx.wireShape(shape))) return;
     this.events.toast(label);
     this.indexDirty = true;
     this.view.invalidate();
@@ -2242,7 +2266,7 @@ export class Editor {
           : this.graph.transaction({ key: 'proto.change.connect', params: { name } }, (tx) =>
               this.wireUp(tx, m.sources, target, via),
             );
-      if (!made) this.events.toast({ key: 'proto.toast.exists' });
+      if (!made && !this.graph.locked) this.events.toast({ key: 'proto.toast.exists' });
       this.afterGesture();
       return;
     }
@@ -2268,10 +2292,17 @@ export class Editor {
       x: w.x,
       y: w.y,
     });
-    this.graph.transaction({ key: 'proto.change.create', params: { name: '' } }, (tx) => {
-      tx.add(node);
-      this.wireUp(tx, m.sources, node.id, m.via);
-    });
+    const made = this.graph.transaction(
+      { key: 'proto.change.create', params: { name: '' } },
+      (tx) => {
+        tx.add(node);
+        this.wireUp(tx, m.sources, node.id, m.via);
+      },
+    );
+    if (!made) {
+      this.afterGesture();
+      return;
+    }
     this.select([node.id]);
     this.openName(node.id, true);
   }
@@ -2368,7 +2399,7 @@ export class Editor {
       this.graph.transaction({ key: 'proto.change.connect', params: { name } }, (tx) => {
         for (const s of fresh) this.wireUp(tx, [end.source], s, end.via);
       });
-    if (!made) this.events.toast({ key: 'proto.toast.exists' });
+    if (!made && !this.graph.locked) this.events.toast({ key: 'proto.toast.exists' });
   }
 
   /** A dragged dot under the hand (06 §6.6): drawn there, the graph untouched. */
@@ -2959,6 +2990,11 @@ export class Editor {
     m: Omit<Extract<Mode, { t: 'menu' }>, 't'>,
     ask: { lead?: SearchLead; query?: string; named?: string } = {},
   ) {
+    if (this.graph.locked && ask.lead === undefined) {
+      // One who only looks (05 §16) makes nothing and wires nothing: they find.
+      this.openMenu(this.finding(), { lead: 'nodes', query: ask.query ?? '' });
+      return;
+    }
     this.mode = { ...m, t: 'menu' };
     const beside = m.sibling === null ? [] : this.graph.inputs(m.sibling);
     this.events.search({
@@ -2974,7 +3010,7 @@ export class Editor {
   private openName(id: string, created: boolean) {
     const p = this.view.nodeAt(id);
     const node = this.graph.nodes.get(id);
-    if (!p || !node) return;
+    if (!p || !node || this.graph.refuses()) return;
     this.mode = { t: 'name', id, created };
     const s = this.view.camera.toScreen(p.x, p.y + p.r + 4);
     this.events.nameInput({ id, sx: s.x, sy: s.y, name: node.name });
@@ -3179,13 +3215,15 @@ export class Editor {
     // Placed elsewhere too: they leave only this network.
     const stay = !everywhere && here.some((id) => (this.graph.nodes.get(id)?.places ?? 1) > 1);
     const n = here.length;
-    this.graph.transaction(
+    const gone = this.graph.transaction(
       { key: stay ? 'proto.change.unplace' : 'proto.change.delete', params: { n } },
       (tx) => {
         extract(this.graph, tx, here);
         for (const id of here) tx.remove(id, everywhere);
       },
     );
+    // Not one's to change (05 §16): they are where they were, and still chosen.
+    if (!gone) return;
     for (const id of here) this.selection.delete(id);
     this.events.toast({
       key: stay ? 'proto.toast.unplaced' : 'proto.toast.deleted',

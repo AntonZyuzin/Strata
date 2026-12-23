@@ -1,6 +1,7 @@
 import type { Journal, JournalEntry } from '@strata/backend';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { useEffect, useId, useRef, useState } from 'react';
+import { refusedText } from '../errors';
 import { keepTab } from '../focusTrap';
 import { type Clock, type DateFormat, formatDate, formatTime } from '../prefs';
 import { changeText } from './changes';
@@ -153,7 +154,7 @@ export function HistoryWindow(props: {
       );
     } catch (e) {
       // Anything else the core refused, said where the result goes.
-      setLine(t(locale, 'ws.refused', { message: e instanceof Error ? e.message : String(e) }));
+      setLine(refusedText(locale, e));
     } finally {
       setBusy(false);
       // The button was disabled while it worked, and the focus left with it.

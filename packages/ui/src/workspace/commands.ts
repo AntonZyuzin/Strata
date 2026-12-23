@@ -1,4 +1,4 @@
-import type { CanvasAction } from '@strata/canvas';
+import { type CanvasAction, CHANGING } from '@strata/canvas';
 import { type Locale, type MessageKey, t } from '@strata/i18n';
 import type { Quality } from '@strata/view3d/map';
 import type { MapAction } from '../proto/map3d';
@@ -44,6 +44,8 @@ export interface CommandContext {
   marks: readonly boolean[];
   /** Nodes cut or copied wait for `Ctrl+V` (06 §12.1). */
   clip: boolean;
+  /** One only looks at this workspace of a server (05 §16). */
+  looks?: boolean | undefined;
   act(action: CanvasAction): void;
   walk(how: 'back' | 'forward' | 'previous'): void;
   setMark(slot: number): void;
@@ -86,6 +88,8 @@ export interface Command {
   group: CommandGroup;
   /** Its key, as its row shows it (06 §1). */
   key?: string;
+  /** It changes the workspace: not for one who only looks at it (05 §16). */
+  changes?: boolean;
   /** Why it cannot run now, said beside it in a grey row (09 §3.5); null — it can. */
   why?(ctx: CommandContext): MessageKey | null;
   run(ctx: CommandContext): void;
@@ -116,9 +120,19 @@ const canvas = (
   aliases,
   group,
   key,
+  changes: action === 'create' || CHANGING.has(action),
   why,
   run: (c) => c.act(action),
 });
+
+/** The steps of the star map that change the workspace. */
+const MAP_CHANGING: ReadonlySet<MapAction> = new Set<MapAction>([
+  'create',
+  'flag:key',
+  'flag:template',
+  'delete',
+  'deleteEverywhere',
+]);
 
 /** A step of the star map (08 §5.2), shown while the map is. */
 const mapped = (
@@ -133,6 +147,7 @@ const mapped = (
   aliases: ['карта', 'звезда', 'map', 'star', ...aliases],
   group,
   key,
+  changes: MAP_CHANGING.has(action),
   why: spatial,
   run: (c) => c.mapAct(action),
 });
@@ -214,6 +229,7 @@ export const COMMANDS: readonly Command[] = [
       'dots',
     ],
     group: 'canvas',
+    changes: true,
     why: (c) => flat(c) ?? (c.background ? null : 'cmd.why.app'),
     run: (c) => c.background?.(),
   },
@@ -454,6 +470,7 @@ export const COMMANDS: readonly Command[] = [
     title: 'cmd.app.emptyTrash',
     aliases: ['корзина', 'очистить', 'навсегда', 'trash', 'empty', 'purge', 'for good'],
     group: 'app',
+    changes: true,
     why: (c) => (c.trash > 0 ? null : 'ws.trashEmpty'),
     run: (c) => c.emptyTrash(),
   },
@@ -519,6 +536,7 @@ export const COMMANDS: readonly Command[] = [
 
 /** Why command `c` cannot run now, or null when it can. */
 export function whyNot(c: Command, ctx: CommandContext): MessageKey | null {
+  if (ctx.looks && c.changes) return 'cmd.why.looks';
   return c.why ? c.why(ctx) : null;
 }
 

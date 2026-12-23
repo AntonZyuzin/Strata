@@ -319,14 +319,9 @@ impl Talk {
             .optional()?)
     }
 
-    /// The threads of a canvas as `me` reads them, the first begun first;
-    /// `me` none — a guest, for whom nothing is new. `only` — one thread.
-    pub fn threads(
-        &self,
-        canvas: &str,
-        me: Option<&str>,
-        only: Option<&str>,
-    ) -> Result<Vec<Value>> {
+    /// The threads of a canvas as `me` reads them, the first begun first.
+    /// `only` — one thread.
+    pub fn threads(&self, canvas: &str, me: &str, only: Option<&str>) -> Result<Vec<Value>> {
         let threads = self
             .db
             .prepare_cached(&format!(
@@ -352,14 +347,12 @@ impl Talk {
             }
         }
         let mut reads: HashMap<String, i64> = HashMap::new();
-        if let Some(me) = me {
-            let mut q = self
-                .db
-                .prepare_cached("SELECT thread, upto FROM comment_reads WHERE account = ?1")?;
-            let mut rows = q.query([me])?;
-            while let Some(r) = rows.next()? {
-                reads.insert(r.get(0)?, r.get(1)?);
-            }
+        let mut q = self
+            .db
+            .prepare_cached("SELECT thread, upto FROM comment_reads WHERE account = ?1")?;
+        let mut rows = q.query([me])?;
+        while let Some(r) = rows.next()? {
+            reads.insert(r.get(0)?, r.get(1)?);
         }
         let mut talk: BTreeMap<String, (Vec<Value>, bool)> = BTreeMap::new();
         let mut q = self.db.prepare_cached(
@@ -372,8 +365,7 @@ impl Talk {
             let (n, id, thread, author): (i64, String, String, String) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
             let (list, unread) = talk.entry(thread.clone()).or_default();
-            *unread |= me.is_some_and(|me| me != author)
-                && n > reads.get(&thread).copied().unwrap_or_default();
+            *unread |= me != author && n > reads.get(&thread).copied().unwrap_or_default();
             let given = signs.remove(&id).unwrap_or_default();
             list.push(json!({
                 "id": id, "author": author, "ts": r.get::<_, i64>(4)?,

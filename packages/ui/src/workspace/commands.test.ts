@@ -29,6 +29,24 @@ describe('the commands of the search window (09 §3.5)', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('offers one who only looks at a workspace nothing that changes it (05 §16)', () => {
+    const all = { selected: 3, current: 'a', clip: true, trash: 2, canUndo: true };
+    const cannot = (c: CommandContext) =>
+      COMMANDS.filter((x) => whyNot(x, c) === 'cmd.why.looks').map((x) => x.id);
+    expect(cannot(ctx(all))).toEqual([]);
+    const flat = cannot(ctx({ ...all, looks: true }));
+    for (const id of ['create', 'delete', 'rename', 'paste', 'layout', 'background', 'flag.key']) {
+      expect(flat).toContain(`canvas.${id}`);
+    }
+    expect(flat).toContain('app.emptyTrash');
+    for (const id of ['canvas.fitAll', 'canvas.open', 'canvas.copy', 'canvas.panel', 'nav.back']) {
+      expect(flat).not.toContain(id);
+    }
+    const deep = cannot(ctx({ ...all, view: '3d', looks: true }));
+    expect(deep).toContain('map.delete');
+    expect(deep).not.toContain('map.frame');
+  });
+
   it('shows only what can run now', () => {
     const can = (id: string, c: CommandContext) => {
       const command = COMMANDS.find((x) => x.id === id);

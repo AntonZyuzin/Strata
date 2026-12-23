@@ -412,7 +412,7 @@ export function CommentLayer(props: {
             </button>
           );
         })}
-        {draftAt && me !== null ? (
+        {draftAt ? (
           <span className="cmt-pin is-open" style={{ left: px(draftAt.x), top: px(draftAt.y) }}>
             <Mark person={me}>{([...c.nameOf(me).trim()][0] ?? '·').toUpperCase()}</Mark>
           </span>

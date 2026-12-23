@@ -28,6 +28,9 @@ type Dialog =
 /** World points between a new board and what stands on the workspace already. */
 const STEP = 220;
 
+/** How long a board put in the trash may be taken back at once, as on the canvas. */
+const TRASHED_MS = 10_000;
+
 /** A new board beside what the root network holds; its id back. */
 async function putBoard(core: Core, name: string, label: string): Promise<string> {
   const { root } = await core.workspace();
@@ -77,6 +80,8 @@ export function ServerHomeScreen(props: {
     label: string;
   } | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
+  /** The board just put in the trash: said till the time to take it back is out. */
+  const [trashed, setTrashed] = useState<BoardRow | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -180,6 +185,36 @@ export function ServerHomeScreen(props: {
         },
   ];
 
+  const boardsTop = useRef<HTMLHeadingElement>(null);
+  const takeBack = useRef<HTMLButtonElement>(null);
+  /** The word of the trash goes; the focus, if it was there, to the boards. */
+  const settle = useCallback(() => {
+    if (document.activeElement === takeBack.current) boardsTop.current?.focus();
+    setTrashed(null);
+  }, []);
+  useEffect(() => {
+    if (!trashed) return;
+    // The row it was chosen in is gone: the next step is here.
+    takeBack.current?.focus();
+    const id = setTimeout(settle, TRASHED_MS);
+    return () => clearTimeout(id);
+  }, [trashed, settle]);
+
+  /**
+   * One's own board to the trash and back (05 §16 rule 5): also of a
+   * workspace one is no longer in, where its canvas is closed to them.
+   */
+  const trash = (b: BoardRow, back = false) =>
+    run(async () => {
+      await home.line.open(b.space);
+      await home.at(b.space).core.apply([{ op: back ? 'restore' : 'trash', ids: [b.id] }], {
+        key: back ? 'ws.change.restore' : 'proto.change.delete',
+        params: back ? { name: b.name } : { n: 1 },
+      });
+      if (back) settle();
+      else setTrashed(b);
+    });
+
   const share = (b: BoardRow) =>
     props.onShare({ t: 'board', space: b.space, board: b.id, name: b.name });
   const boardMenu = (b: BoardRow): MenuEntry[] => [
@@ -199,6 +234,15 @@ export function ServerHomeScreen(props: {
             label: t(locale, 'server.leaveBoard'),
             separated: true,
             onSelect: () => void run(() => api.removeBoardPerson(b.space, b.id, me.id)),
+          },
+        ]
+      : []),
+    ...(b.role === 'owner'
+      ? [
+          {
+            label: t(locale, 'server.trashBoard'),
+            separated: true,
+            onSelect: () => void trash(b),
           },
         ]
       : []),
@@ -324,7 +368,13 @@ export function ServerHomeScreen(props: {
       </section>
       <section className="srv-group" aria-labelledby="srv-boards">
         <div className="srv-group-top">
-          <h2 id="srv-boards" className="home-group" title={t(locale, 'server.boardsHint')}>
+          <h2
+            ref={boardsTop}
+            id="srv-boards"
+            className="home-group"
+            tabIndex={-1}
+            title={t(locale, 'server.boardsHint')}
+          >
             {t(locale, 'server.boards')}
           </h2>
           {me.mayCreate || writable.length > 0 ? (
@@ -404,6 +454,18 @@ export function ServerHomeScreen(props: {
           </div>
         ) : null}
       </section>
+      <ul className="toasts srv-toasts" aria-live="polite">
+        {trashed ? (
+          <li className="toast">
+            <span title={t(locale, 'server.boardTrashed', { name: trashed.name })}>
+              {t(locale, 'server.boardTrashed', { name: trashed.name })}
+            </span>
+            <button ref={takeBack} type="button" onClick={() => void trash(trashed, true)}>
+              {t(locale, 'ws.restore')}
+            </button>
+          </li>
+        ) : null}
+      </ul>
       {menu ? (
         <ContextMenu
           x={menu.x}

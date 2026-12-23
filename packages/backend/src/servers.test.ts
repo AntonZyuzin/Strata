@@ -111,12 +111,22 @@ describe('the servers of a device (11 §7.5)', () => {
     await expect(put(3)).rejects.toMatchObject({ code: 'too-large', status: 413 });
     await expect(put(2)).resolves.toBe('ab');
     // The screens hear of it as of any refusal of the core, in the interface's words.
-    const line = { subscribe: () => () => undefined } as unknown as Connection;
+    const line = {
+      subscribe: () => () => undefined,
+      call: () =>
+        Promise.resolve('{"type":"error","message":"node 01J is a board","invalid":true}'),
+    } as unknown as Connection;
     const home = serverHome(api, line, null, (code) => `<${code}>`);
     await expect(home.at('S').core.putAsset(new Uint8Array(5))).rejects.toMatchObject({
       name: 'CoreError',
       code: 'too-large',
       message: '<too-large>',
+    });
+    // One the core gave no code to has the interface's words as well.
+    await expect(home.at('S').core.node('01J')).rejects.toMatchObject({
+      code: 'other',
+      message: '<other>',
+      invalid: true,
     });
   });
 

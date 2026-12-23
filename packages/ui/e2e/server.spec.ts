@@ -211,6 +211,152 @@ test('another’s boards are nowhere to be found till one is shared, and then it
   });
 });
 
+test('one is invited from the keys alone; one chosen and not invited is asked about', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  await join(browser, server, 'Борис', 'boris');
+  await join(browser, server, 'Борис', 'boris2');
+  await newBoard(ann, server, 'План');
+  const { page } = ann;
+  await page.getByRole('button', { name: 'Поделиться' }).focus();
+  await page.keyboard.press('Enter');
+  const share = page.getByRole('dialog', { name: 'Поделиться: План' });
+  const field = page.getByRole('combobox', { name: 'Кого пригласить' });
+  const roles = share.getByLabel(/^Роль: Борис/);
+  // Open, it waits for a name: typed at once, not one letter is lost.
+  await expect(field).toBeFocused();
+  await page.keyboard.type('boris');
+  await expect(page.locator('.srv-people').getByRole('option')).toHaveCount(2);
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveValue('Борис (boris)');
+  await expect(roles).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(roles).toHaveCount(1);
+
+  // The other of the name chosen and left: «Готово» asks, and does what is said.
+  await field.fill('boris2');
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveValue('Борис (boris2)');
+  await share.getByRole('button', { name: 'Готово' }).click();
+  const ask = page.getByRole('alertdialog', { name: 'Пригласить: Борис (boris2)?' });
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(share).toBeVisible();
+  await expect(roles).toHaveCount(1);
+  await share.getByRole('button', { name: 'Готово' }).click();
+  await expect(ask.getByRole('button', { name: 'Не приглашать' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(share).toHaveCount(0);
+  await page.getByRole('button', { name: 'Поделиться' }).click();
+  await expect(roles).toHaveCount(2);
+});
+
+test('a link is copied where the browser gives no clipboard, the keys staying in the window', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const { page } = ann;
+  // As on a server by plain HTTP (11 §8): the page is no secure context there.
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Navigator.prototype, 'clipboard');
+  });
+  await newBoard(ann, server, 'План');
+  await page.getByRole('button', { name: 'Поделиться' }).click();
+  const share = page.getByRole('dialog', { name: 'Поделиться: План' });
+  const copy = share.getByRole('button', { name: 'Копировать ссылку' });
+  await copy.focus();
+  await page.keyboard.press('Enter');
+  await expect(share.getByRole('status')).toContainText('Скопирована');
+  await expect(copy).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(share).toHaveCount(0);
+});
+
+test('one’s own board goes to the trash from the list and back; whoever looks at it is told', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { space, board } = await plainBoard(ann, server, 'План');
+  await ann.ask('PUT', `/spaces/${space}/boards/${board}/people/${bob.id}`, { role: 'editor' });
+  // His own in her workspace, and he is let out of it: the board stays his.
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
+  await boardIn(bob, server, space, 'Моя');
+  await ann.ask('DELETE', `/spaces/${space}/members/${bob.id}`);
+
+  const boards = (p: Page) => p.locator('.srv-home .srv-board-open');
+  const act = async (p: Page, name: string) => {
+    await p.getByRole('button', { name: `Действия с «${name}»` }).click();
+    return p.getByRole('menuitem', { name: 'В корзину' });
+  };
+  await bob.page.goto(server.url);
+  await expect(boards(bob.page)).toHaveCount(2);
+  // One who edits a board does not take it from its owner.
+  await expect(await act(bob.page, 'План')).toHaveCount(0);
+  await bob.page.keyboard.press('Escape');
+  await (await act(bob.page, 'Моя')).click();
+  await expect(boards(bob.page)).toHaveCount(1);
+  const back = bob.page.getByRole('button', { name: 'Вернуть' });
+  await expect(back).toBeFocused();
+  await bob.page.keyboard.press('Enter');
+  await expect(boards(bob.page)).toHaveCount(2);
+  await expect(bob.page.getByRole('heading', { name: 'Доски' })).toBeFocused();
+
+  await bob.page.goto(`${server.url}/w/${space}/n/${board}`);
+  await boardShown(bob.page);
+  await ann.page.goto(server.url);
+  await (await act(ann.page, 'План')).click();
+  await expect(ann.page.getByText('Доска «План» в корзине')).toBeVisible();
+  await expect(
+    bob.page.getByRole('heading', { name: 'Доска закрыта для вас или удалена' }),
+  ).toBeVisible();
+  await expect(bob.page.locator('.board-stage')).toHaveCount(0);
+});
+
+test('a page that only looks at a board writes nothing to it, whoever draws', async ({
+  browser,
+  server,
+}) => {
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const [bob, eve] = [
+    await join(browser, server, 'Борис', 'boris'),
+    await join(browser, server, 'Ева', 'eve'),
+  ];
+  const { space, board } = await newBoard(ann, server, 'План');
+  const at = `${server.url}/w/${space}/n/${board}`;
+  for (const [p, role] of [
+    [bob, 'editor'],
+    [eve, 'viewer'],
+  ] as const) {
+    await ann.ask('PUT', `/spaces/${space}/boards/${board}/people/${p.id}`, { role });
+  }
+  const pushed: string[] = [];
+  eve.page.on('websocket', (w) =>
+    w.on('framesent', (f) => {
+      const m = JSON.parse(String(f.payload)) as { t: string; req?: { call: string } };
+      if (m.req?.call === 'pushDoc') pushed.push(String(f.payload));
+    }),
+  );
+  await bob.page.goto(at);
+  await eve.page.goto(at);
+  for (const p of [bob, eve]) await boardShown(p.page);
+  // Two draw with no line between them: their elements come with one place in the order.
+  await server.down();
+  await write(ann.page, 250, 150, 'Осень');
+  await write(bob.page, 550, 350, 'Зима');
+  await server.up();
+  await expect.poll(() => texts(eve.page), { timeout: 20_000 }).toEqual(['Зима', 'Осень']);
+  await write(ann.page, 250, 450, 'Весна');
+  await expect.poll(() => texts(eve.page)).toEqual(['Весна', 'Зима', 'Осень']);
+  expect(pushed).toEqual([]);
+  await expect(eve.page.locator('.srv-refusal')).toBeEmpty();
+});
+
 test('two edit one board: each sees the other, undo takes back only one’s own', async ({
   browser,
   server,
@@ -266,6 +412,13 @@ test('two in one workspace: steps and undo of each, a viewer changes nothing', a
   await bob.page.keyboard.press('Escape');
   await bob.page.locator('.proto-canvas').first().focus();
   await bob.page.keyboard.press('Tab');
+  // Opened, it offers to find and to go, not to make.
+  await expect(bob.page.locator('.search-window')).toBeVisible();
+  await expect(bob.page.locator('.search-window [data-row="create"]')).toHaveCount(0);
+  await expect(bob.page.locator('.search-window input')).not.toHaveAttribute(
+    'placeholder',
+    /новой ноды/,
+  );
   await bob.page.locator('.search-window input').fill('Весна');
   await expect(bob.page.locator('.tab-menu-empty')).toBeVisible();
   await bob.page.keyboard.press('Enter');
@@ -275,7 +428,13 @@ test('two in one workspace: steps and undo of each, a viewer changes nothing', a
   await bob.page.locator('.proto-canvas').first().focus();
   await bob.page.keyboard.press('ControlOrMeta+KeyA');
   await bob.page.keyboard.press('Delete');
-  await expect(bob.page.getByText('Вы здесь зритель: изменить нельзя')).toBeVisible();
+  await expect(bob.page.locator('.toast')).toHaveText(['Вы здесь зритель: изменить нельзя']);
+  // The menu has nothing that would be refused.
+  const c = await box(bob.page, '.proto-canvas');
+  await bob.page.mouse.click(c.x + 40, c.y + c.height - 40, { button: 'right' });
+  await expect(bob.page.getByRole('menuitem', { name: 'Показать всё' })).toBeVisible();
+  await expect(bob.page.getByRole('menuitem', { name: 'Создать…' })).toHaveCount(0);
+  await bob.page.keyboard.press('Escape');
   expect(await names(bob.page)).toEqual(['Зима']);
   expect(await names(ann.page)).toEqual(['Зима']);
 });

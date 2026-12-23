@@ -2,6 +2,7 @@ import type { Fellow } from '@strata/backend';
 import type { Locale } from '@strata/i18n';
 import { type Ref, useEffect, useId, useRef, useState } from 'react';
 import { activeOptionId, activeOptionIndex, listboxId, optionId } from '../combobox';
+import { calledIn } from './page';
 import { Avatar } from './parts';
 
 /** Names shown at once; the rest by typing. */
@@ -26,19 +27,26 @@ export function matching(people: readonly Fellow[], query: string): Fellow[] {
 }
 
 /**
- * A person of the server by name or login (WAI-ARIA combobox): typed, the
- * arrows walk the list, `Enter` or a click takes one. Taken, the field shows
- * their name; typing again looks for another.
+ * A person of the server by name or login (WAI-ARIA combobox): the list opens
+ * by typing, a click or `↓` — not by the focus alone, which a window gives the
+ * field as it opens: `Esc` would close the list then, not the window. The
+ * arrows walk it, `Enter` or a click takes one. Taken, the field shows their
+ * name — and the login where two are called the same; typing again looks for
+ * another.
  */
 export function PersonPicker(props: {
   locale: Locale;
   label: string;
   placeholder: string;
   people: readonly Fellow[];
+  /** Everyone, with those not to be chosen: whose names are alike. */
+  everyone?: readonly Fellow[] | undefined;
   /** Said when nobody matches. */
   nobody: string;
   chosen: Fellow | null;
   onChoose: (p: Fellow | null) => void;
+  /** `Enter` with someone chosen; none — the window's own form sends. */
+  onSend?: (() => void) | undefined;
   inputRef?: Ref<HTMLInputElement> | undefined;
   first?: boolean | undefined;
 }) {
@@ -51,6 +59,7 @@ export function PersonPicker(props: {
   const rows = matching(props.people, query).slice(0, ROWS);
   const at = activeOptionIndex(rows.length, index);
   const shown = open && !chosen;
+  const taken = chosen ? calledIn(props.everyone ?? props.people, chosen) : null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `at` — the row moved
   useEffect(() => {
@@ -81,8 +90,8 @@ export function PersonPicker(props: {
         autoComplete="off"
         spellCheck={false}
         data-first={props.first || undefined}
-        value={chosen ? chosen.name : query}
-        onFocus={() => setOpen(true)}
+        value={taken ?? query}
+        title={taken ?? undefined}
         onClick={() => setOpen(true)}
         onBlur={() => {
           setOpen(false);
@@ -104,6 +113,7 @@ export function PersonPicker(props: {
             else setIndex(Math.min(rows.length - 1, at + 1));
           } else if (e.key === 'ArrowUp') setIndex(Math.max(0, at - 1));
           else if (e.key === 'Enter' && shown && rows.length > 0) take(rows[at]);
+          else if (e.key === 'Enter' && chosen && props.onSend) props.onSend();
           else if (e.key === 'Escape' && shown) setOpen(false);
           else return;
           // `Esc` closes the list first, the window next; `Enter` takes a name, then sends.

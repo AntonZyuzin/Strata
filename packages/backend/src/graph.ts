@@ -451,7 +451,8 @@ export class Graph {
     return this.apply(label, build, 'user', false);
   }
 
-  private refuses(): boolean {
+  /** One who only looks (05 §16) is told so: what would change the network is not begun. */
+  refuses(): boolean {
     this.locked?.();
     return this.locked !== null;
   }

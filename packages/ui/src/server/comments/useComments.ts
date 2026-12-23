@@ -12,6 +12,7 @@ import { type Locale, t } from '@strata/i18n';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorText } from '../../errors';
 import { useServer } from '../context';
+import { calledIn } from '../page';
 import { type Point, placeOf } from './pins';
 import { partsOf } from './text';
 
@@ -26,8 +27,8 @@ export interface Shown {
 export interface Comments {
   talk: Talk;
   state: TalkState;
-  /** The account; null — a guest, who only reads. */
-  me: string | null;
+  /** The account. */
+  me: string;
   role: Role;
   /** One may write here, not only read (06 §20.2). */
   may: boolean;
@@ -72,7 +73,7 @@ const SAID = 6000;
 export function listed(
   threads: readonly Thread[],
   shown: Shown,
-  me: string | null,
+  me: string,
   open: string | null = null,
 ): Thread[] {
   const last = (x: Thread) => x.comments.at(-1)?.ts ?? x.ts;
@@ -113,7 +114,8 @@ export function useComments(props: {
   const me = home?.me?.id ?? null;
 
   useEffect(() => {
-    if (!home || ws === undefined || board === undefined) return;
+    // A guest by a link has no part in the talk: the server tells them nothing of it.
+    if (!home || me === null || ws === undefined || board === undefined) return;
     const here = new Talk(home.line, ws, board);
     setTalk(here);
     setState(here.state);
@@ -123,7 +125,7 @@ export function useComments(props: {
       here.close();
       setTalk(null);
     };
-  }, [home, ws, board]);
+  }, [home, me, ws, board]);
 
   useEffect(() => {
     if (!error) return;
@@ -186,12 +188,15 @@ export function useComments(props: {
   // Seen while its card is open is read — also what comes meanwhile.
   const news = open !== null && threads?.find((x) => x.id === open)?.unread === true;
   useEffect(() => {
-    if (news && talk && me !== null && open !== null)
-      void talk.mark(open, true).catch(() => undefined);
-  }, [news, talk, me, open]);
+    if (news && talk && open !== null) void talk.mark(open, true).catch(() => undefined);
+  }, [news, talk, open]);
 
   const nameOf = useCallback(
-    (id: string) => state?.people.get(id)?.name || t(locale, 'cmt.someone'),
+    (id: string) => {
+      const all = [...(state?.people.values() ?? [])];
+      const p = state?.people.get(id);
+      return (p && calledIn(all, p)) || t(locale, 'cmt.someone');
+    },
     [state, locale],
   );
   const people = useMemo(
@@ -217,13 +222,13 @@ export function useComments(props: {
     [handle],
   );
 
-  if (!talk || !state || !role) return null;
+  if (!talk || !state || !role || me === null) return null;
   return {
     talk,
     state,
     me,
     role,
-    may: me !== null && atLeast(role, 'commenter'),
+    may: atLeast(role, 'commenter'),
     on,
     setOn: (next) => {
       turn(next);

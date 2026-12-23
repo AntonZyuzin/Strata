@@ -601,6 +601,7 @@ const ru = {
   'ws.emptyTrashCancel': 'Отмена',
   'ws.change.restore': 'Вернуть «{name}» из корзины',
   'ws.refused': 'Ядро не приняло шаг: {message}',
+  'ws.said': '{message}',
   'ws.unopened': 'Сеть не открылась: {message}',
   'ws.noCanvas': 'Холст не открылся: {message}',
   'gecko.label':
@@ -1086,6 +1087,7 @@ const ru = {
   'cmd.canvas.distributeX': 'Распределить по горизонтали',
   'cmd.canvas.distributeY': 'Распределить по вертикали',
   'cmd.why.node': 'Нода не выбрана',
+  'cmd.why.looks': 'Вы здесь зритель',
   'cmd.why.clip': 'Нечего вставить',
   'cmd.why.undo': 'Нечего отменять',
   'cmd.why.redo': 'Нечего повторять',
@@ -1785,6 +1787,7 @@ const en: Catalog = {
   'ws.emptyTrashCancel': 'Cancel',
   'ws.change.restore': 'Restore “{name}” from the trash',
   'ws.refused': 'The core refused a step: {message}',
+  'ws.said': '{message}',
   'ws.unopened': 'The network did not open: {message}',
   'ws.noCanvas': 'The canvas did not open: {message}',
   'gecko.label':
@@ -2207,6 +2210,7 @@ const en: Catalog = {
   'cmd.canvas.distributeX': 'Distribute horizontally',
   'cmd.canvas.distributeY': 'Distribute vertically',
   'cmd.why.node': 'No node is chosen',
+  'cmd.why.looks': 'You are a viewer here',
   'cmd.why.clip': 'Nothing to paste',
   'cmd.why.undo': 'Nothing to undo',
   'cmd.why.redo': 'Nothing to redo',

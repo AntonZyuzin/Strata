@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { calledIn, hostOf, type Place, pathOf, placeOf, unencrypted } from './page';
+import { ServerError } from '@strata/backend';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  calledIn,
+  hostOf,
+  type Place,
+  pathOf,
+  placeOf,
+  serverErrorText,
+  unencrypted,
+} from './page';
 
 describe('the places of a server', () => {
   const places: Place[] = [
@@ -60,4 +69,16 @@ it('an account shows its login where another is called the same', () => {
   expect(calledIn([ann, boss, bob], ann)).toBe('Анна (anna)');
   expect(calledIn([ann, boss, bob], boss)).toBe('Анна (anna.boss)');
   expect(calledIn([ann, boss, bob], bob)).toBe('Борис');
+});
+
+it('words every refusal of a server, one it has no words for too', () => {
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const of = (code: string) => serverErrorText('ru', new ServerError(code, 'node 01J: no', 409));
+  expect(of('depends')).toContain('Отменить нельзя');
+  expect(of('gone')).toBe(of('closed'));
+  expect(said).not.toHaveBeenCalled();
+  // The server's own words are for the console.
+  expect(of('no-idea')).toBe('Не получилось. Попробуйте ещё раз');
+  expect(said).toHaveBeenCalledWith('refused:', 'no-idea', 'node 01J: no');
+  said.mockRestore();
 });

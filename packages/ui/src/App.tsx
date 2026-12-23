@@ -6,6 +6,7 @@ import { BenchWindow } from './BenchWindow';
 import { type BuildInfo, closeAppWindow, loadBuildInfo, openHome, openServers } from './backend';
 import { CreditsWindow } from './CreditsWindow';
 import { EngravingWindow } from './EngravingWindow';
+import { errorText } from './errors';
 import { FontsWindow } from './FontsWindow';
 import { LocaleSwitch } from './LocaleSwitch';
 import { loadPixelPrefs, type PixelPrefs, setPixelPrefs } from './pixel';
@@ -76,7 +77,7 @@ export function App() {
   const [bench, setBench] = useState<Profile>(() => benchFromUrl() ?? 'full');
   const [pixel, setPixel] = useState<PixelPrefs>(loadPixelPrefs);
   const [home, setHome] = useState<HomeBackend | null>(null);
-  const [homeError, setHomeError] = useState<string | null>(null);
+  const [homeError, setHomeError] = useState<unknown>(null);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -115,9 +116,7 @@ export function App() {
   const needsHome = screen === 'home' && !served;
   useEffect(() => {
     if (!needsHome || home) return;
-    openHome().then(setHome, (e: unknown) =>
-      setHomeError(e instanceof Error ? e.message : String(e)),
-    );
+    openHome().then(setHome, setHomeError);
   }, [needsHome, home]);
 
   const close = async () => {
@@ -186,7 +185,9 @@ export function App() {
       return (
         <main className="scene">
           <p className="home-loading" role={homeError ? 'alert' : undefined}>
-            {homeError ? t(locale, 'home.error', { message: homeError }) : t(locale, 'ws.loading')}
+            {homeError
+              ? t(locale, 'home.error', { message: errorText(locale, homeError) })
+              : t(locale, 'ws.loading')}
           </p>
         </main>
       );

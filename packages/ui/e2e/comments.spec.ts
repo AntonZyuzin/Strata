@@ -269,8 +269,7 @@ test('one who only looks reads and does not write, nor past the interface', asyn
     await call(b, space, { call: 'startThread', canvas: board, at, text: 'Мимо' }),
   ).toMatchObject({ type: 'error', code: 'forbidden' });
 
-  // By the link without an account — the same, and no name to write under.
-  await ann.ask('PUT', '/admin/settings', { guests: true }).catch(() => undefined);
+  // By the link without an account the board alone: what the team says of it is theirs.
   const { token } = await ann.ask<{ token: string }>(
     'PUT',
     `/spaces/${space}/boards/${board}/link`,
@@ -279,9 +278,44 @@ test('one who only looks reads and does not write, nor past the interface', asyn
   const guest = await browserOf(browser, server);
   await guest.goto(`${server.url}/b/${token}`);
   await boardShown(guest);
-  await pin(guest).click();
-  await expect(said(guest)).toHaveText(['Для всех']);
-  await expect(card(guest).locator('textarea')).toHaveCount(0);
+  await say(ann.page, 420, 300, 'Между нами');
+  await expect(pin(b)).toHaveCount(2);
+  await expect(pin(guest)).toHaveCount(0);
+  await expect(guest.getByRole('button', { name: 'Комментарии', exact: true })).toHaveCount(0);
+});
+
+test('two of one name are told apart: each named is the one chosen', async ({
+  browser,
+  server,
+}) => {
+  const { ann, bob, link, space, board } = await scene(browser, server, 'commenter');
+  const twin = await join(browser, server, 'Борис', 'boris2');
+  await ann.ask('PUT', `/spaces/${space}/boards/${board}/people/${twin.id}`, { role: 'viewer' });
+  const a = ann.page;
+  await a.getByRole('button', { name: 'Комментарии', exact: true }).click();
+  const b = await box(a, '.board-stage');
+  await a.mouse.click(b.x + 300, b.y + 260);
+  const field = a.getByRole('combobox', { name: 'Напишите комментарий' });
+  await expect(field).toBeFocused();
+  for (const login of ['boris2', 'boris']) {
+    await a.keyboard.type('@бор');
+    await expect(a.getByRole('option')).toHaveCount(2);
+    await a
+      .getByRole('option')
+      .filter({ hasText: new RegExp(`${login}$`) })
+      .click();
+  }
+  await expect(field).toHaveValue('@Борис (boris2) @Борис (boris) ');
+  await a.keyboard.press('Enter');
+  await expect(pin(a)).toHaveCount(1);
+  const { threads } = (await call(a, space, { call: 'threads', canvas: board })) as {
+    threads: { comments: { text: string }[] }[];
+  };
+  expect(threads[0]?.comments[0]?.text).toBe(`<@${twin.id}> <@${bob.id}>`);
+  // Read back they are told apart too, by whoever reads.
+  await come(bob, link);
+  await pin(bob.page).click();
+  await expect(said(bob.page)).toHaveText(['@Борис (boris2) @Борис (boris)']);
 });
 
 test('an address opens its comment; with no line what is typed is kept', async ({

@@ -63,7 +63,9 @@ jobs:
           word() { xdotool type --delay 60 "$1"; sleep 1; }
           shot() { import -window root "$1.png"; }
           app
+          # «Start», then «Not now» to the second place for copies.
           at 852 579
+          at 657 427
           at 946 64; shot 1-new
           word Garden; key Return 6; shot 2-space
           xdotool mousemove 760 420 click --repeat 2 --delay 120 1; sleep 2; shot 3-menu

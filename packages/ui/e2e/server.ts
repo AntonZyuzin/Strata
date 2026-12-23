@@ -210,14 +210,17 @@ export function placeIn(page: Page) {
   return { space: at[1] as string, board: at[2] as string };
 }
 
-/** What the server says to a call of this page's person, past the interface. */
+/**
+ * What the server says to a call of this page's person, past the interface.
+ * Each is a window of its own: the same number from the same one is a repeat.
+ */
 export const call = (page: Page, ws: string, req: unknown) =>
   page.evaluate(
-    ({ ws, req }) =>
+    ({ ws, req, client }) =>
       new Promise<unknown>((done, fail) => {
         const s = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/sync`);
         s.onerror = () => fail(new Error('no line'));
-        s.onopen = () => s.send(JSON.stringify({ t: 'hello', client: 'e2e-by-hand' }));
+        s.onopen = () => s.send(JSON.stringify({ t: 'hello', client }));
         s.onmessage = (e) => {
           const m = JSON.parse(String(e.data)) as { t: string; res?: unknown };
           if (m.t === 'welcome') s.send(JSON.stringify({ t: 'open', ws }));
@@ -228,18 +231,24 @@ export const call = (page: Page, ws: string, req: unknown) =>
           }
         };
       }),
-    { ws, req },
+    { ws, req, client: newId() },
   );
 
-/** A board made past the interface, without its scene on the screen; its id is the test's own. */
+/** A board made past the interface, without its scene on the screen, in a workspace of its own. */
 export async function plainBoard(who: Person, server: TestServer, name: string) {
   const { id: space } = await who.ask<{ id: string }>('POST', '/spaces', { name: 'Дело' });
+  return { space, board: await boardIn(who, server, space, name) };
+}
+
+/** Another one in a workspace there is; its id is the test's own. */
+export async function boardIn(who: Person, server: TestServer, space: string, name: string) {
   await who.page.goto(`${server.url}/healthz`);
   const { root } = (await call(who.page, space, { call: 'workspace' })) as { root: string };
   const id = newId();
   const node = { op: 'createNode', id, kind: 'board', name, net: root, x: 0, y: 0 };
-  await call(who.page, space, { call: 'apply', ops: [node], label: { key: 'create' } });
-  return { space, board: id };
+  const r = await call(who.page, space, { call: 'apply', ops: [node], label: { key: 'create' } });
+  if ((r as { type?: string }).type === 'error') throw new Error(JSON.stringify(r));
+  return id;
 }
 
 /** What sticks out of its window's frame: a control wider than its column. */

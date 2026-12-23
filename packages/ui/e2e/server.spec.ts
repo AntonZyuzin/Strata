@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
+import { newId } from '@strata/backend';
 import { expect } from './fixtures';
 import { box, LAYOUTS, overflowing } from './helpers';
 import {
+  boardIn,
   boardShown,
   browserOf,
   call,
@@ -113,6 +115,100 @@ test('from the first start to a board shared and a password reset', async ({ bro
   await b.getByRole('textbox', { name: 'Новый пароль' }).fill(`${PASSWORD}-2`);
   await b.keyboard.press('Enter');
   await expect(b.getByRole('button', { name: /^План/ })).toBeVisible();
+});
+
+/** Whether a board of the open workspace is met where it may be: `other` is one that is. */
+async function met(page: Page, board: { id: string; name: string }, other: string) {
+  const canvas = (await names(page)).includes(board.name);
+  const layers = await page.locator('.ws-layers').getByText(board.name, { exact: true }).count();
+  await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+  await page.keyboard.press('ControlOrMeta+KeyF');
+  const row = (name: string) =>
+    page.locator('.search-window [data-row="node"]').filter({ hasText: name });
+  // What is looked for first is found: then the search has read the workspace.
+  await page.locator('.search-window input').fill(other);
+  await expect(row(other)).toHaveCount(1);
+  await page.locator('.search-window input').fill(board.name);
+  await expect(row(other)).toHaveCount(0);
+  const search = await row(board.name).count();
+  await page.keyboard.press('Escape');
+  if (await page.locator('.search-window').count()) await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__strataWs?.view.canvas.focus());
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('.workspace')).toHaveAttribute('data-view', '3d', { timeout: 30_000 });
+  const map = await page.evaluate((id) => !!window.__strataWs?.map()?.screenOf(id), board.id);
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('.workspace')).toHaveAttribute('data-view', '2d', { timeout: 30_000 });
+  return { canvas, layers: layers > 0, search: search > 0, map };
+}
+
+test('another’s boards are nowhere to be found till one is shared, and then it alone', async ({
+  browser,
+  server,
+}) => {
+  test.setTimeout(120_000);
+  const ann = await join(browser, server, 'Анна', 'anna');
+  const { space, board: plan } = await plainBoard(ann, server, 'План');
+  const secret = await boardIn(ann, server, space, 'Секрет');
+
+  // A new account, invited nowhere: an empty home; an address known by heart
+  // opens nothing, and says the same of what is closed and of what never was.
+  const bob = await join(browser, server, 'Борис', 'boris');
+  const { page } = bob;
+  const boards = page.locator('.srv-home .srv-board-open');
+  const cards = page.locator('.srv-home .home-card');
+  await page.goto(server.url);
+  await expect(page.getByRole('heading', { name: 'Доски' })).toBeVisible();
+  await expect(boards).toHaveCount(0);
+  await expect(cards).toHaveCount(0);
+  const told = new Set<string>();
+  for (const at of [`${space}/n/${secret}`, `${space}/n/${newId()}`, `${newId()}/n/${newId()}`]) {
+    await page.goto(`${server.url}/w/${at}`);
+    await page.getByRole('heading', { name: 'Доска закрыта для вас или удалена' }).waitFor();
+    told.add(await page.locator('.app-body').innerText());
+  }
+  expect(told.size).toBe(1);
+  for (const at of [space, newId()]) {
+    await page.goto(`${server.url}/w/${at}`);
+    await expect(page.getByRole('alert')).toHaveText('Этого больше нет, или доступ к нему закрыт');
+  }
+
+  // One board is shared: it comes to the home by itself, and nothing with it.
+  await ann.ask('PUT', `/spaces/${space}/boards/${plan}/people/${bob.id}`, { role: 'viewer' });
+  await expect(boards).toHaveCount(1);
+  await expect(boards).toContainText('План');
+  await expect(page.locator('.srv-home')).not.toContainText('Дело');
+  await expect(cards).toHaveCount(0);
+
+  // Let in to the workspace itself: still that board alone.
+  await ann.ask('PUT', `/spaces/${space}/members/${bob.id}`, { role: 'editor' });
+  await expect(cards).toHaveCount(1);
+  await expect(boards).toHaveCount(1);
+  await page.goto(`${server.url}/w/${space}?plain`);
+  await spaceShown(page);
+  const closed = { id: secret, name: 'Секрет' };
+  expect(await met(page, closed, 'План')).toEqual({
+    canvas: false,
+    layers: false,
+    search: false,
+    map: false,
+  });
+
+  // «Поделиться» by hand: now it is everywhere, with no reload.
+  await ann.page.goto(`${server.url}/w/${space}/n/${secret}`);
+  await boardShown(ann.page);
+  await ann.page.getByRole('button', { name: 'Поделиться' }).click();
+  await ann.page.getByRole('combobox', { name: 'Кого пригласить' }).fill('бор');
+  await ann.page.keyboard.press('Enter');
+  await ann.page.getByRole('button', { name: 'Пригласить' }).click();
+  await expect(ann.page.getByLabel('Роль: Борис')).toBeVisible();
+  await expect.poll(() => names(page)).toContain('Секрет');
+  expect(await met(page, closed, 'План')).toEqual({
+    canvas: true,
+    layers: true,
+    search: true,
+    map: true,
+  });
 });
 
 test('two edit one board: each sees the other, undo takes back only one’s own', async ({

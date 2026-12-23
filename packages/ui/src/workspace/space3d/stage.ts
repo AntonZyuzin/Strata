@@ -32,6 +32,7 @@ import {
   threads,
   topOf,
   towerOf,
+  turnGap,
   type View,
 } from '@strata/view3d';
 
@@ -416,7 +417,7 @@ export class SpaceStage {
     if (b > 0) {
       this.choose(b, false);
       this.dive(this.lookAt(b));
-      this.approach(b);
+      this.look(b);
       return;
     }
     this.release();
@@ -531,13 +532,40 @@ export class SpaceStage {
   }
 
   /** Flies to the body and holds on to its bookcase. */
-  approach(b = this.state.chosen): void {
-    const v = b < 0 ? null : this.lookAt(b);
+  private look(b: number, v = this.lookAt(b)): void {
     if (!v) return;
     this.view.cam.hold = this.holdOf(b);
     this.atHome = false;
     this.view.cam.fly(v);
     this.view.invalidate();
+  }
+
+  /** «Приблизить»: back to what is chosen; a folder seen whole already — on to its shelves. */
+  approach(): void {
+    const b = this.state.chosen;
+    const whole = b < 0 ? null : this.lookAt(b);
+    const w = towerOf(this.scene, b);
+    if (!whole || !w) return;
+    const { goal, hold } = this.view.cam;
+    const seen = hold?.x === w.x && hold.z === w.z && goal.dist < (whole.dist ?? 0) + 0.02;
+    const on = seen ? this.shelfOf(b) : -1;
+    const v = (on < 0 ? null : this.lookAt(on)) ?? whole;
+    // A low bookcase is seen near as it is: it comes nearer all the same.
+    if (v !== whole) v.dist = Math.min(v.dist ?? 0, (whole.dist ?? 0) * DIVE);
+    this.look(b, v);
+  }
+
+  /** The figure of a folder a viewer comes nearest to: the first on its shelves turned to them. */
+  private shelfOf(b: number): number {
+    if (!isCluster(this.model.x.kind[b] ?? 1)) return -1;
+    const { shelves } = this.scene;
+    const kids = (this.scene.kids[b] ?? []).filter((k) => (shelves.floor[k] as number) >= 0);
+    const { yaw } = this.view.cam.goal;
+    const cost = (k: number) =>
+      Math.abs(turnGap(yaw, sideYaw(shelves.side[k] as number))) * 1000 +
+      (shelves.floor[k] as number) * 10 +
+      (shelves.slot[k] as number);
+    return kids.reduce((best, k) => (best < 0 || cost(k) < cost(best) ? k : best), -1);
   }
 
   turn(d: number): void {
@@ -622,7 +650,7 @@ export class SpaceStage {
       this.relight();
       this.onChoose?.();
     }
-    if (fly && b >= 0) this.approach(b);
+    if (fly && b >= 0) this.look(b);
     this.marks();
   }
 

@@ -369,6 +369,8 @@ export class ShelfView {
   private idsOf = -1;
   private view = 0;
   private reading = false;
+  /** A scene not drawn yet: the picture, and what is where on it, are the one's before. */
+  private fresh = false;
   /** After each frame, `moving` — another one follows: names go with the picture. */
   onFrame: ((moving: boolean) => void) | null = null;
   /** The picture stands and what is where on it is known. */
@@ -507,6 +509,7 @@ export class ShelfView {
     }
     this.meshes = [];
     this.scene = s;
+    this.fresh = true;
     const add = (m: THREE.Mesh) => {
       m.frustumCulled = false;
       this.meshes.push(m);
@@ -778,10 +781,11 @@ export class ShelfView {
 
   /** Is what is where on the picture known without asking the graphics card. */
   get known(): boolean {
-    return this.idsOf === this.view;
+    return !this.fresh && this.idsOf === this.view;
   }
 
   private readIds(): void {
+    if (this.fresh) this.frame();
     this.renderer.readRenderTargetPixels(
       this.target,
       0,
@@ -885,7 +889,8 @@ export class ShelfView {
     const gap = this.dimGoal - dim.value;
     if (gap) dim.value = Math.abs(gap) < 0.02 ? this.dimGoal : dim.value + gap * near;
     moving = moving || sinking || gap !== 0;
-    if (moving || this.view === 0) this.view++;
+    if (moving || this.fresh) this.view++;
+    this.fresh = false;
     this.place();
     this.draw();
     this.frameMs.push(performance.now() - t);

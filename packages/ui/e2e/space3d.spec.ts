@@ -340,10 +340,12 @@ test.describe('the space in 3D (08)', () => {
     await expect(title(page)).toHaveText('Встречи');
     await expect(page.locator('.v3-card-kind')).toHaveText('Папка');
     await expect(page.locator('.v3-acts button')).toHaveText(['Открыть', 'Приблизить']);
+    const whole = await camera(page);
     await page.locator('.v3-acts button', { hasText: 'Приблизить' }).click();
     await still(page);
-    // Near, its first figure is chosen; the pointer means the next one.
-    expect(await ask(page, 'selectedId')).toBe(ids.Планёрка);
+    expect((await camera(page)).dist).toBeLessThan(whole.dist * 0.8);
+    // Nearer, on to its shelves; it is the folder that is chosen still.
+    expect(await ask(page, 'selectedId')).toBe(ids.Встречи);
     const note = await at(page, 'Ретро');
     // Off the figure's edge by a dozen pixels: the corners have jumped to it (S12 §9.4).
     await page.mouse.move(note.x, note.y + note.r + 10);

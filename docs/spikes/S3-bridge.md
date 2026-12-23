@@ -4,7 +4,7 @@
 >
 > Статус: **готов, ждёт прогона владельца** (2026-10-23). Переход между холстом (Pixi) и звёздной картой (three.js) по [08](../08-view-3d.md) §7: кадр 0 карты совпадает с холстом, первый кадр 3D — за десятки миллисекунд, перелёт 600 мс туда и обратно. Связано: [ADR-0005](../adr/0005-rendering.md), [08](../08-view-3d.md) §7, §8.1, [14](../14-nfr.md) NFR-15, [16](../16-roadmap.md) §3.2, шаг 0.3b, [S2](S2-starmap.md).
 >
-> Код: [`packages/view3d/src/bridge.ts`](../../packages/view3d/src/bridge.ts) — поза камеры кадра 0 и хронометраж; [`packages/ui/src/proto/map3d.ts`](../../packages/ui/src/proto/map3d.ts) — `M` в прототипе; [`packages/bench/src/bridge.ts`](../../packages/bench/src/bridge.ts) — сценарий `bridge-2d-3d`.
+> Код: `packages/view3d/src/bridge.ts` — поза камеры кадра 0 и хронометраж; `packages/ui/src/proto/map3d.ts` — `M` в прототипе; `packages/bench/src/bridge.ts` — сценарий `bridge-2d-3d`.
 
 ## Кратко
 

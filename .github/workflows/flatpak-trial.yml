@@ -1,0 +1,33 @@
+name: Flatpak, trial
+
+# Only while the branch is being made: the package alone, from the program of
+# an earlier run, in minutes.
+on:
+  push:
+    branches: [claude/flatpak]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  program:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: strata-linux
+          run-id: 51351226288
+          github-token: ${{ github.token }}
+      - run: |
+          chmod +x ./*.AppImage && ./*.AppImage --appimage-extract 'usr/bin/*' > /dev/null
+          ls -la squashfs-root/usr/bin
+          cp squashfs-root/usr/bin/strata-desktop .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-program
+          path: strata-desktop
+          retention-days: 1
+  flatpak:
+    needs: program
+    uses: ./.github/workflows/flatpak.yml

@@ -180,14 +180,8 @@ jobs:
             rust-targets: x86_64-pc-windows-msvc
             artifact: strata-windows
             bundle: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-          - name: Linux x64
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            rust-targets: x86_64-unknown-linux-gnu
-            artifact: strata-linux
-            bundle: target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &desktop
       - uses: actions/checkout@v7
       - name: Linux system libraries
         if: runner.os == 'Linux'
@@ -226,3 +220,33 @@ jobs:
           path: ${{ matrix.bundle }}
           if-no-files-found: error
           retention-days: 30
+      # The same program goes into the Flatpak (flatpak.yml).
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: linux-program
+          path: target/${{ matrix.target }}/release/strata-desktop
+          if-no-files-found: error
+          retention-days: 1
+
+  # Apart from the other two: the Flatpak waits for it alone, not for a free Mac.
+  desktop-linux:
+    name: Desktop · Linux x64
+    needs: [rust, web]
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+            artifact: strata-linux
+            bundle: target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+    runs-on: ${{ matrix.os }}
+    steps: *desktop
+
+  flatpak:
+    name: Desktop · Flatpak
+    needs: desktop-linux
+    uses: ./.github/workflows/flatpak.yml

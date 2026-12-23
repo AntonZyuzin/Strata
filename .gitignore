@@ -11,6 +11,10 @@ dist/
 # Tauri
 crates/strata-desktop/gen/
 
+# Flatpak: the program it is made of, and the builder's folder
+crates/strata-desktop/flatpak/strata-desktop
+.flatpak-builder/
+
 # OS / editors
 .DS_Store
 Thumbs.db

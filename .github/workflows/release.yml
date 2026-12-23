@@ -123,3 +123,31 @@ jobs:
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
+      # The same program goes into the Flatpak (flatpak.yml).
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: linux-program
+          path: target/${{ matrix.target }}/release/strata-desktop
+          if-no-files-found: error
+          retention-days: 1
+
+  flatpak:
+    name: Release · Flatpak
+    needs: release
+    uses: ./.github/workflows/flatpak.yml
+
+  # Beside the bundles on the same draft.
+  flatpak-asset:
+    name: Release · Flatpak on the draft
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: strata-flatpak
+      - run: gh release upload "v$(jq -r .version crates/strata-desktop/tauri.conf.json)" Gexogon.flatpak
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

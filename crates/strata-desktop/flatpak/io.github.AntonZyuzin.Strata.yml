@@ -1,0 +1,68 @@
+# Gexogon as a Flatpak (15 §8.6): the program CI's Linux job has built, in
+# GNOME's runtime, whose WebKitGTK is newer than most distributions'. The
+# id is not Tauri's `app.strata.desktop`: Flathub takes none that ends so.
+id: io.github.AntonZyuzin.Strata
+branch: stable
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: gexogon
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Sound of the recordings in notes.
+  - --socket=pulseaudio
+  # A server of one's own (11); its tokens lie in the system's keyring.
+  - --share=network
+  - --talk-name=org.freedesktop.secrets
+  # A vault to import, the second place for copies, files dropped on the
+  # canvas: they lie anywhere, on a memory stick too.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/mnt
+  - --filesystem=/run/media
+build-options:
+  strip: true
+  no-debuginfo: true
+modules:
+  - name: gexogon
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 strata-desktop gexogon -t /app/bin
+      - for s in 32 64 128 256 512; do install -Dm644 $s.png /app/share/icons/hicolor/${s}x${s}/apps/${FLATPAK_ID}.png; done
+      - install -Dm644 ${FLATPAK_ID}.desktop -t /app/share/applications
+      - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 LICENSE -t /app/share/licenses/${FLATPAK_ID}
+    sources:
+      # Put here by the workflow (`linux-program`); not in git.
+      - type: file
+        path: strata-desktop
+      # The spaces stay where the AppImage keeps them: one set for both.
+      - type: script
+        dest-filename: gexogon
+        commands:
+          - export XDG_DATA_HOME="${HOST_XDG_DATA_HOME:-$HOME/.local/share}"
+          - exec strata-desktop "$@"
+      - type: file
+        path: io.github.AntonZyuzin.Strata.desktop
+      - type: file
+        path: io.github.AntonZyuzin.Strata.metainfo.xml
+      - type: file
+        path: ../../../LICENSE
+      - type: file
+        path: ../icons/32x32.png
+        dest-filename: 32.png
+      - type: file
+        path: ../icons/64x64.png
+        dest-filename: 64.png
+      - type: file
+        path: ../icons/128x128.png
+        dest-filename: 128.png
+      - type: file
+        path: ../icons/128x128@2x.png
+        dest-filename: 256.png
+      - type: file
+        path: ../icons/icon.png
+        dest-filename: 512.png

@@ -25,3 +25,6 @@ Thumbs.db
 # Playwright
 packages/ui/test-results/
 packages/ui/playwright-report/
+
+# Builds on one's own computer (scripts/build.mjs)
+/builds/

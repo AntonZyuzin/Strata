@@ -49,6 +49,7 @@ pnpm dev                                                                     # U
 cargo build -p strata-cli && cargo build -p strata-client --example device   # до e2e сервера (e2e/server.ts, e2e/device.ts): против настоящего `strata serve`
 pnpm --filter @strata/ui build && cargo run -p strata-cli -- serve --data <папка> --web packages/ui/dist   # свой сервер, http://localhost:8080
 pnpm desktop:dev / pnpm desktop:build                                        # десктоп
+node scripts/build.mjs app | server | docker | clean                         # готовое для этого компьютера в builds/, без аргумента — справка (15 §8.6)
 ```
 
 Правила:

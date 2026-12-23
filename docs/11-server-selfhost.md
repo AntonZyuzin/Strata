@@ -83,7 +83,7 @@
 | За прокси с HTTPS | `GEXOGON_PORT=127.0.0.1:8080 STRATA_BEHIND_PROXY=1 docker compose up -d`: порт открыт только своей машине. Настройка прокси — §8.6 |
 | Обновление | Новые исходники и `docker compose up -d --build` |
 | Администратор забыл пароль | `docker compose exec server strata admin reset-password <логин>` |
-| Без Docker | `cargo build --release -p strata-cli`, `pnpm wasm`, `pnpm --filter @strata/ui build`, затем `strata serve --data <папка> --web packages/ui/dist` |
+| Без Docker | `node scripts/build.mjs server` (15 §8.6): программа и страница в `builds/server`; команду запуска — `strata serve --data <папка> --web <страница>` — печатает сам |
 | Показательный сервер | `cargo run -p strata-server --example demo` (UI собран заранее): `http://127.0.0.1:8090`, три аккаунта и доски с разным доступом; данные стираются при остановке |
 
 Проверено 2026-12-23 в Docker Desktop на Linux aarch64: сборка из исходников, вход по IP с портом, пересоздание контейнера на том же томе. На x86_64 и на чистой машине не проверено.

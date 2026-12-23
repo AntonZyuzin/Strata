@@ -877,6 +877,8 @@ export class ShelfView {
       cancelAnimationFrame(this.scheduled);
       this.scheduled = 0;
     }
+    // What it was in the middle of goes on from where it was, however long it slept.
+    this.going = false;
     if (!on) this.invalidate();
   }
 

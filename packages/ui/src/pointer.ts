@@ -17,19 +17,29 @@ export function pointerMoved(): (e: { clientX: number; clientY: number }) => boo
 /** A click belongs to a series while it comes this soon and this near (ms, CSS px): the usual double click. */
 const SERIES = { ms: 500, px: 5 };
 
+/** Before anyone else on the page. As an object: Node, for the tests, takes no boolean back. */
+const FIRST = { capture: true };
+
 /**
  * The rest of a series of clicks whose first one has made a choice and shut
  * the list it was made in: a double click out of habit would land on what was
  * under the list — on the canvas it lets the choice go (09 §3.2). The first
- * click's own events pass; one elsewhere, or later, is a click of its own.
+ * click's own events pass; one elsewhere, or later, or after the pointer has
+ * been away, is a click of its own, as the browser counts them.
  */
 export function dropSeries(first: { clientX: number; clientY: number }): void {
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'] as const;
   let again = false;
   let timer: ReturnType<typeof setTimeout>;
+  const near = (e: MouseEvent) =>
+    Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) <= SERIES.px;
   const stop = () => {
     clearTimeout(timer);
-    for (const name of events) window.removeEventListener(name, drop, true);
+    for (const name of events) window.removeEventListener(name, drop, FIRST);
+    window.removeEventListener('pointermove', left, FIRST);
+  };
+  const left = (e: MouseEvent) => {
+    if (!near(e)) stop();
   };
   const wait = () => {
     clearTimeout(timer);
@@ -37,7 +47,7 @@ export function dropSeries(first: { clientX: number; clientY: number }): void {
   };
   const drop = (e: MouseEvent) => {
     if (e.type === 'pointerdown') {
-      again = Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) <= SERIES.px;
+      again = near(e);
       if (!again) return stop();
       wait();
     }
@@ -45,6 +55,7 @@ export function dropSeries(first: { clientX: number; clientY: number }): void {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
-  for (const name of events) window.addEventListener(name, drop, true);
+  for (const name of events) window.addEventListener(name, drop, FIRST);
+  window.addEventListener('pointermove', left, FIRST);
   wait();
 }

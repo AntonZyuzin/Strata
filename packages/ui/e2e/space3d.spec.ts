@@ -543,8 +543,19 @@ test.describe('the space in 3D (08)', () => {
     const drawn = async () => (await hook(page)).evaluate((ws) => ws.map()?.drawn ?? -1);
     const rest = async () => {
       await still(page);
-      const from = await drawn();
-      expect(from).toBeGreaterThan(0);
+      // The Chrome tells its sizes as it comes, a frame each, late on a slow machine;
+      // a view that never rests draws on and on, and this never ends.
+      let from = -1;
+      await expect
+        .poll(
+          async () => {
+            const before = from;
+            from = await drawn();
+            return from > 0 && from === before;
+          },
+          { intervals: [400], timeout: SLOW },
+        )
+        .toBe(true);
       await page.waitForTimeout(400);
       expect(await drawn()).toBe(from);
     };

@@ -251,7 +251,6 @@ export function AccessWindow(props: {
                 chosen={chosen}
                 onChoose={setChosen}
                 inputRef={invite}
-                first
               />
               <RoleSelect
                 locale={locale}

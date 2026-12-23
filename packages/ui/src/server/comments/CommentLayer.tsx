@@ -297,11 +297,10 @@ export function CommentLayer(props: {
       window.removeEventListener('keydown', end, true);
       setDragged(null);
       if (!now || m.type !== 'pointerup') return;
-      // Let go of, the press is no click on the pin.
-      el.addEventListener('click', (k) => k.stopImmediatePropagation(), {
-        once: true,
-        capture: true,
-      });
+      // Let go of, the press is no click on the pin; it comes with the release or not at all.
+      const hush = (k: Event) => k.stopImmediatePropagation();
+      el.addEventListener('click', hush, { once: true, capture: true });
+      setTimeout(() => el.removeEventListener('click', hush, { capture: true }));
       const box = stage.current?.getBoundingClientRect();
       const cam = handle?.camera();
       if (!box || !cam) return;

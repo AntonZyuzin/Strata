@@ -48,6 +48,9 @@ export function Composer(props: {
   const list = useRef<HTMLDivElement>(null);
   /** Where the caret goes with the text just put in: at once, before the next key. */
   const goes = useRef<number | null>(null);
+  /** What stands in the field by now, for one who types on while a comment goes. */
+  const typed = useRef(draft);
+  typed.current = draft;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -114,8 +117,13 @@ export function Composer(props: {
     try {
       await props.onSend(text);
       if (!alive.current) return;
-      write('', 0);
-      setChosen([]);
+      // Typed on while it went: those are the next words, and stay.
+      const rest = typed.current.startsWith(draft)
+        ? typed.current.slice(draft.length)
+        : typed.current;
+      if (rest && document.activeElement === field.current) goes.current = rest.length;
+      write(rest, rest.length);
+      if (!rest) setChosen([]);
     } catch (e) {
       if (alive.current) setFailed(errorText(locale, e));
     } finally {

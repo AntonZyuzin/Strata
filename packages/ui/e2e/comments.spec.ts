@@ -1,6 +1,6 @@
 import type { Browser, Page } from '@playwright/test';
 import { expect } from './fixtures';
-import { box, LAYOUTS, overflowing } from './helpers';
+import { box, LAYOUTS, overflowing, tabKey } from './helpers';
 import {
   boardShown,
   browserOf,
@@ -319,6 +319,41 @@ test('an address opens its comment; with no line what is typed is kept', async (
   await expect(b.getByText('Этого комментария больше нет')).toBeVisible();
 });
 
+test('what one types on while an answer is on its way stays in the field', async ({
+  browser,
+  server,
+}) => {
+  const { ann, bob, link } = await scene(browser, server, 'commenter');
+  const b = bob.page;
+  await say(ann.page, 320, 240, 'Сюда');
+  // The server's words to him may be held up, as by a slow network.
+  let held: (() => void)[] | null = null;
+  await b.routeWebSocket('**/sync', (page) => {
+    page.connectToServer().onMessage((m) => {
+      if (held) held.push(() => page.send(m));
+      else page.send(m);
+    });
+  });
+  await come(bob, link);
+  await pin(b).click();
+  const field = b.getByRole('combobox', { name: 'Ответить' });
+  await expect(field).toBeFocused();
+  const late: (() => void)[] = [];
+  held = late;
+  await b.keyboard.type('Первый');
+  await b.keyboard.press('Enter');
+  await b.keyboard.type('второй');
+  await expect(field).toHaveValue('Первыйвторой');
+  held = null;
+  for (const go of late) go();
+  await expect(said(b)).toHaveText(['Сюда', 'Первый']);
+  await expect(field).toHaveValue('второй');
+  await b.keyboard.type(' и третий');
+  await b.keyboard.press('Enter');
+  await expect(said(b)).toHaveText(['Сюда', 'Первый', 'второй и третий']);
+  await expect(field).toHaveValue('');
+});
+
 test('from the keys: the mode, a thread in the middle, the way back', async ({
   browser,
   browserName,
@@ -335,8 +370,7 @@ test('from the keys: the mode, a thread in the middle, the way back', async ({
   await expect(field).toBeFocused();
   // The letters are words here, not tools; `Tab` walks the buttons, no insert menu.
   await a.keyboard.type('v h c');
-  // WebKit walks the buttons with `Alt`.
-  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+  const tab = tabKey(browserName);
   await a.keyboard.press(tab);
   await expect(a.getByRole('button', { name: 'Вставить знак' })).toBeFocused();
   await a.keyboard.press(`Shift+${tab}`);

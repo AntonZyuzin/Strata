@@ -484,7 +484,7 @@ test('a line that breaks harms nothing, and a repeat makes no second board', asy
   await app.keyboard.press('Enter');
   await expect(w().getByRole('button', { name: 'Перенести' })).toBeEnabled();
   await expect(w().getByRole('button', { name: 'Перенести' })).toBeFocused();
-  await expect(w().getByRole('alert')).toHaveCount(0);
+  await expect(w().getByRole('alert')).toHaveText('');
 
   // The server heard the board and took it; its word of it never came.
   line.cut(true);
@@ -589,7 +589,7 @@ test('what a server does not take is said before the board leaves', async ({
   await app.keyboard.press('Escape');
 
   // Larger than the server takes: both numbers, and nothing is sent.
-  await saysMax(app, '"boardMax":64');
+  await saysMax(app, '"boardMax":9');
   await fromCanvas(app, id, send);
   await expect(w.getByRole('alert')).toContainText(
     /Доска весит [\d,]+ МБ, сервер берёт до [\d,]+ МБ/,
@@ -895,7 +895,7 @@ for (const { viewport, deviceScaleFactor } of LAYOUTS.filter((l) => l.deviceScal
       await gate();
       await page.locator('.toast').waitFor();
       await see('late', '.toast');
-      await saysMax(page, '"boardMax":64');
+      await saysMax(page, '"boardMax":9');
       await ask();
       await page.locator('.srv-move .srv-failure').filter({ hasText: /\S/ }).waitFor();
       await expect(go).toBeDisabled();

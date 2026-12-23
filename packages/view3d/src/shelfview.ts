@@ -6,6 +6,7 @@ import {
   cornersOf,
   GROUND_ID,
   lightOn,
+  offOutline,
   type Part,
   type Parts,
   SHELF,
@@ -784,20 +785,31 @@ export class ShelfView {
 
   /** A body's box on the screen, CSS: left, top, right, bottom. */
   boxOf(body: number, whole: boolean): [number, number, number, number] | null {
+    const c = this.cornersAt(body, whole);
+    if (!c?.length) return null;
+    const [xs, ys] = [c.map((p) => p[0]), c.map((p) => p[1])];
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+
+  /** CSS px from a point to a body's own figure, a folder's apart from its shelf; 0 — on it. */
+  toFigure(body: number, cssX: number, cssY: number): number {
+    const c = this.cornersAt(body, false);
+    return c?.length ? offOutline(c, cssX, cssY) : Infinity;
+  }
+
+  /** The corners of what a body is, on the screen; null — some of them are behind the lens. */
+  private cornersAt(body: number, whole: boolean): [number, number][] | null {
     const s = this.scene;
     if (!s) return null;
     const down = this.sunkBy(s.shelves.tower[body] ?? -1);
     const c = cornersOf(s, body, whole, this.cam.at.yaw);
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    const out: [number, number][] = [];
     for (let i = 0; i + 2 < c.length; i += 3) {
       const p = this.project(c[i] as number, (c[i + 1] as number) - down, c[i + 2] as number);
       if (!p) return null;
-      x0 = Math.min(x0, p[0]);
-      y0 = Math.min(y0, p[1]);
-      x1 = Math.max(x1, p[0]);
-      y1 = Math.max(y1, p[1]);
+      out.push(p);
     }
-    return x1 >= x0 ? [x0, y0, x1, y1] : null;
+    return out;
   }
 
   /** From the eye through CSS x, y. */

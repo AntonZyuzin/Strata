@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Bodies, FLAG, KIND, STATE } from './extract';
-import { clearTilt, cornersOf, placeAt, shelfScene } from './shelfscene';
+import { clearTilt, cornersOf, offOutline, placeAt, shelfScene } from './shelfscene';
 import { BOARD, coreOf, FLOOR, PEDESTAL, sideNormal, type Tower } from './shelves';
 
 /** A folder on the roof with `n` notes, the second of them a key one, and a folder of two under it. */
@@ -168,5 +168,39 @@ describe('the core', () => {
     expect(clearTilt([t, ahead(60, 14)], least, most)).toBe(most);
     // Behind the core and aside from it nothing is in the way.
     expect(clearTilt([t, ahead(60, -14), ahead(60, 14, 20)], least, most)).toBeCloseTo(least);
+  });
+});
+
+/** S12 §9.4: a folder on a shelf is taken by its figure, whose corners these are. */
+describe('offOutline', () => {
+  // A square stood on its corner, a point inside it and one corner twice.
+  const points = [
+    [10, 0],
+    [0, 10],
+    [12, 9],
+    [20, 10],
+    [10, 20],
+    [10, 20],
+  ] as const;
+
+  it('is nothing inside, though a rectangle round the corners is wider', () => {
+    expect(offOutline(points, 10, 10)).toBe(0);
+    expect(offOutline(points, 6, 6)).toBe(0);
+    // In the rectangle, off the square: its side is (0, 10)–(10, 0).
+    expect(offOutline(points, 2, 2)).toBeCloseTo(6 / Math.SQRT2, 9);
+  });
+
+  it('outside is how far the nearest side or corner is', () => {
+    expect(offOutline(points, 10, -7)).toBeCloseTo(7, 9);
+    expect(offOutline(points, 17, 17)).toBeCloseTo(4 / Math.SQRT2, 9);
+    expect(offOutline(points, 25, 10)).toBeCloseTo(5, 9);
+    // Seen edge on, a figure is a line.
+    const line = [
+      [0, 0],
+      [10, 0],
+      [4, 0],
+    ] as const;
+    expect(offOutline(line, 5, 3)).toBeCloseTo(3, 9);
+    expect(offOutline(line, 14, 3)).toBeCloseTo(5, 9);
   });
 });

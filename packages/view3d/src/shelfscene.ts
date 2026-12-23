@@ -385,6 +385,37 @@ export function cornersOf(s: ShelfScene, b: number, whole: boolean, yaw: number)
   return out;
 }
 
+/** How far a point is from the outline drawn round `points`, a figure's corners on the screen; 0 — inside it. */
+export function offOutline(
+  points: readonly (readonly [number, number])[],
+  x: number,
+  y: number,
+): number {
+  type P = readonly [number, number];
+  const cross = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list: readonly P[]) => {
+    const h: P[] = [];
+    for (const p of list) {
+      while (h.length > 1 && cross(h[h.length - 2] as P, h[h.length - 1] as P, p) <= 0) h.pop();
+      h.push(p);
+    }
+    return h.slice(0, -1);
+  };
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const hull = [...half(sorted), ...half(sorted.toReversed())];
+  let inside = hull.length > 2;
+  let best = Infinity;
+  hull.forEach((a, i) => {
+    const b = hull[(i + 1) % hull.length] as P;
+    if (cross(a, b, [x, y]) < 0) inside = false;
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const t = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1);
+    const k = Math.max(0, Math.min(1, t));
+    best = Math.min(best, Math.hypot(x - a[0] - dx * k, y - a[1] - dy * k));
+  });
+  return inside ? 0 : best;
+}
+
 /**
  * The figure whose place on a bookcase's shelf a ray goes into: all of the
  * place is the figure's, not its outline only — between the bulbs of an

@@ -35,6 +35,7 @@ import {
   turnGap,
   type View,
 } from '@strata/view3d';
+import { MAGNET, meant, type Near, PLACE } from './aim';
 
 /**
  * «Стан» (08, ADR-0020), outside React (15 §4): the picture, the names over
@@ -72,11 +73,6 @@ export interface StageState {
 }
 
 const DEG = Math.PI / 180;
-/** The pointer takes what is this near to it on the screen, CSS px. */
-const MAGNET = 18;
-/** The shelf behind a figure lets it go first; what was aimed at keeps the aim. */
-const BEHIND = 9;
-const KEEP = 3;
 /** Smaller than this it is not pressed by itself but with its shelf, then with its bookcase. */
 const PRESS = 22;
 /** A chosen figure's close look: CSS px to a world unit. */
@@ -85,8 +81,6 @@ const CLOSE = 190;
 const HOME_NEAR = 9;
 /** The whole space is seen at this tilt, or higher where big bookcases stand before the core. */
 const HOME_TILT = [25 * DEG, 42 * DEG] as const;
-/** A figure's place on its shelf is its own up to this near to another one's outline, CSS px. */
-const PLACE = 5;
 /** Names at once. */
 const POOL = 120;
 /** A name's tag needs this much of its slot, CSS px. */
@@ -915,24 +909,19 @@ export class SpaceStage {
 
   /** The body the pointer means: whose place it is in, or the nearest within the magnet's reach. */
   aimAt(x: number, y: number): number {
-    let best = -1;
-    let cost = Infinity;
     const place = this.placeId(x, y);
     const near = this.view.around(x, y, MAGNET);
     if (place && !near.some((n) => n.id === place)) near.push({ id: place, px: PLACE });
+    const list: Near[] = [];
     for (const { id, px } of near) {
       const { body, behind } = this.aimOf(id);
       if (body < 0) continue;
-      const c =
-        (id === place ? Math.min(px, PLACE) : px) +
-        (behind ? BEHIND : 0) -
-        (body === this.aim ? KEEP : 0);
-      if (c < cost) {
-        cost = c;
-        best = body;
-      }
+      // The core has no figure of its own: what stands before it is over it.
+      const own = behind && body > 0 && body === id - 1;
+      const figure = own ? this.view.toFigure(body, x, y) : Infinity;
+      list.push({ body, px, behind, figure, place: id === place });
     }
-    return best;
+    return meant(list, this.aim);
   }
 
   private point(x: number, y: number, body = this.aimAt(x, y)): void {

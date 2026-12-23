@@ -99,7 +99,10 @@ describe('board binding: Excalidraw ↔ LoroMap (ADR-0006 item 7, 10 §15 item 2
     expect(reconcile(local, remote).elements[0]?.x).toBe(99);
   });
 
-  it('converges three clients on 2 000 elements after concurrent edits (B-2k)', () => {
+  // Heavy by design: on a slow runner of CI it takes over the 5 s a test is given.
+  it('converges three clients on 2 000 elements after concurrent edits (B-2k)', {
+    timeout: 30_000,
+  }, () => {
     const r = rng(42);
     const ids = Array.from({ length: 2000 }, (_, i) => `el-${i}`);
     const seed = new LoroDoc();

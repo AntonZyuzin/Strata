@@ -4,9 +4,7 @@
   "single_test_cmd": "pnpm --dir {pkg} exec vitest run {rel_tests}",
   "format_cmd": "pnpm exec biome format --write {files}",
   "invariants_script": "scripts/ai/check-invariants.py",
-  "i18n_dirs": [
-    "packages/i18n/"
-  ],
+  "i18n_dirs": ["packages/i18n/"],
   "check_cyrillic_tsx": true,
   "risk_paths": [
     "crates/strata-core/",

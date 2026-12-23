@@ -125,6 +125,17 @@ export const HELP: readonly HelpGroup[] = [
       row('help.noSnap', ['X', '@drag']),
     ],
   },
+  {
+    // What is the same as on the canvas stands above: `Enter`, `I`, `U`, `F`, `H`, arrows (08 §5.2).
+    title: 'help.g.view3d',
+    rows: [
+      row('help.turn3d', ['@drag'], ['Q'], ['E']),
+      row('help.tilt3d', ['Shift', '@arrows']),
+      row('help.walk3d', ['WASD'], ['Shift', 'WASD'], ['@rmbDrag']),
+      row('help.zoom3d', ['@wheel'], ['+'], ['−']),
+      row('help.free3d', ['Esc']),
+    ],
+  },
 ];
 
 /**

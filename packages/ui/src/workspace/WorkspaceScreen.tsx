@@ -4764,10 +4764,13 @@ export function WorkspaceScreen(props: {
     });
     return [
       { label: t(locale, 'ctx.open'), hint: 'Enter', onSelect: () => map.act('open', id) },
+      // A press flies to a figure already: only a folder has more than one look (owner 2026-12-22).
       ...(hasCanvas(item.kind)
-        ? [{ label: t(locale, 'map.ctx.into'), hint: 'I', onSelect: () => map.act('into', id) }]
+        ? [
+            { label: t(locale, 'map.ctx.into'), hint: 'I', onSelect: () => map.act('into', id) },
+            { label: t(locale, 'map.ctx.frame'), hint: 'F', onSelect: () => map.act('frame', id) },
+          ]
         : []),
-      { label: t(locale, 'map.ctx.frame'), hint: 'F', onSelect: () => map.act('frame', id) },
       // `E` turns the picture here (☑ Q-08-22): the template's flag is in this menu alone.
       ...(onlyLooks || !item.parent ? [] : [flag('key', 'R', true), flag('template')]),
       ...(onlyLooks || !item.parent

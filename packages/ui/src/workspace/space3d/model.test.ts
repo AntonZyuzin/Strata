@@ -41,7 +41,7 @@ describe('modelOf (08 §8.3)', () => {
     expect(m.x.kind[here]).toBe(ALIAS[KIND.network]);
     expect(isCluster(m.x.kind[real] as number)).toBe(true);
     expect(isCluster(m.x.kind[here] as number)).toBe(false);
-    expect(m.color[here]).toBe(3);
+    expect(m.color?.[here]).toBe(3);
   });
 
   it('has a space with nothing in it', () => {

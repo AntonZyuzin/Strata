@@ -202,12 +202,16 @@ function Card({
 
   const rows: [MessageKey, ReactNode][] = [];
   const state = model.x.state[body];
-  if (item?.status) {
-    const flagged = (model.x.flags[body] ?? 0) & FLAG.key;
-    rows.push(['ins.status', t(locale, `status.${item.status}` as MessageKey)]);
-    if (flagged) rows.push(['view3d.state', <State key="s" of="key" locale={locale} />]);
-  } else if ((model.x.flags[body] ?? 0) & FLAG.key)
-    rows.push(['view3d.state', <State key="s" of="key" locale={locale} />]);
+  if (item?.status) rows.push(['ins.status', t(locale, `status.${item.status}` as MessageKey)]);
+  const flags = model.x.flags[body] ?? 0;
+  const told = (['key', 'template'] as const).filter((f) => flags & FLAG[f]);
+  if (told.length > 0)
+    rows.push([
+      'view3d.state',
+      <span key="s" className="v3-state">
+        {told.map((f) => t(locale, `view3d.state.${f}`)).join(', ')}
+      </span>,
+    ]);
   if (item?.deadline) {
     const day = item.deadline.split('T')[0] ?? item.deadline;
     const word = state === STATE.closed ? null : dueWord(item.deadline, locale);
@@ -326,10 +330,6 @@ function Card({
       </footer>
     </section>
   );
-}
-
-function State({ of, locale }: { of: 'key'; locale: Locale }) {
-  return <span className={`v3-state is-${of}`}>{t(locale, `view3d.state.${of}`)}</span>;
 }
 
 /** Names in a card: a press flies to the node; past five — on demand. `folders` — bodies named by where they stand. */

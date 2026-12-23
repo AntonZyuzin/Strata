@@ -114,7 +114,7 @@
   color: var(--st-color-text-muted);
 }
 
-/* On a shelf's edge: a folder's plate, a node's tag. */
+/* On a shelf's edge: a folder's plate — its manila (`figures.ts`), light enough to be read on — a node's tag. */
 .v3-name.is-folder {
   background: #d9c3ae;
   color: var(--st-color-title-fg);

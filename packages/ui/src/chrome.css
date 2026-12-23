@@ -319,7 +319,8 @@ button.is-default {
 
 /* Windows 98 default-button rule (07 §8.2): when focus moves to another button
    in the same window/dialog, only the focused button keeps a lime ring. */
-:is(.window, .dialog-actions):has(button:focus-visible) button.is-default:not(:focus-visible) {
+:is(.window, .dialog-actions, .v3-card):has(button:focus-visible)
+button.is-default:not(:focus-visible) {
   outline: none;
 }
 

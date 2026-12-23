@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { box, chWidth, LAYOUTS, overflowing } from './helpers';
+import { box, chWidth, LAYOUTS, overflowing, tabKey } from './helpers';
 
 // Milestone 1A (16 §4.7): the home screen (✅ Q-16-12) and a workspace on the
 // canvas, written by the core — here the same Rust core as WASM, its store in
@@ -7306,6 +7306,7 @@ test.describe('a workspace on the core', () => {
 
   test('widgets on a board: «Заметка» and «To-do» keep what is written, their [[links]] are wires (ADR-0006 item 4)', async ({
     page,
+    browserName,
   }) => {
     test.setTimeout(120_000);
     await page.goto('/?plain');
@@ -7386,11 +7387,12 @@ test.describe('a workspace on the core', () => {
     await second.fill('Хлеб');
     // Without the mouse (06 §19): Shift+Tab — the item's box, a letter there
     // picks no tool; Tab — on to its text, not to the board's menu (06 §5.1).
-    await page.keyboard.press('Shift+Tab');
+    const tab = tabKey(browserName);
+    await page.keyboard.press(`Shift+${tab}`);
     await expect(todo.getByRole('checkbox', { name: 'Сделано: Хлеб' })).toBeFocused();
     await page.keyboard.press('t');
     await expect(win.locator('.board-tools input[value="selection"]')).toBeChecked();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
     await expect(second).toBeFocused();
     await expect(page.locator('.context-menu')).toHaveCount(0);
     await todo.getByRole('checkbox', { name: 'Сделано: Молоко' }).check();
@@ -9329,7 +9331,11 @@ test.describe('a workspace on the core', () => {
     // The dot dragged onto the port ring left of «Приёмник»: a wire let go
     // there lands on the bubble, as on any rim — not in the dot.
     const sink = await bubble(ids.to);
-    const beside = { x: sink.x - (sink.r * Math.sqrt(3)) / 2 - 4, y: sink.y };
+    // Whole pixels: WebKit tells the page of no others.
+    const beside = {
+      x: Math.round(sink.x - (sink.r * Math.sqrt(3)) / 2 - 4),
+      y: Math.round(sink.y),
+    };
     await page.mouse.move(onDot.x, onDot.y);
     await page.mouse.down();
     for (let i = 1; i <= 12; i++) {

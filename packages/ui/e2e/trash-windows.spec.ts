@@ -401,6 +401,13 @@ test.describe('the dangerous dialogs’ keys (07 §8.2–8.3, ☑ Q-07-28)', () 
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await stays();
+      // A click on what is no control leaves the keys to the window.
+      await open();
+      await dialog.locator('.window-title').click();
+      expect(await inside(), `${name}: a click on the plate`).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await stays();
       // `Enter` on the default takes nothing either.
       await open();
       await expect(cancel).toBeFocused();

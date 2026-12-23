@@ -170,6 +170,7 @@ export function HistoryWindow(props: {
         role="dialog"
         aria-modal="true"
         aria-labelledby="history-title"
+        tabIndex={-1}
         onKeyDown={(e) => {
           e.stopPropagation();
           keepTab(e, box.current);

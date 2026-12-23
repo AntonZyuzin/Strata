@@ -39,6 +39,7 @@ export function WelcomeWindow(props: {
         role="dialog"
         aria-modal="true"
         aria-labelledby="welcome-title"
+        tabIndex={-1}
         onKeyDown={(e) => {
           keepTab(e, box.current);
           if (e.key !== 'Escape') return;

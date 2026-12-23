@@ -75,6 +75,7 @@ export function RestoreDialog(props: {
         role="dialog"
         aria-modal="true"
         aria-labelledby="restore-title"
+        tabIndex={-1}
         onKeyDown={(e) => {
           e.stopPropagation();
           keepTab(e, box.current);

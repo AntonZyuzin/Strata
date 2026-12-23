@@ -44,6 +44,7 @@ export function DeleteDialog(props: {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="delete-title"
+        tabIndex={-1}
         onKeyDown={(e) => {
           e.stopPropagation();
           keepTab(e, box.current);

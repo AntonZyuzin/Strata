@@ -32,6 +32,7 @@ export function EmptyTrashDialog(props: {
         aria-modal="true"
         aria-labelledby="empty-trash-title"
         aria-describedby="empty-trash-text"
+        tabIndex={-1}
         onKeyDown={(e) => {
           e.stopPropagation();
           keepTab(e, box.current);

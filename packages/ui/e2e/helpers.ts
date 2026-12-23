@@ -17,6 +17,13 @@ export const LAYOUTS = [
   { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 },
 ];
 
+/**
+ * The browser's own `Tab` that walks buttons and boxes too: WebKit on macOS
+ * passes them by without `Alt`, elsewhere `Alt+Tab` walks nothing.
+ */
+export const tabKey = (browserName: string): string =>
+  browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+
 /** Width of `n` ch of the UI font, the unit Chrome windows are sized in (07 §8). */
 export function chWidth(page: Page, n: number): Promise<number> {
   return page.evaluate((n) => {

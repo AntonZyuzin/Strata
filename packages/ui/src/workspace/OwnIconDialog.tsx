@@ -301,6 +301,7 @@ export function OwnIconDialog(props: {
         role="dialog"
         aria-modal="true"
         aria-labelledby="own-icon-title"
+        tabIndex={-1}
         title={t(locale, 'own.keys')}
         onKeyDown={(e) => {
           e.stopPropagation();

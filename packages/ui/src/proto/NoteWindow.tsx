@@ -118,8 +118,9 @@ export function NoteWindow(props: {
       aria-label={t(locale, 'note.label', { name: title })}
       // Its `Esc` from the title's buttons too: the canvas leaves it (06 §13.1).
       data-keys="Escape"
-      // Until its document comes the window itself takes the keys.
-      tabIndex={doc ? undefined : -1}
+      // The window itself has the keys till its document comes, and after a click
+      // on a button of its title where that gives a button no focus (macOS).
+      tabIndex={-1}
       onKeyDown={(e) => {
         // The editor has it first: a selection dropped is `Esc` used.
         if (e.key === 'Escape' && !e.defaultPrevented) {

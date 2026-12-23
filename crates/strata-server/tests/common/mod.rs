@@ -50,9 +50,13 @@ impl Server {
     }
 
     pub async fn run(config: Config) -> Self {
+        Self::run_on(config, "127.0.0.1:0").await
+    }
+
+    pub async fn run_on(config: Config, listen: &str) -> Self {
         let data = config.data.clone();
         let app = App::open(config).expect("the server opens");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let listener = TcpListener::bind(listen).await.expect("a port");
         let addr = listener.local_addr().expect("its address");
         let (stop, stopped) = oneshot::channel();
         let serving = strata_server::serve(Arc::clone(&app), listener, async {

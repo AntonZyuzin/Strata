@@ -34,8 +34,6 @@ export interface ViewPalette {
   hover: Rgb;
 }
 
-/** Pick id of threads: never outlined, never pressed. */
-const LINE_ID = 16777215;
 /** Bodies to a row of their lookup textures. */
 const ROW = 1024;
 /** Bookcases with a way to the core on the floor. */
@@ -1049,6 +1047,3 @@ export class ShelfView {
     this.renderer.forceContextLoss();
   }
 }
-
-/** Never pressed, never outlined: the threads' own id. */
-export const THREAD_ID = LINE_ID;

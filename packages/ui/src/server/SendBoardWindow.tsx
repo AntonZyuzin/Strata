@@ -145,8 +145,6 @@ export function SendBoardWindow(props: {
   useEffect(() => {
     if (!origin || !account) return;
     let now = true;
-    setThere({ t: 'asking' });
-    setSlow(false);
     const timer = setTimeout(() => setSlow(true), SLOW);
     void look(new ServerApi(desk.carrier(origin, account))).then((r) => {
       if (!now) return;
@@ -167,20 +165,29 @@ export function SendBoardWindow(props: {
       clearTimeout(timer);
     };
   }, [desk, origin, account, asked, was]);
+  /** What the server said before is gone at once: nothing is pressed for another one's answer. */
+  const ask = () => {
+    setThere({ t: 'asking' });
+    setSlow(false);
+    setAsked((n) => n + 1);
+  };
 
   // What was pressed goes off till the answer, and the keys would be
-  // nobody's: «Отмена» has them meanwhile — all there is to press.
+  // nobody's: «Отмена» has them meanwhile — all there is to press. They are
+  // lent before it is off: Chromium 141 takes them from it that very moment,
+  // later ones after a frame.
   const waits = busy || there.t === 'asking';
   const lent = useRef(false);
+  const lend = () => {
+    cancel.current?.focus();
+    lent.current = true;
+  };
   useLayoutEffect(() => {
-    if (waits && (busy || document.activeElement === go.current)) {
-      cancel.current?.focus();
-      lent.current = true;
-    } else if (!waits && lent.current) {
-      go.current?.focus();
-      lent.current = false;
-    }
-  }, [waits, busy]);
+    if (waits || !lent.current) return;
+    lent.current = false;
+    // Gone on to another control meanwhile, one stays there.
+    if (document.activeElement === cancel.current) go.current?.focus();
+  }, [waits]);
 
   const enter = (o: string, info: ServerInfo, a: Pick<KnownAccount, 'login'> | undefined) => {
     const api = new ServerApi(desk.carrier(o, null));
@@ -189,12 +196,13 @@ export function SendBoardWindow(props: {
   const choose = (a: At) => {
     setError(null);
     setAt(a);
-    setAsked((n) => n + 1);
+    ask();
     setStep({ t: 'choose' });
   };
 
   const send = async (to: Extract<There, { t: 'in' }>) => {
     if (busy || !at) return;
+    lend();
     setBusy(true);
     setError(null);
     try {
@@ -211,7 +219,7 @@ export function SendBoardWindow(props: {
       setError(e);
       setBusy(false);
       // Signed out, or the workspace is closed to one by now: asked who one is there again.
-      if (e instanceof ServerError && [401, 403, 404].includes(e.status)) setAsked((n) => n + 1);
+      if (e instanceof ServerError && [401, 403, 404].includes(e.status)) ask();
     }
   };
 
@@ -294,7 +302,13 @@ export function SendBoardWindow(props: {
           },
         }
       : there.t === 'failed' && there.again
-        ? { label: t(locale, 'sign.retry'), run: () => setAsked((n) => n + 1) }
+        ? {
+            label: t(locale, 'sign.retry'),
+            run: () => {
+              if (document.activeElement === go.current) lend();
+              ask();
+            },
+          }
         : {
             label: t(locale, 'send.do'),
             title: t(locale, 'send.doHint'),

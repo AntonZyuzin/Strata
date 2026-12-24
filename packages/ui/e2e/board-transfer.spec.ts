@@ -434,7 +434,12 @@ test('two accounts, one signed out: «Войти…» in place, and the board st
   await expect(who.locator('option')).toHaveCount(3);
   await who.selectOption({ label: 'Gexogon · anna' });
   await expect(w.getByLabel('Пространство').locator('option:checked')).toHaveText('Анино');
-  await who.selectOption({ label: 'Gexogon · boris' });
+  // Another one chosen and `Enter` at once: nothing goes to the one before it.
+  await who.evaluate((el: HTMLSelectElement) => {
+    el.selectedIndex = [...el.options].findIndex((o) => o.text === 'Gexogon · boris');
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.form?.requestSubmit();
+  });
   await expect(w.getByRole('button', { name: 'Войти…' })).toBeEnabled();
   await expect(w.getByRole('alert')).toContainText('Вы вышли с сервера');
   await press(w, 'Войти…');
@@ -586,6 +591,22 @@ test('what a server does not take is said before the board leaves', async ({
   await expect(w.getByLabel('Оставить и на компьютере')).toBeChecked();
   await expect(w.getByLabel('Оставить и на компьютере')).toBeDisabled();
   await expect(w.locator('.check')).toHaveAttribute('title', /под замком/);
+  await app.keyboard.press('Escape');
+
+  // The workspace is closed to him with the window open: it says so, the list
+  // is the one of now, and the keys are where he pressed.
+  const { id: other } = await ann.ask<{ id: string }>('POST', '/spaces', { name: 'Запасное' });
+  await ann.ask('PUT', `/spaces/${other}/members/${bob.id}`, { role: 'editor' });
+  await fromCanvas(app, id, send);
+  const into = w.getByLabel('Пространство');
+  await expect(into.locator('option')).toHaveCount(2);
+  await into.selectOption({ label: 'Общее' });
+  await ann.ask('DELETE', `/spaces/${space}/members/${bob.id}`);
+  await go.focus();
+  await app.keyboard.press('Enter');
+  await expect(into.locator('option')).toHaveText(['Запасное']);
+  await expect(w.getByRole('alert')).toContainText(/\S/);
+  await expect(go).toBeFocused();
   await app.keyboard.press('Escape');
 
   // Larger than the server takes: both numbers, and nothing is sent.

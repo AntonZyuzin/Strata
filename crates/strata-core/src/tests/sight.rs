@@ -1095,6 +1095,8 @@ fn pin_link_undo_is_refused_after_workspace_role_is_revoked() {
     let root = s.w.root();
     let folder = s.make("ann", &root, NodeKind::Network, "Папка");
     let target = s.make("ann", &folder, NodeKind::Note, "Цель");
+    let other = s.make("ann", &root, NodeKind::Network, "Другая");
+    let _twin = s.make("ann", &other, NodeKind::Note, "Цель");
     let note = s.make("bob", &root, NodeKind::Note, "Заметка");
     let board = s.make("bob", &root, NodeKind::Board, "Доска");
     s.write("bob", &note, "См. [[Цель]]");

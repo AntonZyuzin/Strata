@@ -20,6 +20,7 @@ use crate::{Label, Op};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use strata_model::now_ms;
 
@@ -497,14 +498,13 @@ impl Home {
     /// none behind (13 §3). Only removes workspaces with an active or
     /// interrupted import so a completed workspace cannot be wiped by a race.
     fn drop_import(&mut self, desk: &mut Desk, id: &str) {
-        let pending = desk.started.iter().any(|t| t.workspace == id);
+        let in_flight = desk.importing.remove(id);
         let active_or_interrupted = desk
             .get_mut(id)
             .is_some_and(|ws| ws.import_progress().is_some() || ws.interrupted().is_some());
-        if !pending && !active_or_interrupted {
+        if !in_flight && !active_or_interrupted {
             return;
         }
-        desk.started.retain(|t| t.workspace != id);
         desk.release(id);
         if let Ok(path) = self.forget(id) {
             let _ = std::fs::remove_dir_all(path);
@@ -569,6 +569,8 @@ pub struct Desk {
     current: Option<String>,
     /// Imports started and not yet handed to a thread.
     started: Vec<ImportTask>,
+    /// Workspaces with an import currently planning or writing batches.
+    importing: HashSet<String>,
 }
 
 impl Desk {
@@ -706,6 +708,9 @@ pub fn run_import(task: ImportTask, with: Lend<'_>, tell: &dyn Fn(ImportEvent)) 
     loop {
         match step.take() {
             None => {
+                with(&mut |_, desk| {
+                    desk.importing.remove(&id);
+                });
                 return tell(ImportEvent::Cancelled {
                     workspace: id.clone(),
                 });
@@ -713,6 +718,11 @@ pub fn run_import(task: ImportTask, with: Lend<'_>, tell: &dyn Fn(ImportEvent)) 
             Some(Err(e)) => return fail(e),
             Some(Ok(progress)) => {
                 let done = progress.report.is_some();
+                if done {
+                    with(&mut |_, desk| {
+                        desk.importing.remove(&id);
+                    });
+                }
                 tell(ImportEvent::Progress {
                     workspace: id.clone(),
                     progress,
@@ -923,6 +933,7 @@ fn second_copies(home: &Home, id: &str, path: &Path) -> Option<PathBuf> {
 fn importing(desk: &mut Desk, started: (Workspace<SqliteStore>, Entry, ImportTask)) -> Response {
     let (ws, workspace, task) = started;
     let root = ws.root();
+    desk.importing.insert(workspace.id.clone());
     desk.put(ws);
     desk.started.push(task);
     Response::Importing { workspace, root }

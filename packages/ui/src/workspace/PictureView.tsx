@@ -42,6 +42,13 @@ export function PictureView(props: {
   const live = useRef(view);
   live.current = view;
 
+  // Reset zoom and pan when a different picture asset is shown in the same viewer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset view whenever url changes
+  useEffect(() => {
+    setView(FITTED);
+    setPanning(false);
+  }, [props.url]);
+
   /** The fitted picture's box on the page: where the view's points start. */
   const base = () => {
     const el = img.current;

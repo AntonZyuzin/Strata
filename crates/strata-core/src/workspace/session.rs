@@ -39,6 +39,9 @@ pub struct Changes {
     pub docs: BTreeSet<String>,
     /// The nodes each write was about, once each set: who is told goes by them.
     pub(super) touched: BTreeSet<Vec<String>>,
+    /// Derived text-wire changesets (`core.change.links`): checked against a
+    /// person's sight as ghost-or-wire transitions so hidden boards leak nothing (05 §16 rule 2).
+    pub(super) links: Vec<Changeset>,
     /// Nodes with an owner that were made (05 §16): the caller's.
     pub made: Vec<String>,
 }
@@ -101,10 +104,14 @@ impl Live {
         self.sight.as_deref()
     }
 
-    pub(super) fn wrote(&mut self, cs: &Changeset, touched: BTreeSet<Vec<String>>) {
+    pub(super) fn wrote(&mut self, cs: &Changeset, touched: BTreeSet<Vec<String>>, is_links: bool) {
         self.written += 1;
         self.changes.graph = true;
-        self.changes.touched.extend(touched);
+        if is_links {
+            self.changes.links.push(cs.clone());
+        } else {
+            self.changes.touched.extend(touched);
+        }
         self.changes
             .docs
             .extend(cs.texts.iter().map(|e| e.doc.clone()));
@@ -195,9 +202,12 @@ impl<S: Store> Workspace<S> {
 
     /// What a changeset just written tells of itself: on a device — nobody asks.
     pub(super) fn told(&mut self, cs: &Changeset) {
+        let is_links = cs.origin == ChangesetOrigin::System && cs.label.key == "core.change.links";
         let mut touched = BTreeSet::new();
         if self.live.author.is_some() {
-            touched = self.touches(cs);
+            if !is_links {
+                touched = self.touches(cs);
+            }
             let made: Vec<String> = cs
                 .writes
                 .iter()
@@ -211,7 +221,7 @@ impl<S: Store> Workspace<S> {
             self.live.changes.made.extend(made);
             self.live.had_a_hand(cs);
         }
-        self.live.wrote(cs, touched);
+        self.live.wrote(cs, touched, is_links);
     }
 
     fn swap(&mut self, session: &mut Session) {

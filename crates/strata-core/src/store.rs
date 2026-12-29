@@ -272,9 +272,19 @@ impl Store for MemoryStore {
     }
 
     fn close(&mut self, id: &str, status: Status) -> Result<(), StoreError> {
-        self.open.remove(id);
-        if status == Status::Reverted {
-            self.reverted.insert(id.to_owned());
+        match status {
+            Status::InProgress => {
+                self.reverted.remove(id);
+                self.open.insert(id.to_owned());
+            }
+            Status::Applied => {
+                self.open.remove(id);
+                self.reverted.remove(id);
+            }
+            Status::Reverted => {
+                self.open.remove(id);
+                self.reverted.insert(id.to_owned());
+            }
         }
         self.revision += 1;
         Ok(())
@@ -361,6 +371,27 @@ impl Store for MemoryStore {
     }
 
     fn put_asset(&mut self, sha: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        if sha.len() != 64
+            || !sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(StoreError::Io(format!("bad asset sha {sha}")));
+        }
+        let actual = {
+            use sha2::Digest;
+            let mut h = sha2::Sha256::new();
+            h.update(bytes);
+            h.finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        if actual != sha {
+            return Err(StoreError::Io(format!(
+                "asset {sha} does not match content hash {actual}"
+            )));
+        }
         // Written once, never changed (10 §11): the same bytes again write nothing.
         if !self.assets.contains_key(sha) {
             self.assets.insert(sha.to_owned(), bytes.to_vec());

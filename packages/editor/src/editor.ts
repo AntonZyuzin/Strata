@@ -1,6 +1,6 @@
 import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { EditorState, type Extension, Prec } from '@codemirror/state';
+import { Annotation, EditorSelection, EditorState, type Extension, Prec } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -11,8 +11,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
-import { LoroSyncPlugin, LoroUndoPlugin } from 'loro-codemirror';
-import { type LoroDoc, type LoroText, UndoManager } from 'loro-crdt';
+import { type Cursor, type LoroDoc, type LoroText, UndoManager } from 'loro-crdt';
 import { type EmbedSource, noteEmbeds } from './embeds';
 import { ofm } from './ofm';
 import { livePreview } from './preview';
@@ -127,10 +126,143 @@ export interface NoteEditor {
   destroy(): void;
 }
 
+const loroOrigin = Annotation.define<'sync' | 'undo'>();
+
+/**
+ * Direct CodeMirror ↔ LoroText binding (ADR-0007): replaces loro-codemirror's
+ * plugins which aborted remote/undo batches on preceding non-text diffs (e.g.
+ * `meta` map updates), swallowed the first edit via an init microtask, and
+ * dispatched cursor restores into destroyed views.
+ */
+function loroBinding(doc: LoroDoc, undoManager: UndoManager): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      private destroyed = false;
+      private readonly unsub: () => void;
+      private popTimer: ReturnType<typeof setTimeout> | null = null;
+      private lastSelection: { anchor: Cursor | undefined; head: Cursor | undefined } = {
+        anchor: undefined,
+        head: undefined,
+      };
+
+      constructor(private readonly view: EditorView) {
+        const targetId = noteText(doc).id;
+        this.unsub = doc.subscribe((e) => {
+          if (this.destroyed) return;
+          if (e.by === 'checkout') {
+            const next = noteText(doc).toString();
+            const cur = this.view.state.doc.toString();
+            if (next !== cur) {
+              this.view.dispatch({
+                changes: [{ from: 0, to: cur.length, insert: next }],
+                annotations: [loroOrigin.of('sync')],
+              });
+            }
+            return;
+          }
+          const isUndo = e.origin === 'undo';
+          if (e.by !== 'import' && !isUndo) return;
+          for (const { diff, target } of e.events) {
+            if (diff.type !== 'text' || target !== targetId) continue;
+            const changes: { from: number; to: number; insert?: string }[] = [];
+            let pos = 0;
+            for (const delta of diff.diff) {
+              if (delta.insert !== undefined) {
+                changes.push({ from: pos, to: pos, insert: delta.insert });
+              } else if (delta.delete !== undefined) {
+                changes.push({ from: pos, to: pos + delta.delete });
+                pos += delta.delete;
+              } else if (delta.retain !== undefined) {
+                pos += delta.retain;
+              }
+            }
+            if (changes.length > 0) {
+              this.view.dispatch({
+                changes,
+                annotations: [loroOrigin.of(isUndo ? 'undo' : 'sync')],
+              });
+            }
+          }
+        });
+        undoManager.setOnPush((isUndo) => {
+          const cursors: Cursor[] = [];
+          if (!isUndo && !this.destroyed) {
+            const text = noteText(doc);
+            const main = this.view.state.selection.main;
+            this.lastSelection = {
+              anchor: text.getCursor(main.anchor),
+              head: text.getCursor(main.head),
+            };
+          }
+          if (this.lastSelection.anchor) cursors.push(this.lastSelection.anchor);
+          if (this.lastSelection.head) cursors.push(this.lastSelection.head);
+          return { value: null, cursors };
+        });
+        undoManager.setOnPop((_isUndo, value) => {
+          const anchor = value.cursors[0];
+          const head = value.cursors[1];
+          if (!anchor || this.destroyed) return;
+          if (this.popTimer) clearTimeout(this.popTimer);
+          this.popTimer = setTimeout(() => {
+            this.popTimer = null;
+            if (this.destroyed) return;
+            const aPos = doc.getCursorPos(anchor)?.offset;
+            if (aPos === undefined) return;
+            const hPos = head ? (doc.getCursorPos(head)?.offset ?? aPos) : aPos;
+            const max = this.view.state.doc.length;
+            const selection = EditorSelection.single(Math.min(aPos, max), Math.min(hPos, max));
+            const range = selection.ranges[0];
+            this.view.dispatch({
+              selection,
+              ...(range ? { effects: [EditorView.scrollIntoView(range)] } : {}),
+            });
+          }, 0);
+        });
+      }
+
+      update(u: ViewUpdate) {
+        if (u.selectionSet) {
+          const text = noteText(doc);
+          const main = u.state.selection.main;
+          this.lastSelection = {
+            anchor: text.getCursor(main.anchor),
+            head: text.getCursor(main.head),
+          };
+        }
+        if (
+          !u.docChanged ||
+          u.transactions.every((tr) => tr.annotation(loroOrigin) !== undefined)
+        ) {
+          return;
+        }
+        let adj = 0;
+        const text = noteText(doc);
+        u.changes.iterChanges((fromA, toA, _fromB, _toB, insert) => {
+          const insertText = insert.sliceString(0, insert.length, '\n');
+          if (fromA !== toA) text.delete(fromA + adj, toA - fromA);
+          if (insertText.length > 0) text.insert(fromA + adj, insertText);
+          adj += insertText.length - (toA - fromA);
+        });
+        doc.commit();
+      }
+
+      destroy() {
+        this.destroyed = true;
+        if (this.popTimer) {
+          clearTimeout(this.popTimer);
+          this.popTimer = null;
+        }
+        this.unsub();
+      }
+    },
+  );
+}
+
 export function noteExtensions(
   doc: LoroDoc,
   undoManager: UndoManager,
   embeds?: EmbedSource,
+  readOnly = false,
 ): Extension[] {
   return [
     // Lines split on `\n` only: a `\r` of a file with mixed line breaks stays text (source.ts).
@@ -141,9 +273,8 @@ export function noteExtensions(
     EditorView.lineWrapping,
     drawSelection(),
     selectedText,
-    LoroSyncPlugin(doc, noteText),
-    LoroUndoPlugin(doc, undoManager, noteText),
-    undoKeys(undoManager),
+    loroBinding(doc, undoManager),
+    readOnly ? [] : undoKeys(undoManager),
     keymap.of([
       indentWithTab,
       ...defaultKeymap,
@@ -154,10 +285,8 @@ export function noteExtensions(
 }
 
 /**
- * `Mod-z` and redo straight on the UndoManager (10 §9.2), above the plugin's
- * own `Prec.high` keys: its commands undo inside a transaction, the
- * document's event then dispatches into that update, CodeMirror 6.43 throws
- * and the view keeps the old text — the keys did nothing in a note.
+ * `Mod-z` and redo straight on the UndoManager (10 §9.2): running undo outside
+ * a CodeMirror transaction avoids re-entrant dispatch errors in CodeMirror 6.43.
  */
 function undoKeys(undoManager: UndoManager): Extension {
   const step = (back: boolean) => () => {
@@ -176,7 +305,7 @@ function undoKeys(undoManager: UndoManager): Extension {
 export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
   // Undo of one's own edits: 100 steps, merged within 1000 ms (10 §9.2).
   const undoManager = new UndoManager(o.doc, { maxUndoSteps: 100, mergeInterval: 1000 });
-  const extensions = noteExtensions(o.doc, undoManager, o.embeds);
+  const extensions = noteExtensions(o.doc, undoManager, o.embeds, o.readOnly === true);
   if (o.placeholder) extensions.push(placeholder(o.placeholder));
   if (o.readOnly) {
     extensions.push(
@@ -194,26 +323,25 @@ export function createNoteEditor(o: NoteEditorOptions): NoteEditor {
     parent: o.parent,
     state: EditorState.create({ doc: noteText(o.doc).toString(), extensions }),
   });
-  // loro-codemirror 0.3.3 marks «the next update is the initial load» in a
-  // microtask and skips that update; when the editor already holds the text
-  // there is no load, the mark stays, and the user's first edit never reaches
-  // the LoroText. An empty transaction after its microtask takes the mark.
-  // An early paste comes after it, else it would be taken for the load.
+  let destroyed = false;
   const paste = o.paste;
-  void Promise.resolve().then(() => {
-    view.dispatch({});
-    if (paste && !o.readOnly) {
+  if (paste && !o.readOnly) {
+    void Promise.resolve().then(() => {
+      if (destroyed) return;
       view.dispatch(view.state.replaceSelection(paste), {
         userEvent: 'input.paste',
         scrollIntoView: true,
       });
-    }
-  });
+    });
+  }
   return {
     view,
     undoManager,
     destroy() {
+      if (destroyed) return;
+      destroyed = true;
       view.destroy();
+      undoManager.free();
     },
   };
 }

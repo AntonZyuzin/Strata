@@ -41,8 +41,11 @@ const isAfter = (el: Node, other: Node): boolean =>
 export function keepTab(e: KeyboardEvent, root: HTMLElement | null): void {
   if (e.key !== 'Tab' || !root || e.defaultPrevented) return;
   const stops = stopsOf(root);
-  if (stops.length === 0) return;
   e.preventDefault();
+  if (stops.length === 0) {
+    root.focus();
+    return;
+  }
   const at = document.activeElement;
   const from = at && root.contains(at) ? at : null;
   const next = e.shiftKey

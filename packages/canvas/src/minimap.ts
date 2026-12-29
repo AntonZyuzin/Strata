@@ -101,6 +101,9 @@ export class Minimap {
     on('pointercancel', () => {
       this.dragging = false;
     });
+    on('lostpointercapture', () => {
+      this.dragging = false;
+    });
     on('wheel', (e) => e.preventDefault());
     on('contextmenu', (e) => e.preventDefault());
     view.canvas.parentElement?.append(el);
@@ -112,6 +115,7 @@ export class Minimap {
 
   set open(on: boolean) {
     this.element.hidden = !on;
+    if (!on) this.dragging = false;
     this.drawnKey = '';
     if (on) this.view.invalidate();
   }

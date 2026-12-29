@@ -199,4 +199,43 @@ describe('Loro binding (10 §15 item 1)', () => {
     expect(plain.ed.undoManager.canUndo()).toBe(false);
     plain.ed.destroy();
   });
+
+  it('applies remote text updates even when a meta map edit precedes them in the same batch', async () => {
+    const a = new LoroDoc();
+    const b = new LoroDoc();
+    a.setPeerId(1n);
+    b.setPeerId(2n);
+    noteText(a).insert(0, 'Hello');
+    a.commit();
+    b.import(a.export({ mode: 'snapshot' }));
+    const ea = await editorFor(a);
+    b.getMap('meta').set('eol', 'lf');
+    noteText(b).insert(5, ' world');
+    b.commit();
+    a.import(b.export({ mode: 'update', from: a.version() }));
+    await Promise.resolve();
+    expect(ea.view.state.doc.toString()).toBe('Hello world');
+    ea.destroy();
+  });
+
+  it('does not double CR when exporting text that already has CRLF', () => {
+    const out = new TextDecoder().decode(exportMarkdown('a\r\nb\nc', { bom: false, eol: 'crlf' }));
+    expect(out).toBe('a\r\nb\r\nc');
+  });
+
+  it('ignores early paste and remote imports after destroy', async () => {
+    const a = new LoroDoc();
+    const b = new LoroDoc();
+    a.setPeerId(1n);
+    b.setPeerId(2n);
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const ed = createNoteEditor({ parent, doc: a, paste: 'early' });
+    ed.destroy();
+    await Promise.resolve();
+    expect(noteText(a).toString()).toBe('');
+    noteText(b).insert(0, 'remote');
+    b.commit();
+    expect(() => a.import(b.export({ mode: 'snapshot' }))).not.toThrow();
+  });
 });

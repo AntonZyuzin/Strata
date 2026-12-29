@@ -1,7 +1,8 @@
 import type { NodeKind } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
 import type { SearchClient } from '@strata/search';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { activeOptionId, listboxId, optionId } from '../combobox';
 import { Icon, nodeIcon } from '../icons/Icon';
 import { pointerMoved } from '../pointer';
 import { Glyph } from '../TabBar';
@@ -21,6 +22,8 @@ export interface PathRow {
 export function PathRows(props: {
   locale: Locale;
   label: string;
+  /** Optional base id to link option elements with an owning combobox via aria-activedescendant. */
+  idBase?: string | undefined;
   rows: readonly PathRow[];
   /** A line under this many rows: the recent ones above it (09 §4.3). */
   recent?: number;
@@ -32,7 +35,7 @@ export function PathRows(props: {
   /** The list's highest, CSS px: the room it has; thirty rows at most (09 §4.3). */
   maxHeight: number;
 }) {
-  const { locale, rows } = props;
+  const { locale, rows, idBase } = props;
   const [moved] = useState(pointerMoved);
   const list = useRef<HTMLDivElement>(null);
 
@@ -44,6 +47,7 @@ export function PathRows(props: {
   return (
     <div
       ref={list}
+      id={idBase ? listboxId(idBase) : undefined}
       className="tab-menu-list path-rows"
       role="listbox"
       aria-label={props.label}
@@ -59,6 +63,7 @@ export function PathRows(props: {
         return (
           <div
             key={r.id}
+            id={idBase ? optionId(idBase, i) : undefined}
             role="option"
             tabIndex={-1}
             aria-selected={i === props.index}
@@ -172,6 +177,9 @@ export function PathMenu(props: {
     const r = shown[i];
     if (r) props.onPick(r.id);
   };
+  const idBase = useId();
+  const safeIndex = shown.length > 0 ? Math.min(index, shown.length - 1) : 0;
+  const activeId = activeOptionId(idBase, shown.length, safeIndex);
   const label = t(locale, 'path.more', { name: props.name });
   return (
     <div ref={box} className="tab-menu path-menu" role="dialog" aria-label={label} style={{ left }}>
@@ -181,9 +189,10 @@ export function PathMenu(props: {
         <PathRows
           locale={locale}
           label={label}
+          idBase={idBase}
           rows={shown}
           {...(filtered ? {} : { recent: props.recent })}
-          index={Math.min(index, shown.length - 1)}
+          index={safeIndex}
           chosen={props.chosen}
           onIndex={setIndex}
           onPick={pick}
@@ -194,6 +203,11 @@ export function PathMenu(props: {
         <span aria-hidden="true">&gt;</span>
         <input
           value={query}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={shown.length > 0}
+          aria-controls={shown.length > 0 ? listboxId(idBase) : undefined}
+          aria-activedescendant={activeId}
           aria-label={label}
           title={`${label} · ${t(locale, 'path.menuKeys')}`}
           spellCheck={false}
@@ -205,10 +219,12 @@ export function PathMenu(props: {
             e.stopPropagation();
             const last = shown.length - 1;
             if (e.key === 'Escape') onClose(true);
-            else if (e.key === 'Enter') pick(Math.min(index, last));
-            else if (e.key === 'ArrowDown') setIndex((i) => Math.min(last, i + 1));
+            else if (e.key === 'Enter') pick(safeIndex);
+            else if (e.key === 'ArrowDown')
+              setIndex((i) => (shown.length > 0 ? Math.min(last, i + 1) : 0));
             else if (e.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
-            else if (e.key === 'PageDown') setIndex((i) => Math.min(last, i + 10));
+            else if (e.key === 'PageDown')
+              setIndex((i) => (shown.length > 0 ? Math.min(last, i + 10) : 0));
             else if (e.key === 'PageUp') setIndex((i) => Math.max(0, i - 10));
             else return;
             e.preventDefault();

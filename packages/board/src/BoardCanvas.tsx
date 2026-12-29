@@ -23,6 +23,7 @@ import {
   type BoardElement,
   type BoardFile,
   elementsOf,
+  hasStaleLocal,
   LOCAL,
   readElements,
   readFiles,
@@ -58,11 +59,16 @@ const SMALLER = [3200, 1600];
  * `bmp` at most `side` px long: a JPEG, or, where something is seen through
  * it, a WebP — a PNG in a WebKit, which does not write those.
  */
-function drawn(bmp: ImageBitmap, side: number): Promise<Blob | null> {
-  const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+function drawn(
+  bmp: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  side: number,
+): Promise<Blob | null> {
+  const k = Math.min(1, side / Math.max(srcW, srcH, 1));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bmp.width * k);
-  canvas.height = Math.round(bmp.height * k);
+  canvas.width = Math.max(1, Math.round(srcW * k));
+  canvas.height = Math.max(1, Math.round(srcH * k));
   const g = canvas.getContext('2d');
   if (!g) return Promise.resolve(null);
   g.imageSmoothingQuality = 'high';
@@ -71,6 +77,21 @@ function drawn(bmp: ImageBitmap, side: number): Promise<Blob | null> {
   let solid = true;
   for (let i = 3; solid && i < data.length; i += 4) solid = data[i] === 255;
   return new Promise((done) => canvas.toBlob(done, solid ? 'image/jpeg' : 'image/webp', 0.9));
+}
+
+/** Loads an image via `<img>` (for `image/svg+xml`, which `createImageBitmap` rejects). */
+function loadImage(file: Blob): Promise<HTMLImageElement | null> {
+  return new Promise((done) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    const finish = (res: HTMLImageElement | null) => {
+      URL.revokeObjectURL(url);
+      done(res);
+    };
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
+    img.src = url;
+  });
 }
 
 /**
@@ -82,22 +103,44 @@ async function pictureOf(
   max: number,
 ): Promise<{ bytes: Blob; width: number; height: number } | null> {
   if (!PICTURE_TYPES.has(file.type)) return null;
+  if (file.type === 'image/svg+xml') {
+    const img = await loadImage(file);
+    if (!img) return null;
+    const width = img.naturalWidth > 0 ? img.naturalWidth : PICTURE_SIDE;
+    const height = img.naturalHeight > 0 ? img.naturalHeight : PICTURE_SIDE;
+    let bytes: Blob | null = file;
+    for (const side of SMALLER) {
+      if (bytes && bytes.size <= max) break;
+      bytes = await drawn(img, width, height, side);
+    }
+    return bytes && bytes.size <= max ? { bytes, width, height } : null;
+  }
   const bmp = await createImageBitmap(file).catch(() => null);
   if (!bmp) return null;
-  const { width, height } = bmp;
-  let bytes: Blob | null = file;
-  for (const side of SMALLER) {
-    if (bytes && bytes.size <= max) break;
-    bytes = await drawn(bmp, side);
+  try {
+    const { width, height } = bmp;
+    let bytes: Blob | null = file;
+    for (const side of SMALLER) {
+      if (bytes && bytes.size <= max) break;
+      bytes = await drawn(bmp, width, height, side);
+    }
+    return bytes && bytes.size <= max ? { bytes, width, height } : null;
+  } finally {
+    bmp.close();
   }
-  bmp.close();
-  return bytes && bytes.size <= max ? { bytes, width, height } : null;
 }
 
-/** The elements under the user's hands right now: a drag, a text being typed. */
+/** The elements under the user's hands right now: a drag, a draw, a text being typed. */
 function inHand(st: AppState): Set<string> {
-  const ids = new Set(st.cursorButton === 'down' ? Object.keys(st.selectedElementIds) : []);
+  const ids = new Set<string>();
+  if (st.cursorButton === 'down') {
+    for (const [id, on] of Object.entries(st.selectedElementIds)) {
+      if (on) ids.add(id);
+    }
+  }
   if (st.editingTextElement) ids.add(st.editingTextElement.id);
+  if (st.newElement) ids.add(st.newElement.id);
+  if (st.multiElement) ids.add(st.multiElement.id);
   return ids;
 }
 
@@ -259,6 +302,8 @@ export function BoardCanvas(props: {
   pictureMax.current = props.pictureMax ?? Number.POSITIVE_INFINITY;
   /** Ids of the files the document holds. */
   const stored = useRef(new Set<string>());
+  /** Elements held in the previous `onChange`, to reconcile if released behind a remote winner. */
+  const prevHand = useRef(new Set<string>());
   const initial = useMemo(() => {
     const files = readFiles(doc);
     stored.current = new Set(files.map((f) => f.id));
@@ -287,7 +332,9 @@ export function BoardCanvas(props: {
           elements: merged.elements as unknown as Elements,
           captureUpdate: CaptureUpdateAction.NEVER,
         });
-        if (!looks.current) writeLocal(doc, merged.elements, merged.writeBack);
+        if (!looks.current && writeLocal(doc, merged.elements, merged.writeBack) > 0) {
+          changed.current?.();
+        }
         const shown = a.getFiles();
         const fresh = readFiles(doc).filter((f) => !shown[f.id]);
         for (const f of fresh) stored.current.add(f.id);
@@ -339,6 +386,7 @@ export function BoardCanvas(props: {
         if (!a) return;
         const h: BoardHandle = {
           paint: (color) => {
+            if (looks.current || api.current !== a) return;
             const st = a.getAppState();
             const picked = new Set(
               Object.entries(st.selectedElementIds).flatMap(([id, on]) => (on ? [id] : [])),
@@ -359,6 +407,7 @@ export function BoardCanvas(props: {
             });
           },
           insertWidget: (kind, id, link, at) => {
+            if (looks.current || api.current !== a) return;
             createWidget(doc, id, kind);
             const st = a.getAppState();
             const { width, height } = WIDGET_SIZE[kind];
@@ -401,6 +450,7 @@ export function BoardCanvas(props: {
             });
           },
           insertText: (text, at) => {
+            if (looks.current || api.current !== a) return;
             const st = a.getAppState();
             const c = centreOf(st, at);
             const el = newTextElement({
@@ -420,17 +470,21 @@ export function BoardCanvas(props: {
             });
           },
           insertPicture: async (file, at) => {
+            if (looks.current || api.current !== a) return false;
             const picture = await pictureOf(file, pictureMax.current);
+            if (looks.current || api.current !== a) return false;
             if (!picture) {
               notTaken.current?.();
               return false;
             }
             const { bytes } = picture;
             const id = (await contentId(bytes)) as BinaryFileData['id'];
+            const url = (await dataUrl(bytes)) as BinaryFileData['dataURL'];
+            if (looks.current || api.current !== a) return false;
             a.addFiles([
               {
                 id,
-                dataURL: (await dataUrl(bytes)) as BinaryFileData['dataURL'],
+                dataURL: url,
                 mimeType: bytes.type as BinaryFileData['mimeType'],
                 created: Date.now(),
               },
@@ -539,6 +593,27 @@ export function BoardCanvas(props: {
           api.current?.updateScene({ appState: { errorMessage: null } });
           notTaken.current?.();
         }
+        // If a gesture ended on an element whose remote version won while it
+        // was held in hand, bring the scene back in line with the document.
+        const a = api.current;
+        const held = inHand(state);
+        if (a && prevHand.current.size > 0) {
+          const released: string[] = [];
+          for (const id of prevHand.current) {
+            if (!held.has(id)) released.push(id);
+          }
+          if (released.length > 0) {
+            const local = a.getSceneElementsIncludingDeleted() as unknown as BoardElement[];
+            if (hasStaleLocal(doc, local, released)) {
+              const merged = reconcile(local, readElements(doc), held);
+              a.updateScene({
+                elements: merged.elements as unknown as Elements,
+                captureUpdate: CaptureUpdateAction.NEVER,
+              });
+            }
+          }
+        }
+        prevHand.current = held;
         const fresh = Object.values(files).filter((f) => !stored.current.has(f.id));
         if (fresh.length === 0 || looks.current) return;
         for (const f of fresh) stored.current.add(f.id);
@@ -550,12 +625,18 @@ export function BoardCanvas(props: {
         const d = inc.delta.elements;
         const ids = [...Object.keys(d.added), ...Object.keys(d.removed), ...Object.keys(d.updated)];
         if (ids.length === 0) return;
-        const n = writeLocal(
-          doc,
-          a.getSceneElementsIncludingDeleted() as unknown as BoardElement[],
-          ids,
-        );
+        const local = a.getSceneElementsIncludingDeleted() as unknown as BoardElement[];
+        const n = writeLocal(doc, local, ids);
         if (n > 0) changed.current?.();
+        // If any edited element lost to a newer remote version in `doc`,
+        // reconcile the scene so future edits start from the winning version.
+        if (hasStaleLocal(doc, local, ids)) {
+          const merged = reconcile(local, readElements(doc), inHand(a.getAppState()));
+          a.updateScene({
+            elements: merged.elements as unknown as Elements,
+            captureUpdate: CaptureUpdateAction.NEVER,
+          });
+        }
       }}
     />
   );

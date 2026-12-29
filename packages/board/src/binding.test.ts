@@ -2,6 +2,7 @@ import { LoroDoc } from 'loro-crdt';
 import { describe, expect, it } from 'vitest';
 import {
   type BoardElement,
+  hasStaleLocal,
   newer,
   readElements,
   readFiles,
@@ -96,7 +97,26 @@ describe('board binding: Excalidraw ↔ LoroMap (ADR-0006 item 7, 10 §15 item 2
     const remote = [{ id: 'a', version: 5, versionNonce: 1, x: 99 }];
     const merged = reconcile(local, remote, new Set(['a']));
     expect(merged.elements[0]?.x).toBe(10);
+    expect(merged.writeBack).toEqual([]);
     expect(reconcile(local, remote).elements[0]?.x).toBe(99);
+    // An uncommitted new element still being drawn is not written back to Loro.
+    const drawing = [{ id: 'draft', version: 1, versionNonce: 1, x: 0 }];
+    const mid = reconcile(drawing, remote, new Set(['draft']));
+    expect(mid.elements.map((e) => e.id)).toContain('draft');
+    expect(mid.writeBack).toEqual([]);
+  });
+
+  it('detects when a released local element lost to a newer remote version in doc', () => {
+    // N8: while local drags `a` (v2 -> v3), remote writes v10 into doc;
+    // writeLocal drops v3 and hasStaleLocal signals the scene to reconcile back to v10.
+    const doc = new LoroDoc();
+    writeLocal(doc, [{ id: 'a', version: 10, versionNonce: 1, x: 99 }]);
+    const staleLocal = [{ id: 'a', version: 3, versionNonce: 1, x: 15 }];
+    expect(writeLocal(doc, staleLocal, ['a'])).toBe(0);
+    expect(hasStaleLocal(doc, staleLocal, ['a'])).toBe(true);
+    const merged = reconcile(staleLocal, readElements(doc));
+    expect(merged.elements[0]).toMatchObject({ id: 'a', version: 10, x: 99 });
+    expect(hasStaleLocal(doc, merged.elements, ['a'])).toBe(false);
   });
 
   // Heavy by design: on a slow runner of CI it takes over the 5 s a test is given.

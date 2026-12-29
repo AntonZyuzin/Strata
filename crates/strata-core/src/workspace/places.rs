@@ -174,32 +174,74 @@ impl<S: Store> Workspace<S> {
         false
     }
 
+    /// Node `n` lies inside network `net`'s placements at any depth, taking
+    /// placements added or removed earlier in the current step (`ov`) into account.
+    pub(super) fn inside_now(
+        &self,
+        ov: &Overlay,
+        made: &HashMap<NodeId, NodeKind>,
+        n: NodeId,
+        net: NodeId,
+    ) -> bool {
+        let mut children = self.children();
+        for (&(parent, child), at) in &ov.placed {
+            let list = children.entry(parent).or_default();
+            if at.is_some() {
+                if !list.contains(&child) {
+                    list.push(child);
+                }
+            } else {
+                list.retain(|&c| c != child);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![net];
+        while let Some(at) = stack.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            for &child in children.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
+                if child == n {
+                    return true;
+                }
+                let alive = self.alive(child) || made.contains_key(&child);
+                let kind = made.get(&child).copied().or_else(|| self.kind(child));
+                if alive && kind.is_some_and(NodeKind::has_canvas) {
+                    stack.push(child);
+                }
+            }
+        }
+        false
+    }
+
     /// Network `target` may take node `n` (05 §5 rule 4): not the node
-    /// itself, nor a network inside it. `target` may be a network made by
-    /// the same step: `made` names the network each such one lies in.
+    /// itself, nor a network inside it. `ov` and `made` reflect placements
+    /// and kinds written by earlier ops of the same step.
     pub(super) fn may_hold(
         &self,
         target: NodeId,
         n: NodeId,
-        made: &HashMap<NodeId, NodeId>,
+        ov: &Overlay,
+        made: &HashMap<NodeId, NodeKind>,
     ) -> Result<()> {
         if n == self.root {
             return Err(invalid("the root network lies in no network (05 §3)"));
         }
-        if !self.kind(n).is_some_and(NodeKind::has_canvas) {
+        let kind = made.get(&n).copied().or_else(|| self.kind(n));
+        if !kind.is_some_and(NodeKind::has_canvas) {
             return Ok(());
         }
         // A network made by this step lies where it was made.
         let mut at = target;
         let mut hops = 0;
-        while let Some(&parent) = made.get(&at) {
+        while let Some(&parent) = ov.made_in.get(&at) {
             if at == n || hops > 1000 {
                 break;
             }
             at = parent;
             hops += 1;
         }
-        if at == n || self.inside(at, n) {
+        if at == n || self.inside_now(ov, made, at, n) {
             return Err(invalid(
                 "a network cannot lie in itself or in a network inside it (05 §5 rule 4)",
             ));
@@ -212,10 +254,12 @@ impl<S: Store> Workspace<S> {
     /// A node gone since — the trash, an unknown id — is in neither list.
     pub fn placeable(&self, net: &str, ids: &[String]) -> Result<super::Placeable> {
         let target = self.network(net)?;
+        let ov = Overlay::default();
+        let made = HashMap::new();
         let mut out = super::Placeable::default();
         for id in ids {
             let Ok(n) = self.live(id) else { continue };
-            if self.may_hold(target, n, &HashMap::new()).is_err() {
+            if self.may_hold(target, n, &ov, &made).is_err() {
                 out.cycle.push(id.clone());
             }
             if self.placed_since(target, n).is_some() {

@@ -13,12 +13,14 @@ import {
   useState,
 } from 'react';
 import { activeOptionId, listboxId, optionId } from '../combobox';
+import { keepTab } from '../focusTrap';
 import type { IconName } from '../icons/Icon';
 import { pointerMoved } from '../pointer';
 import { loadSizes, saveSizes } from '../prefs';
 import { IconButton } from '../TabBar';
 import { emojiIn, withoutEmoji } from './emoji';
 import { type Cells, cellsDragged, type Grab, WindowGrips } from './grips';
+import { displayKey } from './help';
 import { COLS, ROWS, rowMove } from './iconGrid';
 import { carriesPicture, droppedPicture, OWN_ICON, parseOwnIcon } from './ownIcons';
 
@@ -392,7 +394,17 @@ export function IconPalette(props: {
         ref={box}
         className={dropping ? 'tab-menu icon-palette is-dropping' : 'tab-menu icon-palette'}
         role="dialog"
+        aria-modal="true"
         aria-label={label}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          keepTab(e, box.current);
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            props.onClose();
+          }
+        }}
         style={
           {
             left: pos.left,
@@ -423,7 +435,7 @@ export function IconPalette(props: {
               ref={input}
               value={query}
               aria-label={t(locale, 'icons.query')}
-              title={t(locale, 'icons.keys')}
+              title={displayKey(t(locale, 'icons.keys'))}
               role="combobox"
               aria-autocomplete="list"
               aria-expanded={true}
@@ -441,7 +453,7 @@ export function IconPalette(props: {
           <IconButton
             icon={props.kind}
             label={t(locale, 'icons.kind')}
-            title={t(locale, 'icons.kindHint')}
+            title={displayKey(t(locale, 'icons.kindHint'))}
             disabled={props.current === null && props.kindIcon === null}
             onClick={(e) => props.onPick(null, e.ctrlKey || e.metaKey)}
           />

@@ -37,7 +37,8 @@ export function areasOf(screen: Element, picture: HTMLElement | null): Area[] {
     layers,
     layers?.querySelector('.layer-row.is-here .layer-name') ??
       layers?.querySelector('.layer-name') ??
-      layers?.querySelector('input'),
+      layers?.querySelector('.layers-search') ??
+      layers?.querySelector(CONTROLS),
   );
   if (picture) out.push({ box: picture, target: picture, picture: true });
   const path = screen.querySelector('.ws-path');

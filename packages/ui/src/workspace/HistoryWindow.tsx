@@ -5,6 +5,7 @@ import { refusedText } from '../errors';
 import { keepTab } from '../focusTrap';
 import { type Clock, type DateFormat, formatDate, formatTime } from '../prefs';
 import { changeText } from './changes';
+import { displayKey } from './help';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -110,6 +111,7 @@ export function HistoryWindow(props: {
   }, [writers]);
 
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     let live = true;
     load().then((j) => {
       if (!live) return;
@@ -119,6 +121,7 @@ export function HistoryWindow(props: {
     list.current?.focus();
     return () => {
       live = false;
+      if (back?.isConnected) back.focus({ preventScroll: true });
     };
   }, [load]);
 
@@ -133,14 +136,21 @@ export function HistoryWindow(props: {
     setLine(null);
   };
 
+  const loadingMore = useRef(false);
   const all = rows ?? [];
   const chosen = all[Math.min(index, all.length - 1)];
   const loadMore = async () => {
+    if (loadingMore.current) return;
     const last = all.at(-1);
     if (!last) return;
-    const j = await load(last.id);
-    setRows([...all, ...j.entries]);
-    setMore(j.more);
+    loadingMore.current = true;
+    try {
+      const j = await load(last.id);
+      setRows((prev) => [...(prev ?? all), ...j.entries]);
+      setMore(j.more);
+    } finally {
+      loadingMore.current = false;
+    }
   };
   const show = async (e: JournalEntry | undefined) => {
     if (!e) return;
@@ -234,8 +244,9 @@ export function HistoryWindow(props: {
             aria-activedescendant={chosen ? `${ids}-${all.indexOf(chosen)}` : undefined}
             tabIndex={0}
             onKeyDown={(e) => {
-              const at = Math.min(index, all.length - 1);
-              if (e.key === 'ArrowDown') choose(Math.min(all.length - 1, at + 1));
+              const at = all.length > 0 ? Math.min(index, all.length - 1) : 0;
+              if (e.key === 'ArrowDown')
+                choose(all.length > 0 ? Math.min(all.length - 1, at + 1) : 0);
               else if (e.key === 'ArrowUp') choose(Math.max(0, at - 1));
               else if (e.key === 'Home') choose(0);
               else if (e.key === 'End') choose(Math.max(0, all.length - 1));
@@ -318,7 +329,7 @@ export function HistoryWindow(props: {
             </button>
             <button
               type="button"
-              title={why ?? t(locale, 'history.revertHint')}
+              title={why ?? displayKey(t(locale, 'history.revertHint'))}
               aria-disabled={Boolean(why) || busy}
               disabled={!chosen || busy}
               data-fixed={chosen?.fixed ?? ''}

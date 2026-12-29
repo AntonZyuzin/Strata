@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent, RefOb
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Glyph } from '../TabBar';
 import { CANVAS_MIN, dragged, EdgeGrip, type Frame, type Grab, WindowGrips } from './grips';
+import { displayKey } from './help';
 
 /**
  * Where a content window stands (06 §2.2): floating beside its bubble,
@@ -320,8 +321,10 @@ export function WindowTitle(props: {
         {props.extra}
         {props.onLocate ? tool(t(locale, 'window.locate'), 'locate', props.onLocate) : null}
         {onMode
-          ? tool(t(locale, mode === 'pinned' ? 'window.unpin' : 'window.pin'), 'dock', () =>
-              onMode(mode === 'pinned' ? 'float' : 'pinned'),
+          ? tool(
+              displayKey(t(locale, mode === 'pinned' ? 'window.unpin' : 'window.pin')),
+              'dock',
+              () => onMode(mode === 'pinned' ? 'float' : 'pinned'),
             )
           : null}
         {onMode

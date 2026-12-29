@@ -61,8 +61,11 @@ export function SplitBar(props: {
         if (at !== null) onMove(at);
       }}
       onPointerUp={(e) => {
+        if (!dragging.current) return;
         dragging.current = false;
-        e.currentTarget.releasePointerCapture(e.pointerId);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
       }}
       onPointerCancel={() => {
         dragging.current = false;

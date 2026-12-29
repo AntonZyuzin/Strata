@@ -924,9 +924,15 @@ impl<S: Store> Workspace<S> {
         let root = read(&docs["manifest"], "ws", "root")
             .and_then(|v| v.as_str().map(str::to_owned))
             .ok_or_else(|| invalid("the manifest has no root network"))?;
-        let k = read(&docs["sys"], "sys", "k")
+        let raw_k = read(&docs["sys"], "sys", "k")
             .and_then(|v| v.as_i64())
-            .unwrap_or(1) as u32;
+            .unwrap_or(1);
+        // Reject corrupt or malicious shard counts before allocating index docs (10 §2.2).
+        const MAX_SHARDS: u32 = 4096;
+        let k = u32::try_from(raw_k)
+            .ok()
+            .filter(|&k| (1..=MAX_SHARDS).contains(&k))
+            .ok_or_else(|| invalid(format!("invalid shard count {raw_k}")))?;
         let mut ws = Self {
             store,
             docs,
@@ -1232,6 +1238,7 @@ impl<S: Store> Workspace<S> {
             }
             return Err(e);
         }
+        let writes = reconcile::one_a_key(writes);
         let changeset = Changeset {
             id: ChangesetId::new().to_text(),
             ts: (self.clock)(),
@@ -1294,6 +1301,7 @@ impl<S: Store> Workspace<S> {
             Some(last) => {
                 if let Some(c) = &changeset {
                     last.writes.extend(c.writes.iter().cloned());
+                    last.writes = reconcile::one_a_key(std::mem::take(&mut last.writes));
                 }
                 last.label = label;
             }
@@ -1336,11 +1344,25 @@ impl<S: Store> Workspace<S> {
     ) -> Result<Changeset> {
         self.knows(ops)?;
         // Documents of the networks the operations touch, before the transaction.
+        let canonical = |s: &str| {
+            NodeId::parse(s)
+                .map(|id| id.to_text())
+                .unwrap_or_else(|_| s.to_owned())
+        };
         for op in ops {
             match op {
                 // Another's board a network leaves behind moves up (05 §16 rule 5).
                 Op::Trash { ids } => self.ensure_homes(ids)?,
                 Op::Unplace { id, .. } => self.ensure_homes(std::slice::from_ref(id))?,
+                Op::SetKind {
+                    id,
+                    kind: NodeKind::Task,
+                } => {
+                    if let Ok(n) = self.parse(id) {
+                        let home = self.primary_of(n).unwrap_or(self.root);
+                        self.ensure_doc(&format!("net/{}", home.to_text()))?;
+                    }
+                }
                 Op::CreateNode { net, .. }
                 | Op::Move { net, .. }
                 | Op::Place { net, .. }
@@ -1350,11 +1372,11 @@ impl<S: Store> Workspace<S> {
                 | Op::PutDot { net, .. }
                 | Op::RemoveDot { net, .. }
                 | Op::SetRoute { net, .. } => {
-                    self.ensure_doc(&format!("net/{net}"))?;
+                    self.ensure_doc(&format!("net/{}", canonical(net)))?;
                 }
                 Op::Relocate { from, to, .. } => {
-                    self.ensure_doc(&format!("net/{from}"))?;
-                    self.ensure_doc(&format!("net/{to}"))?;
+                    self.ensure_doc(&format!("net/{}", canonical(from)))?;
+                    self.ensure_doc(&format!("net/{}", canonical(to)))?;
                 }
                 // A node whose networks are all gone comes back to the root (05 §11).
                 Op::Restore { .. } => {
@@ -1448,17 +1470,23 @@ impl<S: Store> Workspace<S> {
                         .ok()
                         .and_then(|v| v.as_str().map(str::to_owned))
                         .unwrap_or_default();
+                    let parent_key = parent.to_text();
                     put(&index, "kind", &key, Some(Val::str(kind_text)));
                     put(&index, "name", &key, Some(Val::str(name.trim())));
                     put(&index, "createdAt", &key, Some(Val::Int(ts)));
-                    put(&index, "primaryNet", &key, Some(Val::str(net.clone())));
+                    put(
+                        &index,
+                        "primaryNet",
+                        &key,
+                        Some(Val::str(parent_key.clone())),
+                    );
                     put(
                         &index,
                         "placement",
                         &PlacementKey::new(parent, node).to_text(),
                         Some(Val::map([("at", Val::Int(ts))])),
                     );
-                    put(&format!("net/{net}"), "pos", &key, at_xy(*x, *y));
+                    put(&format!("net/{parent_key}"), "pos", &key, at_xy(*x, *y));
                     ov.placed.insert((parent, node), Some(ts));
                     ov.primary.insert(node, parent);
                     if kind.has_canvas() {
@@ -1479,16 +1507,22 @@ impl<S: Store> Workspace<S> {
                             "node {id} lies in {net} already (05 §5 rule 3)"
                         )));
                     }
-                    self.may_hold(target, n, &ov.made_in)?;
+                    self.may_hold(target, n, &ov, &made)?;
+                    let target_key = target.to_text();
                     put(
                         &self.index_doc(n),
                         "placement",
                         &PlacementKey::new(target, n).to_text(),
                         Some(Val::map([("at", Val::Int(ts))])),
                     );
-                    put(&format!("net/{net}"), "pos", &n.to_text(), at_xy(*x, *y));
+                    put(
+                        &format!("net/{target_key}"),
+                        "pos",
+                        &n.to_text(),
+                        at_xy(*x, *y),
+                    );
                     // A new placement: its size by the rules, not one left from an old one.
-                    put(&format!("net/{net}"), "size", &n.to_text(), None);
+                    put(&format!("net/{target_key}"), "size", &n.to_text(), None);
                     ov.placed.insert((target, n), Some(ts));
                 }
                 Op::Unplace { id, net } => {
@@ -1552,11 +1586,18 @@ impl<S: Store> Workspace<S> {
                         Ok(p) if made.get(&p).is_some_and(|k| k.has_canvas()) => p,
                         _ => self.network(to)?,
                     };
+                    let src_key = src.to_text();
+                    let target_key = target.to_text();
                     if target == src {
-                        put(&format!("net/{to}"), "pos", &n.to_text(), at_xy(*x, *y));
+                        put(
+                            &format!("net/{target_key}"),
+                            "pos",
+                            &n.to_text(),
+                            at_xy(*x, *y),
+                        );
                         continue;
                     }
-                    self.may_hold(target, n, &ov.made_in)?;
+                    self.may_hold(target, n, &ov, &made)?;
                     let was_primary = self.primary_now(&ov, n) == Some(src);
                     let there = self.placed_now(&ov, target, n).is_some();
                     let index = self.index_doc(n);
@@ -1570,12 +1611,12 @@ impl<S: Store> Workspace<S> {
                     // A size set by hand goes with the placement (06 §4.2).
                     let size = self
                         .docs
-                        .get(&format!("net/{from}"))
+                        .get(&format!("net/{src_key}"))
                         .and_then(|d| read(d, "size", &n.to_text()));
                     if size.is_some() {
-                        put(&format!("net/{from}"), "size", &n.to_text(), None);
+                        put(&format!("net/{src_key}"), "size", &n.to_text(), None);
                         if !there {
-                            put(&format!("net/{to}"), "size", &n.to_text(), size);
+                            put(&format!("net/{target_key}"), "size", &n.to_text(), size);
                         }
                     }
                     // Already there (05 §5): the one there keeps its place.
@@ -1587,7 +1628,12 @@ impl<S: Store> Workspace<S> {
                             &PlacementKey::new(target, n).to_text(),
                             Some(Val::map([("at", Val::Int(since))])),
                         );
-                        put(&format!("net/{to}"), "pos", &n.to_text(), at_xy(*x, *y));
+                        put(
+                            &format!("net/{target_key}"),
+                            "pos",
+                            &n.to_text(),
+                            at_xy(*x, *y),
+                        );
                         ov.placed.insert((target, n), Some(since));
                     }
                     if was_primary {
@@ -1620,14 +1666,100 @@ impl<S: Store> Workspace<S> {
                         ));
                     }
                     if *kind == NodeKind::Task {
-                        let inside = self.children();
-                        let full = inside
-                            .get(&n)
-                            .is_some_and(|c| c.iter().any(|c| self.alive(*c)));
-                        if full {
-                            return Err(invalid(
-                                "a project becomes a task only when nothing is inside it (05 §4.2)",
-                            ));
+                        // Include placements added/removed earlier in this step, and treat
+                        // another user's closed boards as invisible (lifting them to the
+                        // parent network just like `Op::Trash`, 05 §16 rule 5).
+                        let mut children_in: Vec<NodeId> = self
+                            .children()
+                            .remove(&n)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|&c| self.placed_now(&ov, n, c).is_some())
+                            .collect();
+                        for (&(net, child), at) in &ov.placed {
+                            if net == n && at.is_some() && !children_in.contains(&child) {
+                                children_in.push(child);
+                            }
+                        }
+                        children_in.retain(|&c| self.alive(c) || made.contains_key(&c));
+                        children_in.sort();
+                        let mut hidden = Vec::new();
+                        for c in children_in {
+                            if self.seen(c) || made.contains_key(&c) {
+                                return Err(invalid(
+                                    "a project becomes a task only when nothing is inside it (05 §4.2)",
+                                ));
+                            }
+                            hidden.push(c);
+                        }
+                        if !hidden.is_empty() {
+                            let home = self.primary_now(&ov, n).unwrap_or(self.root);
+                            let home_layout = format!("net/{}", home.to_text());
+                            let at = self
+                                .docs
+                                .get(&home_layout)
+                                .and_then(|d| read(d, "pos", &n.to_text()));
+                            let axis = |k: usize| match &at {
+                                Some(Val::List(xy)) => {
+                                    xy.get(k).and_then(Val::as_f64).unwrap_or(0.0)
+                                }
+                                _ => 0.0,
+                            };
+                            let step = |k: usize| f64::from(u32::try_from(k).unwrap_or(0)) * 160.0;
+                            let mut moved = 0usize;
+                            for c in hidden {
+                                let c_index = self.index_doc(c);
+                                let c_key = c.to_text();
+                                let was_primary = self.primary_now(&ov, c) == Some(n);
+                                put(
+                                    &c_index,
+                                    "placement",
+                                    &PlacementKey::new(n, c).to_text(),
+                                    None,
+                                );
+                                ov.placed.insert((n, c), None);
+                                let left = self
+                                    .places_now(&ov, c)
+                                    .into_iter()
+                                    .find(|&(p, _)| self.alive(p) || ov.made_in.contains_key(&p))
+                                    .map(|(p, _)| p);
+                                if let Some(p) = left {
+                                    if was_primary {
+                                        put(
+                                            &c_index,
+                                            "primaryNet",
+                                            &c_key,
+                                            Some(Val::str(p.to_text())),
+                                        );
+                                        ov.primary.insert(c, p);
+                                    }
+                                } else {
+                                    put(
+                                        &c_index,
+                                        "placement",
+                                        &PlacementKey::new(home, c).to_text(),
+                                        Some(Val::map([("at", Val::Int(ts))])),
+                                    );
+                                    put(
+                                        &c_index,
+                                        "primaryNet",
+                                        &c_key,
+                                        Some(Val::str(home.to_text())),
+                                    );
+                                    put(
+                                        &home_layout,
+                                        "pos",
+                                        &c_key,
+                                        Some(Val::List(vec![
+                                            Val::Float(axis(0) + step(moved % 4)),
+                                            Val::Float(axis(1) + step(moved / 4)),
+                                        ])),
+                                    );
+                                    ov.placed.insert((home, c), Some(ts));
+                                    ov.primary.insert(c, home);
+                                    moved += 1;
+                                }
+                            }
                         }
                     }
                     let key = n.to_text();
@@ -1649,6 +1781,10 @@ impl<S: Store> Workspace<S> {
                         .unwrap_or_default();
                     // Written at once: the ops after this one read the new kind.
                     put(&index, "kind", &key, Some(Val::str(kind_text)));
+                    made.insert(n, *kind);
+                    if !kind.has_canvas() {
+                        ov.made_in.remove(&n);
+                    }
                 }
                 Op::Rename { id, name } => {
                     let n = self.parse(id)?;
@@ -1669,12 +1805,11 @@ impl<S: Store> Workspace<S> {
                         _ => self.network(net)?,
                     };
                     let n = self.parse(id)?;
-                    let placed = made.contains_key(&n) || self.placed(parent, n);
-                    if !placed {
+                    if self.placed_now(&ov, parent, n).is_none() {
                         return Err(invalid(format!("node {id} is not placed in {net}")));
                     }
                     put(
-                        &format!("net/{net}"),
+                        &format!("net/{}", parent.to_text()),
                         "pos",
                         &n.to_text(),
                         Some(Val::List(vec![Val::Float(*x), Val::Float(*y)])),
@@ -1699,8 +1834,8 @@ impl<S: Store> Workspace<S> {
                         "edge",
                         &edge,
                         Some(Val::map([
-                            ("from", Val::str(from.clone())),
-                            ("to", Val::str(to.clone())),
+                            ("from", Val::str(a.to_text())),
+                            ("to", Val::str(b.to_text())),
                         ])),
                     );
                     put(
@@ -1785,21 +1920,22 @@ impl<S: Store> Workspace<S> {
                                 None,
                             );
                         }
+                        let live = |net: &NodeId| {
+                            self.alive(*net) || back.contains(net) || ov.made_in.contains_key(net)
+                        };
                         let kept = |net: NodeId| canvas(net) && !cut.contains(&(net, m));
+                        let kept_live = |net: NodeId| kept(net) && live(&net);
                         nets.retain(|&net| kept(net));
                         // Its networks all gone — in the trash and not coming
                         // back with it, or purged: it comes back to the root,
                         // which is its primary then (05 §11, 10 §10.3).
-                        let live = |net: &NodeId| {
-                            self.alive(*net) || back.contains(net) || ov.made_in.contains_key(net)
-                        };
                         let lies = nets.iter().any(live);
-                        if lies && primary.is_some_and(|p| !kept(p)) {
+                        if lies && primary.is_some_and(|p| !kept_live(p)) {
                             let oldest = self
                                 .placements_of(m)
                                 .into_iter()
                                 .map(|(net, _)| net)
-                                .find(|&net| kept(net))
+                                .find(|&net| kept_live(net))
                                 .or_else(|| nets.iter().copied().find(live));
                             if let Some(oldest) = oldest {
                                 put(&index, "primaryNet", &key, Some(Val::str(oldest.to_text())));
@@ -1849,7 +1985,9 @@ impl<S: Store> Workspace<S> {
                         ("priority", Some(Val::Str(v))) => PRIORITIES.contains(&v.as_str()),
                         ("start" | "deadline", Some(Val::Str(v))) => is_when(v),
                         ("color", Some(Val::Int(v))) => (0..COLORS).contains(v),
-                        ("asset" | "preview", Some(Val::Str(v))) => is_sha256(v),
+                        ("asset" | "preview", Some(Val::Str(v))) => {
+                            is_sha256(v) && self.asset_seen(v)
+                        }
                         ("mime", Some(Val::Str(v))) => is_mime(v),
                         ("url", Some(Val::Str(v))) => is_url(v),
                         // A preset on any node; an asset also a Chrome icon by name (05 §4.4);
@@ -1858,7 +1996,9 @@ impl<S: Store> Workspace<S> {
                             is_icon_preset(v)
                                 || (asset && is_icon_name(v))
                                 || match uploaded_icon(v) {
-                                    Some(sha) => self.store.asset(sha)?.is_some(),
+                                    Some(sha) => {
+                                        self.asset_seen(sha) && self.store.asset(sha)?.is_some()
+                                    }
                                     None => false,
                                 }
                         }
@@ -1977,7 +2117,7 @@ impl<S: Store> Workspace<S> {
                         return Err(invalid("a bubble's size is s, m, l or xl (06 §4.2)"));
                     }
                     put(
-                        &format!("net/{net}"),
+                        &format!("net/{}", parent.to_text()),
                         "size",
                         &n.to_text(),
                         size.as_deref().map(Val::str),
@@ -1985,14 +2125,12 @@ impl<S: Store> Workspace<S> {
                 }
                 Op::SetWireStyle { net, style } => {
                     // A setting of the network's own document (05 §9.2).
-                    match self.parse(net) {
-                        Ok(p) if made.get(&p).is_some_and(|k| k.has_canvas()) => {}
-                        _ => {
-                            self.network(net)?;
-                        }
-                    }
+                    let parent = match self.parse(net) {
+                        Ok(p) if made.get(&p).is_some_and(|k| k.has_canvas()) => p,
+                        _ => self.network(net)?,
+                    };
                     put(
-                        &format!("net/{net}"),
+                        &format!("net/{}", parent.to_text()),
                         "settings",
                         "wireStyle",
                         style.map(|s| Val::str(s.as_str())),
@@ -2001,25 +2139,23 @@ impl<S: Store> Workspace<S> {
                 Op::SetBackground { net, background } => {
                     // A setting of the network's own document (05 §9.2); the
                     // root's is the workspace's (05 §3).
-                    match self.parse(net) {
-                        Ok(p) if made.get(&p).is_some_and(|k| k.has_canvas()) => {}
-                        _ => {
-                            self.network(net)?;
-                        }
-                    }
+                    let parent = match self.parse(net) {
+                        Ok(p) if made.get(&p).is_some_and(|k| k.has_canvas()) => p,
+                        _ => self.network(net)?,
+                    };
                     if let Some(b) = background {
                         if let Some(why) = b.invalid() {
                             return Err(invalid(why));
                         }
                         // An uploaded picture: its original is in the store (05 §12).
                         if let Some(sha) = b.asset()
-                            && self.store.asset(sha)?.is_none()
+                            && (!self.asset_seen(sha) || self.store.asset(sha)?.is_none())
                         {
                             return Err(invalid(format!("background picture {sha}: not stored")));
                         }
                     }
                     put(
-                        &format!("net/{net}"),
+                        &format!("net/{}", parent.to_text()),
                         "settings",
                         "background",
                         background.as_ref().map(background_val),
@@ -2035,7 +2171,9 @@ impl<S: Store> Workspace<S> {
                     if let Some(v) = icon {
                         let ok = is_icon_preset(v)
                             || match uploaded_icon(v) {
-                                Some(sha) => self.store.asset(sha)?.is_some(),
+                                Some(sha) => {
+                                    self.asset_seen(sha) && self.store.asset(sha)?.is_some()
+                                }
                                 None => false,
                             };
                         if !ok {
@@ -2056,12 +2194,18 @@ impl<S: Store> Workspace<S> {
                     y,
                     pinned,
                 } => {
-                    self.network(net)?;
-                    self.plan_put_dot(&mut dov, net, id, (*x, *y, *pinned), &mut put)?;
+                    let parent = self.network(net)?;
+                    self.plan_put_dot(
+                        &mut dov,
+                        &parent.to_text(),
+                        id,
+                        (*x, *y, *pinned),
+                        &mut put,
+                    )?;
                 }
                 Op::RemoveDot { net, id } => {
-                    self.network(net)?;
-                    self.plan_remove_dot(&mut dov, net, id, &mut put)?;
+                    let parent = self.network(net)?;
+                    self.plan_remove_dot(&mut dov, &parent.to_text(), id, &mut put)?;
                 }
                 Op::SetRoute {
                     net,
@@ -2071,12 +2215,18 @@ impl<S: Store> Workspace<S> {
                 } => {
                     let parent = self.network(net)?;
                     let (a, b) = (self.parse(from)?, self.parse(to)?);
-                    let seen = |n: NodeId| {
-                        made.contains_key(&n) || self.placed_now(&ov, parent, n).is_some()
-                    };
-                    let placed = seen(a) && seen(b);
+                    let placed = self.placed_now(&ov, parent, a).is_some()
+                        && self.placed_now(&ov, parent, b).is_some();
                     let edge = EdgeKey::between(a, b).to_text();
-                    self.plan_route(&mut dov, net, (a, b), &edge, placed, dots, &mut put)?;
+                    self.plan_route(
+                        &mut dov,
+                        &parent.to_text(),
+                        (a, b),
+                        &edge,
+                        placed,
+                        dots,
+                        &mut put,
+                    )?;
                 }
             }
         }
@@ -2107,9 +2257,10 @@ impl<S: Store> Workspace<S> {
         for e in &cs.texts {
             self.ensure_doc(&e.doc)?;
         }
+        let writes = reconcile::one_a_key(cs.writes.clone());
         let mut skipped = Vec::new();
         let mut plan = Vec::new();
-        for w in cs.writes.iter().rev() {
+        for w in writes.iter().rev() {
             let now = read(&self.docs[&w.doc], &w.map, &w.key);
             if now == w.after {
                 plan.push(w.clone());
@@ -2220,6 +2371,16 @@ impl<S: Store> Workspace<S> {
             plan.iter()
                 .map(|w| (w.doc.as_str(), w.map.as_str(), w.key.as_str())),
         )?;
+        // Text splices (e.g. `PinLink`) must be checked against the caller's
+        // current role on each target document (05 §16, 11 §5).
+        for e in &cs.texts {
+            let node = e
+                .doc
+                .strip_prefix("content/")
+                .and_then(|id| NodeId::parse(id).ok())
+                .ok_or_else(|| invalid(format!("{} is not a content document", e.doc)))?;
+            self.writes_in(node)?;
+        }
         let out = self.write_as(origin, label, Some(cs.id.clone()), |tx| {
             for w in plan {
                 tx.set(&w.doc, &w.map, &w.key, w.before)?;
@@ -2263,9 +2424,19 @@ impl<S: Store> Workspace<S> {
     }
 
     pub fn history(&self) -> History {
+        let visible =
+            |c: &Changeset| self.live.sight().is_none() || self.sees_of(c) != sight::Part::None;
         History {
-            undo: self.undo.last().map(|c| c.label.clone()),
-            redo: self.redo.last().map(|c| c.label.clone()),
+            undo: self
+                .undo
+                .last()
+                .filter(|c| visible(c))
+                .map(|c| c.label.clone()),
+            redo: self
+                .redo
+                .last()
+                .filter(|c| visible(c))
+                .map(|c| c.label.clone()),
         }
     }
 
@@ -3416,9 +3587,10 @@ impl<S: Store> Workspace<S> {
     /// The network as the canvas draws it (10 §7.3).
     pub fn network_view(&mut self, net: &str) -> Result<NetworkView> {
         let n = self.network(net)?;
-        let doc = format!("net/{net}");
+        let net_id = n.to_text();
+        let doc = format!("net/{net_id}");
         self.ensure_doc(&doc)?;
-        let prefix = format!("{net}/");
+        let prefix = format!("{net_id}/");
         let mut ids = BTreeSet::new();
         for shard in self.index_shards() {
             if let LoroValue::Map(m) = shard.get_map("placement").get_value() {
@@ -3575,7 +3747,7 @@ impl<S: Store> Workspace<S> {
             read(&self.docs[&root], "settings", "background").and_then(|v| background_of(&v))
         };
         Ok(NetworkView {
-            net: net.to_owned(),
+            net: net_id,
             name: self.name(n),
             path,
             nodes,
@@ -3596,8 +3768,9 @@ impl<S: Store> Workspace<S> {
     pub fn external_wires(&mut self, net: &str, id: &str) -> Result<Vec<ExternalWire>> {
         let view = self.network_view(net)?;
         let node = self.live(id)?;
+        let node_id = node.to_text();
         let placed: HashSet<&str> = view.nodes.iter().map(|v| v.id.as_str()).collect();
-        if !placed.contains(id) {
+        if !placed.contains(node_id.as_str()) {
             return Err(invalid(format!("{id} is not placed in {net}")));
         }
         let mut out = Vec::new();

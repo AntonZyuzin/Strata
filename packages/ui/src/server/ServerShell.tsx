@@ -121,6 +121,7 @@ export function ServerShell(props: {
   /** The undo of the board open on its own. */
   const [boardUndo, setBoardUndo] = useState<BoardUndo | null>(null);
   const [over, setOver] = useState<Over | null>(null);
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const [shared, setShared] = useState<Shared | null>(null);
   /** «Скопировать на компьютер» (06 §21.2), and the board it has just copied. */
   const [copying, setCopying] = useState<BoardToCopy | null>(null);
@@ -214,6 +215,7 @@ export function ServerShell(props: {
   const toHome = async () => {
     await picture.current;
     await home.close();
+    setBoardUndo(null);
     setScreen({ t: 'home' });
     setLists((n) => n + 1);
     showPlace({ t: 'home' });
@@ -221,13 +223,20 @@ export function ServerShell(props: {
 
   const openSpace = async (id: string) => {
     await away();
-    showSpace(await home.open(id));
+    setBoardUndo(null);
+    try {
+      showSpace(await home.open(id));
+    } catch (e) {
+      await toHome();
+      throw e;
+    }
   };
 
   const openBoard = async (space: string, board: string, name: string, thread?: string) => {
     if (screen.t !== 'board' || screen.space !== space || screen.board !== board) {
       await away();
       await home.close();
+      setBoardUndo(null);
       addTab(boardTab(space, board, name));
     }
     setScreen({ t: 'board', space, board, thread: thread ? { id: thread } : undefined });
@@ -296,10 +305,11 @@ export function ServerShell(props: {
       const gone = tabs[at];
       const rest = tabs.filter((x) => x.id !== id);
       setTabs(rest);
-      if (gone && !gone.board && id !== active) await home.release(id);
+      const release = gone && !rest.some((x) => x.space === gone.space);
+      if (release && id !== active) await home.release(gone.space);
       if (id !== active) return;
       await away();
-      if (gone && !gone.board) await home.release(id);
+      if (release) await home.release(gone.space);
       const next = rest[Math.min(at, rest.length - 1)];
       if (next) await select(next);
       else await toHome();
@@ -335,14 +345,19 @@ export function ServerShell(props: {
           if (home.line.state !== 'online') throw new ServerError('offline', 'no line');
           // A server of before boards were copied knows of no such thing (05 §17).
           if (boardMax === undefined) throw new ServerError('older', 'no boards');
+          const had = home.line.isOpen(space);
           await home.line.open(space);
-          const [facts, comments, here] = await Promise.all([
-            home.at(space).core.boardFacts(board),
-            countComments(home.line, space, board),
-            deviceHome?.home(),
-          ]);
-          const workspaces = here?.workspaces.filter((w) => !w.missing) ?? null;
-          setCopying({ space, board, facts, comments, workspaces });
+          try {
+            const [facts, comments, here] = await Promise.all([
+              home.at(space).core.boardFacts(board),
+              countComments(home.line, space, board),
+              deviceHome?.home(),
+            ]);
+            const workspaces = here?.workspaces.filter((w) => !w.missing) ?? null;
+            setCopying({ space, board, facts, comments, workspaces });
+          } finally {
+            if (!had) home.line.leave(space);
+          }
         }),
       share: (space, board) =>
         void home
@@ -459,7 +474,11 @@ export function ServerShell(props: {
             screen.t === 'space'
               ? (undo ?? undefined)
               : screen.t === 'board' && boardUndo
-                ? { canUndo: true, canRedo: true, step: t(locale, 'proto.undo') }
+                ? {
+                    canUndo: boardUndo.canUndo,
+                    canRedo: boardUndo.canRedo,
+                    step: t(locale, 'proto.undo'),
+                  }
                 : undefined
           }
           onUndo={() => (screen.t === 'board' ? boardUndo?.undo() : bridge.current?.undo())}
@@ -485,6 +504,7 @@ export function ServerShell(props: {
               <NoticesButton
                 locale={locale}
                 home={home}
+                onOpenChange={setNoticesOpen}
                 onOpen={(n) => {
                   setOver(null);
                   void act(() => openBoard(n.space, n.board, n.name, n.thread));
@@ -539,15 +559,16 @@ export function ServerShell(props: {
               home={home}
               opened={screen.opened}
               prefs={prefs}
-              covered={over !== null || shared !== null || copying !== null || menu !== null}
+              covered={
+                over !== null || shared !== null || copying !== null || menu !== null || noticesOpen
+              }
               app={{
                 save,
-                open: () => importInput.current?.click(),
-                create: () => create?.(),
+                open: me.mayCreate ? () => importInput.current?.click() : undefined,
+                create,
                 home: goHome,
                 settings: () => setOver('settings'),
                 welcome: () => setOver('welcome'),
-                vault: () => setError(t(locale, 'server.error.unsupported')),
               }}
               bridge={bridge}
               onUndoState={setUndo}

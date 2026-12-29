@@ -62,7 +62,8 @@ describe('a list (05 §4.2, 10 §2.4)', () => {
     expect(outline(c.items())).toEqual(['[ ] Хлеб', '[ ] молоко']);
     expect(caret).toEqual({ id: ids(c)[1], at: 0 });
     // At the end: an empty item below.
-    c.split(caret.id, 'молоко'.length);
+    expect(caret).not.toBeNull();
+    if (caret) c.split(caret.id, 'молоко'.length);
     expect(outline(c.items())).toEqual(['[ ] Хлеб', '[ ] молоко', '[ ] ']);
   });
 
@@ -72,7 +73,7 @@ describe('a list (05 §4.2, 10 §2.4)', () => {
     c.indent(b);
     const caret = c.split(a, 1);
     expect(outline(c.items())).toEqual(['[ ] A', '  [ ] ', '  [ ] B']);
-    expect(ids(c)[1]).toBe(caret.id);
+    expect(ids(c)[1]).toBe(caret?.id);
   });
 
   it('steps an empty nested item out on Enter instead of adding one', () => {
@@ -155,5 +156,19 @@ describe('a list (05 §4.2, 10 §2.4)', () => {
     const again = new Checklist(new LoroDoc());
     again.doc.import(c.doc.export({ mode: 'snapshot' }));
     expect(outline(again.items())).toEqual(['[ ] Один', '  [ ] Два']);
+  });
+
+  it('ignores operations on concurrently deleted items without throwing', () => {
+    const c = list('Один', 'Два');
+    const [, gone] = ids(c) as [TreeID, TreeID];
+    c.remove(gone);
+    expect(() => c.setText(gone, 'Новое')).not.toThrow();
+    expect(() => c.setDone(gone, true)).not.toThrow();
+    expect(c.split(gone, 0)).toBeNull();
+    expect(c.join(gone)).toBeNull();
+    expect(() => c.remove(gone)).not.toThrow();
+    expect(c.indent(gone)).toBe(false);
+    expect(c.outdent(gone)).toBe(false);
+    expect(c.shift(gone, -1)).toBe(false);
   });
 });

@@ -223,4 +223,38 @@ describe('the servers of a device (11 §7.5)', () => {
       code: 'others-boards',
     });
   });
+
+  it('closes the desktop wire on remote close and translates errors regardless of JSON key order', async () => {
+    const send = {
+      fire: null as
+        | ((e: { type: 'open' | 'close' } | { type: 'message'; text: string }) => void)
+        | null,
+    };
+    const { desk, calls } = shell({
+      connect: async (_origin, _account, on) => {
+        send.fire = on;
+        return 7;
+      },
+    });
+    let closed = 0;
+    desk.carrier('http://nas', 'A1').connect({ ...quiet, close: () => closed++ });
+    await settled();
+    send.fire?.({ type: 'close' });
+    await settled();
+    expect(closed).toBe(1);
+    expect(calls).toEqual([{ call: 'close', line: 7 }]);
+
+    // serde_json serializes keys alphabetically, putting `"type":"error"` last.
+    const api = new ServerApi(desk.carrier('http://nas', 'A1'));
+    const line = {
+      subscribe: () => () => undefined,
+      call: () =>
+        Promise.resolve('{"code":"closed","invalid":true,"message":"raw","type":"error"}'),
+    } as unknown as Connection;
+    const home = serverHome(api, line, null, (code) => `<${code}>`);
+    await expect(home.at('S').core.node('01J')).rejects.toMatchObject({
+      code: 'closed',
+      message: '<closed>',
+    });
+  });
 });

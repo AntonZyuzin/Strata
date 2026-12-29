@@ -54,6 +54,7 @@ const clearingScreen: Parameters<typeof keepsFocusFromCanvas>[0] = {
   colorPick: null,
   bgPick: null,
   help: false,
+  journal: false,
   search: null,
   removal: null,
   emptying: null,
@@ -156,5 +157,9 @@ describe('keepsFocusFromCanvas', () => {
 
   it('is true while the trash is being emptied', () => {
     expect(keepsFocusFromCanvas({ ...clearingScreen, emptying: {} })).toBe(true);
+  });
+
+  it('is true while HistoryWindow (journal) is open', () => {
+    expect(keepsFocusFromCanvas({ ...clearingScreen, journal: true })).toBe(true);
   });
 });

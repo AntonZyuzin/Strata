@@ -27,6 +27,6 @@ export function importMarkdown(bytes: Uint8Array): { text: string; meta: SourceM
 }
 
 export function exportMarkdown(text: string, meta: SourceMeta): Uint8Array {
-  const body = meta.eol === 'crlf' ? text.replace(/\n/g, '\r\n') : text;
+  const body = meta.eol === 'crlf' ? text.replace(/\r?\n/g, '\r\n') : text;
   return new TextEncoder().encode((meta.bom ? BOM : '') + body);
 }

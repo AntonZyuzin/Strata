@@ -89,8 +89,11 @@ export function ServerHomeScreen(props: {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
+  const readSeq = useRef(0);
   const read = useCallback(async () => {
+    const seq = ++readSeq.current;
     const [s, b] = await Promise.all([api.spaces(), api.boards()]);
+    if (seq !== readSeq.current) return;
     setSpaces(s);
     setBoards(b);
   }, [api]);
@@ -112,9 +115,8 @@ export function ServerHomeScreen(props: {
     void Promise.all(
       ids.split(' ').map(async (id) => {
         const png = id ? await home.preview(id).catch(() => null) : null;
-        if (png) {
-          urls.set(id, URL.createObjectURL(new Blob([new Uint8Array(png)], { type: 'image/png' })));
-        }
+        if (!live || !png) return;
+        urls.set(id, URL.createObjectURL(new Blob([new Uint8Array(png)], { type: 'image/png' })));
       }),
     ).then(() => live && setPictures(urls));
     return () => {
@@ -210,11 +212,16 @@ export function ServerHomeScreen(props: {
    */
   const trash = (b: BoardRow, back = false) =>
     run(async () => {
+      const had = home.line.isOpen(b.space);
       await home.line.open(b.space);
-      await home.at(b.space).core.apply([{ op: back ? 'restore' : 'trash', ids: [b.id] }], {
-        key: back ? 'ws.change.restore' : 'proto.change.delete',
-        params: back ? { name: b.name } : { n: 1 },
-      });
+      try {
+        await home.at(b.space).core.apply([{ op: back ? 'restore' : 'trash', ids: [b.id] }], {
+          key: back ? 'ws.change.restore' : 'proto.change.delete',
+          params: back ? { name: b.name } : { n: 1 },
+        });
+      } finally {
+        if (!had) home.line.leave(b.space);
+      }
       if (back) settle();
       else setTrashed(b);
     });
@@ -517,11 +524,16 @@ export function ServerHomeScreen(props: {
           onCommit={(name) =>
             void run(async () => {
               const { space, id } = dialog.board;
+              const had = home.line.isOpen(space);
               await home.line.open(space);
-              await home.at(space).core.apply([{ op: 'rename', id, name }], {
-                key: 'proto.change.rename',
-                params: { name },
-              });
+              try {
+                await home.at(space).core.apply([{ op: 'rename', id, name }], {
+                  key: 'proto.change.rename',
+                  params: { name },
+                });
+              } finally {
+                if (!had) home.line.leave(space);
+              }
             })
           }
         />

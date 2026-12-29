@@ -4169,3 +4169,214 @@ fn the_trash_emptied_by_hand_lets_everything_in_it_go() {
     assert!(again.purge_trash(true).expect("dry").is_empty());
     assert_eq!(again.tree().len(), 3);
 }
+
+#[test]
+fn amend_and_multi_write_steps_undo_cleanly_without_phantom_skips() {
+    // C1: duplicate writes to the same key in an amended step (or single step)
+    // must coalesce so undo reverts cleanly to the pre-step value.
+    let mut w = ws();
+    let root = w.root();
+    let a = create(&mut w, &root, NodeKind::Note, "Без имени");
+    w.amend(
+        &[Op::Rename {
+            id: a.clone(),
+            name: "Имя".to_owned(),
+        }],
+        Label::new("t.named"),
+    )
+    .expect("amend rename");
+    let report = w.undo().expect("undo").expect("report");
+    assert!(
+        report.skipped.is_empty(),
+        "no phantom skipped keys: {:?}",
+        report.skipped
+    );
+    assert!(
+        w.raw(&a, "name", &a).is_none(),
+        "no orphaned name key left in shard"
+    );
+
+    // Move + amended move (e.g. post-shake drop) restores the original position.
+    let b = create(&mut w, &root, NodeKind::Note, "B");
+    w.apply(
+        &[Op::Move {
+            net: root.clone(),
+            id: b.clone(),
+            x: 50.0,
+            y: 50.0,
+        }],
+        Label::new("t.move"),
+    )
+    .expect("first move");
+    w.amend(
+        &[Op::Move {
+            net: root.clone(),
+            id: b.clone(),
+            x: 100.0,
+            y: 100.0,
+        }],
+        Label::new("t.move"),
+    )
+    .expect("second move");
+    let report = w.undo().expect("undo move").expect("report");
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    let view = w.network_view(&root).expect("view");
+    let node = view.nodes.iter().find(|n| n.id == b).expect("node b");
+    assert_eq!((node.x, node.y), (10.0, 20.0));
+
+    // Unpinned dot swept in the same step must not be resurrected by undo.
+    let dot_id = NodeId::new().to_text();
+    w.apply(
+        &[Op::PutDot {
+            net: root.clone(),
+            id: dot_id.clone(),
+            x: 12.0,
+            y: 34.0,
+            pinned: false,
+        }],
+        Label::new("t.dot"),
+    )
+    .expect("unpinned dot");
+    let _ = w.undo().expect("undo dot");
+    let view = w.network_view(&root).expect("view after dot undo");
+    assert!(
+        view.dots.iter().all(|d| d.id != dot_id),
+        "swept unpinned dot must stay absent after undo"
+    );
+}
+
+#[test]
+fn open_rejects_invalid_shard_counts_in_sys_doc() {
+    // C2: corrupt or malicious `sys.k` values must fail with Invalid, never panic or OOM.
+    for bad_k in [0i64, -1, i64::MIN, 100_000] {
+        let w = ws();
+        let mut store = w.into_store();
+        let stored = store.load("sys").expect("load").expect("sys doc");
+        let sys = loro::LoroDoc::new();
+        if let Some(snap) = &stored.snapshot {
+            sys.import(snap).expect("import snap");
+        }
+        for u in &stored.updates {
+            sys.import(u).expect("import update");
+        }
+        sys.get_map("sys").insert("k", bad_k).expect("overwrite k");
+        sys.commit();
+        let update = sys.export(loro::ExportMode::Snapshot).expect("export");
+        store.drop_docs(&["sys".to_owned()]).expect("drop");
+        store.append("sys", &update, 1).expect("append");
+        let opened = Workspace::open(store);
+        assert!(
+            matches!(opened, Err(crate::CoreError::Invalid(_))),
+            "expected Invalid for sys.k = {bad_k}"
+        );
+    }
+}
+
+#[test]
+fn multi_op_apply_enforces_cycle_kind_and_canonical_id_invariants() {
+    // C10, C11, C18: multi-op cycles, SetKind transitions, and lowercase NodeId inputs.
+    let mut w = ws();
+    let root = w.root();
+    let a = NodeId::new().to_text();
+    let b = NodeId::new().to_text();
+    let proj = NodeId::new().to_text();
+    let child = NodeId::new().to_text();
+    w.apply(
+        &[
+            Op::CreateNode {
+                id: Some(a.clone()),
+                kind: NodeKind::Network,
+                name: "A".to_owned(),
+                net: root.to_ascii_lowercase(),
+                x: 0.0,
+                y: 0.0,
+            },
+            Op::CreateNode {
+                id: Some(b.clone()),
+                kind: NodeKind::Network,
+                name: "B".to_owned(),
+                net: root.clone(),
+                x: 10.0,
+                y: 0.0,
+            },
+            Op::CreateNode {
+                id: Some(proj.clone()),
+                kind: NodeKind::Project,
+                name: "P".to_owned(),
+                net: root.clone(),
+                x: 20.0,
+                y: 0.0,
+            },
+        ],
+        Label::new("t.setup"),
+    )
+    .expect("setup");
+
+    // C11: lowercase net id still lands canonically in root's view.
+    let view = w.network_view(&root.to_ascii_lowercase()).expect("view");
+    assert_eq!(view.net, root);
+    assert!(view.nodes.iter().any(|n| n.id == a));
+
+    // C10: Place(B -> A) + Place(A -> B) in one step must reject the cycle.
+    let cycle = w.apply(
+        &[
+            Op::Place {
+                id: b.clone(),
+                net: a.clone(),
+                x: 0.0,
+                y: 0.0,
+            },
+            Op::Place {
+                id: a.clone(),
+                net: b.clone(),
+                x: 0.0,
+                y: 0.0,
+            },
+        ],
+        Label::new("t.cycle"),
+    );
+    assert!(cycle.is_err(), "two-op mutual placement must fail");
+
+    // C10: CreateNode inside proj + SetKind(proj, Task) in one step must reject.
+    let child_in_task = w.apply(
+        &[
+            Op::CreateNode {
+                id: Some(child.clone()),
+                kind: NodeKind::Note,
+                name: "C".to_owned(),
+                net: proj.clone(),
+                x: 0.0,
+                y: 0.0,
+            },
+            Op::SetKind {
+                id: proj.clone(),
+                kind: NodeKind::Task,
+            },
+        ],
+        Label::new("t.kind"),
+    );
+    assert!(
+        child_in_task.is_err(),
+        "project with newly created child cannot become task"
+    );
+
+    // C10: SetKind(proj, Network) + SetAttr(proj, status) in one step must reject.
+    let folder_status = w.apply(
+        &[
+            Op::SetKind {
+                id: proj.clone(),
+                kind: NodeKind::Network,
+            },
+            Op::SetAttr {
+                id: proj.clone(),
+                key: "status".to_owned(),
+                value: Some(crate::value::Val::str("in_progress")),
+            },
+        ],
+        Label::new("t.folder_status"),
+    );
+    assert!(
+        folder_status.is_err(),
+        "network converted from project must not accept task status"
+    );
+}

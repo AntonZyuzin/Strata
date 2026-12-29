@@ -715,6 +715,7 @@ export class Editor {
   private arrangeOnArrival: { ticket: number; ids: string[] } | null = null;
   private lastClick = NO_CLICK;
   private gestureZoom: number | null = null;
+  private activePointer: number | null = null;
   private nodeIndex = new RBush<NodeBox>();
   private wireIndex = new RBush<WireBox>();
   private indexDirty = true;
@@ -769,6 +770,14 @@ export class Editor {
         if (this.current && !graph.nodes.has(this.current)) this.current = null;
         if (this.selection.size < before) this.settleCurrent();
         if (this.selectedDot && !graph.dots.has(this.selectedDot)) this.selectedDot = null;
+        if (this.selectedWire && !graph.hasEdge(this.selectedWire[0], this.selectedWire[1])) {
+          this.selectedWire = null;
+        }
+        if (this.mode.t === 'name' && !graph.nodes.has(this.mode.id)) {
+          this.mode = { t: 'idle' };
+          this.events.nameInput(null);
+        }
+        this.arrangeOnArrival = null;
         this.events.change();
       }),
     );
@@ -776,6 +785,8 @@ export class Editor {
   }
 
   destroy(): void {
+    this.arrangeOnArrival = null;
+    this.activePointer = null;
     for (const f of this.detach) f();
     this.minimap.destroy();
     // A card's timers would fire on a canvas that is gone.
@@ -1315,6 +1326,7 @@ export class Editor {
   nameToMenu(text: string): void {
     const m = this.mode;
     if (m.t !== 'name' || !m.created) return;
+    this.mode = { t: 'idle' };
     const node = this.graph.nodes.get(m.id);
     const sources = this.graph.inputs(m.id);
     this.events.nameInput(null);
@@ -1353,6 +1365,13 @@ export class Editor {
       if (e.button === 1) e.preventDefault();
     });
     on(el, 'pointercancel', () => this.cancelGesture());
+    on(el, 'lostpointercapture', (e) => {
+      if (this.activePointer !== e.pointerId) return;
+      this.activePointer = null;
+      if (this.mode.t !== 'idle' && !(this.mode.t === 'wire' && this.mode.twoClick)) {
+        this.cancelGesture();
+      }
+    });
     on(el, 'pointerleave', () => {
       this.endHoverCard();
       this.pointer.inside = false;
@@ -1422,6 +1441,11 @@ export class Editor {
     );
     on(window, 'keyup', (e) => {
       this.held.delete(e.code);
+      if (e.code === 'MetaLeft' || e.code === 'MetaRight') {
+        // macOS drops keyup for keys pressed with Command.
+        this.held.clear();
+        this.strokeCursor();
+      }
       // `Shift` let go: dragged bubbles go free at once (06 §3).
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.shiftChanged(e.shiftKey);
       if (e.code === 'Digit8') this.view.invalidate();
@@ -1429,7 +1453,11 @@ export class Editor {
     });
     on(window, 'blur', () => {
       this.held.clear();
+      this.gestureZoom = null;
       this.strokeCursor();
+      if (this.mode.t !== 'idle' && this.mode.t !== 'menu' && this.mode.t !== 'name') {
+        this.cancelGesture();
+      }
     });
   }
 
@@ -1447,11 +1475,19 @@ export class Editor {
       this.finishWire(sx, sy);
       return;
     }
-    if (m.t === 'menu' || m.t === 'name') return;
-    this.view.canvas.setPointerCapture(e.pointerId);
+    if (m.t !== 'idle') return;
+    const capture = () => {
+      this.activePointer = e.pointerId;
+      try {
+        this.view.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointer id.
+      }
+    };
     this.endHoverCard();
     if (e.button === 1 || (e.button === 0 && this.held.has('Space'))) {
       e.preventDefault(); // no autoscroll on Windows
+      capture();
       const hit = e.button === 1 ? this.hitTest(sx, sy) : null;
       const m: Extract<Mode, { t: 'pan' }> = { t: 'pan', lastX: sx, lastY: sy };
       if (hit?.t === 'node') {
@@ -1470,6 +1506,7 @@ export class Editor {
     if ((e.button === 0 && this.held.has('KeyY')) || (e.button === 2 && cutMod(e))) {
       e.preventDefault();
       if (this.graph.refuses()) return;
+      capture();
       this.mode = { t: 'cut', stroke: [{ x: sx, y: sy }], crossed: new Map() };
       this.events.hint('proto.hint.cut');
       this.view.invalidate();
@@ -1479,6 +1516,7 @@ export class Editor {
     if (e.button === 0 && this.held.has('KeyJ')) {
       e.preventDefault();
       if (this.graph.refuses()) return;
+      capture();
       const m: Extract<Mode, { t: 'chain' }> = { t: 'chain', stroke: [], crossed: [] };
       this.mode = m;
       this.chainTo(m, sx, sy);
@@ -1497,6 +1535,7 @@ export class Editor {
       open({ id: mark.id, sx, sy });
       return;
     }
+    capture();
     this.mode = {
       t: 'press',
       hit: this.hitTest(sx, sy),
@@ -1511,23 +1550,35 @@ export class Editor {
   }
 
   private onMove(e: PointerEvent) {
+    const m = this.mode;
+    if (
+      this.activePointer !== null &&
+      e.pointerId !== this.activePointer &&
+      m.t !== 'idle' &&
+      m.t !== 'menu' &&
+      m.t !== 'name' &&
+      !(m.t === 'wire' && m.twoClick)
+    ) {
+      return;
+    }
     const { sx, sy } = this.local(e);
     this.pointer = { sx, sy, inside: true };
-    const m = this.mode;
     switch (m.t) {
       case 'idle': {
+        let dirty = false;
         const mark = this.view.markAt(sx, sy);
         if (mark?.id !== this.markHover?.id || mark?.mark !== this.markHover?.mark) {
           this.markHover = mark;
-          this.view.invalidate();
+          dirty = true;
         }
         const hit = this.hitTest(sx, sy);
         if (!sameHit(hit, this.hover)) {
           this.hover = hit;
           this.events.hint(hintOf(hit, this.graph, this.events.ghostFile !== undefined));
           this.hoverChanged(hit);
+          dirty = true;
         }
-        this.view.invalidate();
+        if (dirty) this.view.invalidate();
         return;
       }
       case 'pan':
@@ -1586,6 +1637,8 @@ export class Editor {
   }
 
   private onUp(e: PointerEvent) {
+    if (this.activePointer !== null && e.pointerId !== this.activePointer) return;
+    this.activePointer = null;
     const { sx, sy } = this.local(e);
     const m = this.mode;
     switch (m.t) {
@@ -2217,10 +2270,23 @@ export class Editor {
       this.afterGesture();
       return;
     }
+    if (m.how === 'appear') {
+      // An appearance cannot land on the same canvas or a disallowed target (05 §5).
+      if (m.committed) this.graph.revertLast();
+      this.view.settle(m.origin.keys());
+      this.afterGesture();
+      return;
+    }
     const single = m.ids.length === 1 ? m.ids[0] : undefined;
     const c = m.candidate;
     const positions = m.ids.map((id) => ({ id, p: this.view.nodeAt(id) }));
-    if (single !== undefined && c && this.candidateReady(m, performance.now())) {
+    if (
+      single !== undefined &&
+      c &&
+      this.candidateReady(m, performance.now()) &&
+      canInsert(this.graph, single) &&
+      this.graph.hasEdge(c.from, c.to)
+    ) {
       const node = this.graph.nodes.get(single);
       const a = this.view.nodeAt(c.from);
       const b = this.view.nodeAt(c.to);
@@ -2233,12 +2299,12 @@ export class Editor {
         const to = this.graph.nodes.get(c.to)?.name ?? '';
         const label = { key: 'proto.change.insert', params: { name: node.name, from, to } };
         const step = (tx: Tx) => {
+          if (!insertIntoWire(this.graph, tx, single, c.from, c.to, c.piece)) return;
           tx.move(single, c.x, c.y);
           for (const id of c.shifted) {
             const n = this.graph.nodes.get(id);
             if (n) tx.move(id, n.x + ux, n.y + uy);
           }
-          insertIntoWire(this.graph, tx, single, c.from, c.to, c.piece);
         };
         if (m.committed) this.graph.amend(step, label);
         else this.commitPlaces(m.ids, label, step);
@@ -2703,13 +2769,21 @@ export class Editor {
   private onKey(e: KeyboardEvent) {
     if (e.isComposing || this.overlayOpen) return;
     const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (
+      t &&
+      (t.tagName === 'INPUT' ||
+        t.tagName === 'TEXTAREA' ||
+        t.tagName === 'SELECT' ||
+        t.isContentEditable)
+    ) {
+      return;
+    }
     // A button's `Enter`, a list's arrows, `Tab` on through the Chrome: the
     // focused control's own, not the canvas's too (06 §1.1).
     const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
     if (takenByFocus(t, e.key, this.view.canvas, e.code, plain)) return;
     const mod = e.metaKey || e.ctrlKey;
-    if (!e.repeat) this.held.add(e.code);
+    if (!e.repeat && !e.metaKey) this.held.add(e.code);
     switch (e.code) {
       case 'Tab': {
         e.preventDefault();
@@ -3040,6 +3114,8 @@ export class Editor {
   private cancelGesture() {
     const m = this.mode;
     this.mode = { t: 'idle' };
+    this.activePointer = null;
+    this.arrangeOnArrival = null;
     this.noteAt(null);
     if (m.t === 'drag') {
       // Esc during a drag: positions back, steps of this gesture reverted (06 §1.2).

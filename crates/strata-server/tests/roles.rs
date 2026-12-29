@@ -629,3 +629,58 @@ async fn one_guest_does_not_take_all_the_room() {
         .expect("in");
     kept.pop();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disabled_owners_board_link_closes_for_visited_accounts_too() {
+    // N2: disabling a board owner revokes `Via::Link` access for signed-in
+    // accounts who previously opened the link, and restores it on re-enable.
+    let (s, admin, ann, token) = a_linked_board().await;
+    let bob = s.register("bob").await;
+    let opened = bob.done(&s, "POST", &format!("/links/{token}"), None).await;
+    let space = opened["space"].as_str().expect("space").to_owned();
+    let board = opened["id"].as_str().expect("board").to_owned();
+
+    assert_eq!(
+        bob.get(&s, "/boards").await["boards"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    let mut w = Window::connect(&s, Some(&bob.token), None)
+        .await
+        .expect("in");
+    assert!(w.open(&space).await["boards"][&board].is_string());
+
+    let account = format!("/admin/accounts/{}", ann.id);
+    admin
+        .done(&s, "PATCH", &account, Some(json!({ "disabled": true })))
+        .await;
+    assert_eq!(w.event("access").await["boards"], json!({}));
+    assert_eq!(bob.get(&s, "/boards").await["boards"], json!([]));
+
+    admin
+        .done(&s, "PATCH", &account, Some(json!({ "disabled": false })))
+        .await;
+    assert_eq!(
+        bob.get(&s, "/boards").await["boards"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_view_requests_are_rejected_without_failing_valid_views() {
+    // N5: malformed / nonexistent `View` targets return error without breaking
+    // subsequent valid views or polluting cache with invalid keys.
+    let c = Scene::new().await;
+    c.give(Some("viewer"), None).await;
+    let mut w = c.window().await.expect("viewer window");
+    for i in 0..8 {
+        let bogus = format!("not-a-node-id-{i}-{}", "x".repeat(4096));
+        let ans = w.call(json!({ "call": "view", "net": bogus })).await;
+        assert_eq!(ans["type"], "error");
+    }
+    let ok = w.call(json!({ "call": "view", "net": c.root })).await;
+    assert_eq!(ok["type"], "view");
+}

@@ -128,36 +128,49 @@ export function ImportReportWindow(props: {
     items: MenuEntry[];
     name: string;
   } | null>(null);
+  const inFlight = useRef(new Set<number>());
   const act = (index: number, item: ImportItem, at: DOMRect) => {
-    if (!actions) return;
+    if (!actions || inFlight.current.has(index)) return;
     const failed = (e: unknown) => props.onFailed?.(e);
     // A line is ticked once its fix is in; a refusal leaves it as it was.
     // The line fixed last is where focus moves on from (Д2).
-    const fix = (p: Promise<void>) =>
-      void p.then(() => {
-        lastFixed.current = index;
-        props.onDone?.(index);
-      }, failed);
+    const fix = (p: Promise<void>) => {
+      inFlight.current.add(index);
+      void p
+        .then(() => {
+          lastFixed.current = index;
+          props.onDone?.(index);
+        }, failed)
+        .finally(() => {
+          inFlight.current.delete(index);
+        });
+    };
     const kind = actOf(item);
     if (kind === 'create') fix(actions.create(item));
     if (kind === 'pick') fix(actions.pick(item));
     if (kind === 'bind') fix(actions.bind(item));
     if (kind === 'choose') {
-      void actions.targets(item).then(
-        (t) =>
-          setMenu({
-            index,
-            x: at.left,
-            y: at.bottom,
-            name: item.link ?? '',
-            items: t.targets.map((target) => ({
-              label: target.path,
-              checked: target.id === t.chosen,
-              onSelect: () => fix(actions.choose(item, target.id)),
-            })),
-          }),
-        failed,
-      );
+      inFlight.current.add(index);
+      void actions
+        .targets(item)
+        .then(
+          (t) =>
+            setMenu({
+              index,
+              x: at.left,
+              y: at.bottom,
+              name: item.link ?? '',
+              items: t.targets.map((target) => ({
+                label: target.path,
+                checked: target.id === t.chosen,
+                onSelect: () => fix(actions.choose(item, target.id)),
+              })),
+            }),
+          failed,
+        )
+        .finally(() => {
+          inFlight.current.delete(index);
+        });
     }
   };
   // A fixed line leaves focus on the next unfixed actionable line after it,

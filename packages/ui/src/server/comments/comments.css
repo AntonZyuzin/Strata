@@ -614,7 +614,7 @@
 
 .ntc-list {
   position: absolute;
-  z-index: 30;
+  z-index: 15;
   top: calc(100% + 2 * var(--u));
   right: 0;
   display: flex;
@@ -632,4 +632,10 @@
   margin: 0;
   padding: calc(5 * var(--u)) calc(6 * var(--u));
   font: inherit;
+}
+
+@media (forced-colors: active) {
+  .cmt-chip.is-mine {
+    border: 2px solid Highlight;
+  }
 }

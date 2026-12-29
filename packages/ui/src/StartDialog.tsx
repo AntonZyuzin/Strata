@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef } from 'react';
+import { keepTab } from './focusTrap';
 
 /**
  * A question at the app's start, its keys kept inside: the screen behind,
@@ -22,12 +23,16 @@ export function StartDialog(props: {
   const box = useRef<HTMLElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     confirm.current?.focus();
     const keep = (e: FocusEvent) => {
       if (!box.current?.contains(e.target as Node)) confirm.current?.focus();
     };
     document.addEventListener('focusin', keep);
-    return () => document.removeEventListener('focusin', keep);
+    return () => {
+      document.removeEventListener('focusin', keep);
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <div className="dialog-backdrop">
@@ -35,10 +40,13 @@ export function StartDialog(props: {
         ref={box}
         className="window dialog update-dialog"
         role="alertdialog"
+        aria-modal="true"
         aria-labelledby={`${props.id}-title`}
         aria-describedby={`${props.id}-body`}
+        tabIndex={-1}
         onKeyDown={(e) => {
           e.stopPropagation();
+          keepTab(e, box.current);
           if (e.key === 'Escape' && !props.busy) props.onCancel();
         }}
       >

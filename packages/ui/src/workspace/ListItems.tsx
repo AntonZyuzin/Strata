@@ -145,10 +145,12 @@ export function ListItems(props: {
       return true;
     }
     const k = e.key.toLowerCase();
-    if (!mod(e) || (k !== 'z' && k !== 'y')) return false;
+    const isZ = e.code === 'KeyZ' || k === 'z';
+    const isY = e.code === 'KeyY' || k === 'y';
+    if (fixed || !mod(e) || (!isZ && !isY)) return false;
     // The list's own undo, not the field's: the document is the truth.
     e.preventDefault();
-    if (k === 'y' || e.shiftKey) undo.current?.redo();
+    if (isY || e.shiftKey) undo.current?.redo();
     else undo.current?.undo();
     return true;
   };

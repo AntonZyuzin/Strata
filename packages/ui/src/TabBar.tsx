@@ -2,6 +2,7 @@ import { type GlyphName, glyphUrl } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useRef } from 'react';
 import { Icon, type IconName } from './icons/Icon';
+import { displayKey } from './workspace/help';
 
 /**
  * The app's bar, a retro browser's (✅ Q-16-12): the logo goes home, two
@@ -136,13 +137,13 @@ export function TabBar(props: {
         <span className="tabbar-gap" aria-hidden="true" />
         <IconButton
           icon="back"
-          label={t(locale, 'nav.back')}
+          label={displayKey(t(locale, 'nav.back'))}
           disabled={!props.undo?.canBack}
           onClick={props.onBack}
         />
         <IconButton
           icon="forward"
-          label={t(locale, 'nav.forward')}
+          label={displayKey(t(locale, 'nav.forward'))}
           disabled={!props.undo?.canForward}
           onClick={props.onForward}
         />

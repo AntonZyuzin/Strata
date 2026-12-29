@@ -98,8 +98,11 @@ pub fn back_up(store: &Path) -> Result<i64, StoreError> {
     if let Some(b) = &plan.added {
         let part = dir.join(format!("{}.sqlite{PART}", b.id));
         let db = rusqlite::Connection::open(store).map_err(io)?;
-        db.execute("VACUUM INTO ?1", [part.to_string_lossy().as_ref()])
-            .map_err(io)?;
+        let _ = db.busy_timeout(std::time::Duration::from_secs(5));
+        if let Err(e) = db.execute("VACUUM INTO ?1", [part.to_string_lossy().as_ref()]) {
+            let _ = std::fs::remove_file(&part);
+            return Err(io(e));
+        }
         drop(db);
         std::fs::rename(&part, file(folder, &b.id)).map_err(io)?;
     }
@@ -115,6 +118,13 @@ pub fn day_now() -> i64 {
 /// Now, unix ms.
 pub fn unix_now() -> i64 {
     unix_ms()
+}
+
+/// Sidecar marker written if a damaged database refuses the `meta` update.
+const DAMAGED_MARKER: &str = ".damaged";
+
+pub(crate) fn damaged_marker(folder: &Path) -> PathBuf {
+    folder.join(DAMAGED_MARKER)
 }
 
 /// The week between two `integrity_check`s of a store (NFR-76).
@@ -152,15 +162,24 @@ pub fn check_weekly(store: &Path, now: i64) {
         Err(_) => return,
     };
     let (key, value) = if problems.is_empty() {
+        if let Some(folder) = store.parent() {
+            let _ = std::fs::remove_file(damaged_marker(folder));
+        }
         ("checked", now.to_string())
     } else {
         ("damaged", problems.join("; "))
     };
-    let _ = db.execute(
+    let wrote = db.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         [key, value.as_str()],
     );
+    if wrote.is_err()
+        && !problems.is_empty()
+        && let Some(folder) = store.parent()
+    {
+        let _ = std::fs::write(damaged_marker(folder), &value);
+    }
 }
 
 /// The file of copy `id` in `backups/`.
@@ -251,28 +270,42 @@ pub fn restore_from(folder: &Path, from: &Path) -> Result<(), StoreError> {
     let store = folder.join("store.sqlite");
     let next = folder.join(format!("store.sqlite{PART}"));
     vacuum_checked(from, &next)?;
-    let mut gone = Vec::new();
-    if store.exists() {
-        let plan = backups::add(&list(folder), BackupKind::Replaced, unix_ms());
-        if let Some(b) = &plan.added {
-            std::fs::copy(&store, file(folder, &b.id)).map_err(io)?;
-            let wal = folder.join("store.sqlite-wal");
-            if wal.exists() {
-                let mut to = file(folder, &b.id).into_os_string();
-                to.push("-wal");
-                std::fs::copy(&wal, PathBuf::from(to)).map_err(io)?;
+    let done = (|| -> Result<Vec<String>, StoreError> {
+        let mut gone = Vec::new();
+        if store.exists() {
+            std::fs::create_dir_all(folder.join("backups")).map_err(io)?;
+            let plan = backups::add(&list(folder), BackupKind::Replaced, unix_ms());
+            if let Some(b) = &plan.added {
+                std::fs::copy(&store, file(folder, &b.id)).map_err(io)?;
+                let wal = folder.join("store.sqlite-wal");
+                if wal.exists() {
+                    let mut to = file(folder, &b.id).into_os_string();
+                    to.push("-wal");
+                    std::fs::copy(&wal, PathBuf::from(to)).map_err(io)?;
+                }
+            }
+            gone = plan.gone;
+        }
+        // Replace the main file before removing WAL/SHM so a failed rename
+        // never strips uncommitted WAL data from the still-live store.
+        std::fs::rename(&next, &store).map_err(io)?;
+        for side in ["store.sqlite-wal", "store.sqlite-shm"] {
+            let path = folder.join(side);
+            if path.exists() {
+                std::fs::remove_file(path).map_err(io)?;
             }
         }
-        gone = plan.gone;
-    }
-    // The old store's journal must not be read into the copy.
-    for side in ["store.sqlite-wal", "store.sqlite-shm"] {
-        let path = folder.join(side);
-        if path.exists() {
-            std::fs::remove_file(path).map_err(io)?;
+        let _ = std::fs::remove_file(damaged_marker(folder));
+        Ok(gone)
+    })();
+    match done {
+        Ok(gone) => {
+            let_go(folder, &gone);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&next);
+            Err(e)
         }
     }
-    std::fs::rename(&next, &store).map_err(io)?;
-    let_go(folder, &gone);
-    Ok(())
 }

@@ -2,9 +2,11 @@ import type { ExternalWire } from '@strata/backend';
 import { glyphUrl } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { keepTab } from '../focusTrap';
 import { Icon } from '../icons/Icon';
 import { pointerMoved } from '../pointer';
 import { Glyph } from '../TabBar';
+import { displayKey } from './help';
 import { pathLabel } from './paths';
 
 /** CSS px between the window and the canvas's edges. */
@@ -63,7 +65,11 @@ export function ExternalList(props: {
   const rows = wires ?? [];
 
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     list.current?.focus();
+    return () => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
 
   // Beside the mark; with no room there, left of the bubble; clamped into
@@ -112,8 +118,18 @@ export function ExternalList(props: {
         ref={box}
         className="tab-menu ext-list"
         role="dialog"
+        aria-modal="true"
         aria-label={label}
+        tabIndex={-1}
         style={{ left: pos.left, top: pos.top }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          keepTab(e, box.current);
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            props.onClose();
+          }
+        }}
       >
         <div className="tab-menu-header" aria-hidden="true">
           {t(locale, 'ext.title')}
@@ -123,14 +139,16 @@ export function ExternalList(props: {
           className="tab-menu-list"
           role="listbox"
           aria-label={label}
-          title={t(locale, 'ext.keys')}
+          title={displayKey(t(locale, 'ext.keys'))}
           tabIndex={0}
           onKeyDown={(e) => {
+            if (e.key === 'Tab') return;
             e.stopPropagation();
             if (e.key === 'Escape') props.onClose();
             else if (e.key === 'Enter' && e.altKey) show(index);
             else if (e.key === 'Enter') go(index);
-            else if (e.key === 'ArrowDown') setIndex((i) => Math.min(rows.length - 1, i + 1));
+            else if (e.key === 'ArrowDown')
+              setIndex((i) => (rows.length > 0 ? Math.min(rows.length - 1, i + 1) : 0));
             else if (e.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
             else return;
             e.preventDefault();
@@ -186,8 +204,12 @@ export function ExternalList(props: {
                     className="ext-show"
                     tabIndex={-1}
                     disabled={!placeable(w)}
-                    aria-label={t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name })}
-                    title={t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name })}
+                    aria-label={displayKey(
+                      t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name }),
+                    )}
+                    title={displayKey(
+                      t(locale, placeable(w) ? 'ext.show' : 'ext.cannot', { name }),
+                    )}
                     onPointerDown={(e) => {
                       // The row's own press goes there; this one shows it here.
                       e.stopPropagation();

@@ -130,9 +130,12 @@ impl Access {
 }
 
 /// The row beside the account's own role and the token it came by.
+/// Link visits are ignored while the board's owner is disabled (05 §16, 11 §5).
 const JOINED: &str = "FROM access a
+    JOIN accounts o ON o.id = a.owner
     LEFT JOIN access_people p ON p.space = a.space AND p.node = a.node AND p.account = ?1
-    LEFT JOIN access_visits v ON v.space = a.space AND v.node = a.node AND v.account = ?1";
+    LEFT JOIN access_visits v ON v.space = a.space AND v.node = a.node AND v.account = ?1
+        AND NOT o.disabled";
 
 fn joined(r: &Row<'_>) -> rusqlite::Result<(Access, Option<Role>, Option<String>)> {
     Ok((access(r)?, role_at(r, 10)?, r.get(11)?))

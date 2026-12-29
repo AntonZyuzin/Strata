@@ -10,6 +10,8 @@ use crate::workspace::{CoreError, Result, Workspace};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use strata_model::WorkspaceId;
 
 /// The copy of the store at `path` into the second place `place`. A place
@@ -85,8 +87,10 @@ pub struct SqliteStore {
     assets: Option<PathBuf>,
     /// The database's file; none in memory.
     path: Option<PathBuf>,
-    /// The day (since 1970, UTC) the daily backup was last seen to (10 §3.5).
-    backed_up: i64,
+    /// The day (since 1970, UTC) the daily backup last succeeded (10 §3.5).
+    backed_up: Arc<AtomicI64>,
+    /// True while the background backup thread is running.
+    backing_up: Arc<AtomicBool>,
     /// The backup under way, if any: the store closes after it, so a folder
     /// let go holds no half written snapshot.
     backup: Option<std::thread::JoinHandle<()>>,
@@ -198,10 +202,18 @@ impl SqliteStore {
     /// before — is refused, [`StoreError::Corrupt`]: a copy is offered.
     pub fn open(path: &Path) -> std::result::Result<Self, StoreError> {
         let lock = match path.parent() {
-            Some(dir) => Some(FolderLock::take(dir)?),
+            Some(dir) => {
+                let lock = FolderLock::take(dir)?;
+                if let Ok(why) = std::fs::read_to_string(folder::damaged_marker(dir)) {
+                    return Err(StoreError::Corrupt(why));
+                }
+                Some(lock)
+            }
             None => None,
         };
         let db = Connection::open(path).map_err(sqlite)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(sqlite)?;
         db.pragma_update(None, "journal_mode", "WAL")
             .map_err(sqlite)?;
         db.pragma_update(None, "synchronous", "FULL")
@@ -230,7 +242,8 @@ impl SqliteStore {
             db,
             assets,
             path: Some(path.to_owned()),
-            backed_up: folder::day_now(),
+            backed_up: Arc::new(AtomicI64::new(folder::day_now())),
+            backing_up: Arc::new(AtomicBool::new(false)),
             backup: None,
             second: None,
             _lock: lock,
@@ -258,7 +271,8 @@ impl SqliteStore {
             db,
             assets,
             path: None,
-            backed_up: folder::day_now(),
+            backed_up: Arc::new(AtomicI64::new(folder::day_now())),
+            backing_up: Arc::new(AtomicBool::new(false)),
             backup: None,
             second: None,
             _lock: None,
@@ -287,7 +301,8 @@ impl SqliteStore {
             db,
             assets: None,
             path: None,
-            backed_up: folder::day_now(),
+            backed_up: Arc::new(AtomicI64::new(folder::day_now())),
+            backing_up: Arc::new(AtomicBool::new(false)),
             backup: None,
             second: None,
             _lock: None,
@@ -300,18 +315,27 @@ impl SqliteStore {
         let Some(path) = self.path.clone() else {
             return;
         };
-        self.backed_up = folder::day_now();
+        if self.backing_up.swap(true, Ordering::AcqRel) {
+            return;
+        }
         if let Some(before) = self.backup.take() {
             let _ = before.join();
         }
         let second = self.second.clone();
+        let backed_up = Arc::clone(&self.backed_up);
+        let backing_up = Arc::clone(&self.backing_up);
         self.backup = Some(std::thread::spawn(move || {
-            // A failed backup is tried again at the next open or the next day.
-            let _ = folder::back_up(&path);
+            // Only record today as backed up once the backup actually succeeded;
+            // on failure, mark yesterday so a subsequent commit can retry.
+            match folder::back_up(&path) {
+                Ok(day) => backed_up.store(day, Ordering::Release),
+                Err(_) => backed_up.store(folder::day_now().saturating_sub(1), Ordering::Release),
+            }
             if let Some(place) = second {
                 mirror(&path, &place);
             }
             folder::check_weekly(&path, folder::unix_now());
+            backing_up.store(false, Ordering::Release);
         }));
     }
 
@@ -419,7 +443,9 @@ impl Store for SqliteStore {
         .map_err(io)?;
         tx.commit().map_err(io)?;
         // A day passed with the folder open: its backup (10 §3.5).
-        if folder::day_now() != self.backed_up {
+        if folder::day_now() != self.backed_up.load(Ordering::Acquire)
+            && !self.backing_up.load(Ordering::Acquire)
+        {
             self.back_up_today();
         }
         Ok(())

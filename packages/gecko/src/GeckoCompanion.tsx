@@ -466,9 +466,11 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
   const cancel = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const press = pointer.current;
     if (!press || press.id !== event.pointerId) return;
-    if (press.moved) engine.cancelDrag();
+    if (press.moved) {
+      engine.cancelDrag();
+      suppressClick.current = true;
+    }
     pointer.current = null;
-    suppressClick.current = true;
     clearClick();
   };
 
@@ -501,6 +503,7 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
         ref={actor}
         type="button"
         data-gecko-actor
+        data-keys="ArrowUp ArrowDown ArrowLeft ArrowRight Escape"
         aria-label={label}
         title={hint}
         onPointerDown={down}
@@ -509,10 +512,15 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
         onPointerCancel={cancel}
         onLostPointerCapture={cancel}
         onClick={(event) => {
-          if (paused || suppressClick.current) {
+          if (paused) {
             suppressClick.current = false;
             return;
           }
+          if (event.detail > 0 && suppressClick.current) {
+            suppressClick.current = false;
+            return;
+          }
+          suppressClick.current = false;
           clearClick();
           if (event.detail === 0) activate();
           else if (event.detail === 1)
@@ -534,9 +542,14 @@ export const GeckoCompanion = forwardRef<GeckoHandle, GeckoCompanionProps>(funct
           if (paused) return;
           if (event.key === 'Escape') {
             clearClick();
+            if (pointer.current) {
+              if (pointer.current.moved) engine.cancelDrag();
+              pointer.current = null;
+            }
             engine.returnHome();
             return;
           }
+          if (pointer.current) return;
           const directions: Record<string, [number, number]> = {
             ArrowLeft: [-1, 0],
             ArrowRight: [1, 0],

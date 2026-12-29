@@ -203,4 +203,80 @@ describe("the core's own edits into open documents (15 §3.4, 13 §6.5)", () => 
     expect(pulled).toEqual(['content/a']);
     docs.destroy();
   });
+
+  it('keeps unsent local ops after a transient push error so Loro does not drop causal history', async () => {
+    // N6: a transient push error (not forbidden/too-large) must not advance `sent`.
+    const there = new LoroDoc();
+    let fail = true;
+    const core = {
+      openDoc: async () => there.export({ mode: 'snapshot' }),
+      pushDoc: async (_: string, update: Uint8Array) => {
+        if (fail) throw new CoreError('temporary server failure', false, 'failed');
+        there.import(update);
+        return false;
+      },
+    } as unknown as Core;
+    const errors: unknown[] = [];
+    const docs = new CoreDocs(
+      core,
+      () => undefined,
+      (e) => errors.push(e),
+    );
+    const mine = await docs.doc('n');
+    mine.getText('text').insert(0, 'Привет');
+    mine.commit();
+    await Promise.resolve();
+    await docs.flush();
+    expect(errors).toHaveLength(1);
+    expect(there.getText('text').toString()).toBe('');
+
+    // Once the transient failure clears, the next edit delivers both batches intact.
+    fail = false;
+    mine.getText('text').insert(6, ' мир');
+    mine.commit();
+    await Promise.resolve();
+    await docs.flush();
+    expect(there.getText('text').toString()).toBe('Привет мир');
+    docs.destroy();
+  });
+
+  it('does not re-upload remote peer payloads pulled during a local debounce window', async () => {
+    // N7: pulling a large remote edit while `dirty === true` advances remote peers in `sent`.
+    const there = new LoroDoc();
+    there.setPeerId(10n);
+    const pushedSizes: number[] = [];
+    const core = {
+      openDoc: async () => there.export({ mode: 'snapshot' }),
+      pushDoc: async (_: string, update: Uint8Array) => {
+        pushedSizes.push(update.length);
+        there.import(update);
+        return false;
+      },
+      pullDoc: async (_: string, since: Uint8Array) =>
+        there.export({ mode: 'update', from: VersionVector.decode(since) }),
+    } as unknown as Core;
+    const docs = new CoreDocs(
+      core,
+      () => undefined,
+      (e) => {
+        throw e;
+      },
+    );
+    const mine = await docs.doc('b');
+    mine.setPeerId(20n);
+    // Local user types a tiny edit (dirty = true, waiting on 200ms debounce timer).
+    mine.getText('text').insert(0, 'ok');
+    mine.commit();
+    await Promise.resolve();
+    // Meanwhile a collaborator writes a 64 KiB payload on the server and we pull it.
+    there.getMap('files').set('big', 'x'.repeat(64 * 1024));
+    there.commit();
+    await docs.pull(['content/b']);
+    // Now flush the local edit: the uploaded delta must contain only the tiny local op.
+    await docs.flush();
+    expect(pushedSizes).toHaveLength(1);
+    expect(pushedSizes[0]).toBeLessThan(1024);
+    expect(there.getText('text').toString()).toBe('ok');
+    docs.destroy();
+  });
 });

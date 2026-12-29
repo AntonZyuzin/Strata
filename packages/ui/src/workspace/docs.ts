@@ -1,6 +1,6 @@
 import { type Core, CoreError } from '@strata/backend';
 import type { MessageKey } from '@strata/i18n';
-import { LoroDoc } from 'loro-crdt';
+import { LoroDoc, type PeerID, VersionVector } from 'loro-crdt';
 
 /**
  * Content documents of the open workspace (10 §2.4, 15 §3.4): a note's text,
@@ -38,11 +38,23 @@ interface Open {
   off: () => void;
 }
 
+/** Merges `add` into `base` (max counter per peer), optionally keeping `skipPeer` unchanged. */
+function mergeVv(base: VersionVector, add: VersionVector, skipPeer?: PeerID): VersionVector {
+  const merged = new Map(base.toJSON());
+  for (const [peer, count] of add.toJSON()) {
+    if (peer === skipPeer) continue;
+    const prev = merged.get(peer) ?? 0;
+    if (count > prev) merged.set(peer, count);
+  }
+  return new VersionVector(merged);
+}
+
 export class CoreDocs {
   private readonly open = new Map<string, Open>();
   private queue: Promise<unknown> = Promise.resolve();
   /** The core's last edit this side has read. */
   private seen = 0;
+  private destroyed = false;
 
   constructor(
     private readonly core: Core,
@@ -65,6 +77,7 @@ export class CoreDocs {
     if (known) return known.doc;
     const doc = new LoroDoc();
     doc.import(await this.core.openDoc(`content/${id}`));
+    if (this.destroyed) return doc;
     const again = this.open.get(id);
     if (again) return again.doc;
     const entry: Open = {
@@ -93,17 +106,24 @@ export class CoreDocs {
   private push(id: string): void {
     const e = this.open.get(id);
     if (!e?.dirty) return;
-    e.dirty = false;
-    const update = e.doc.export({ mode: 'update', from: e.sent });
-    e.sent = e.doc.oplogVersion();
     this.queue = this.queue
-      .then(() => this.core.pushDoc(`content/${id}`, update))
-      .then((wires) => {
+      .then(async () => {
+        if (this.open.get(id) !== e || !e.dirty) return;
+        const target = e.doc.oplogVersion();
+        const update = e.doc.export({ mode: 'update', from: e.sent });
+        e.dirty = false;
+        const wires = await this.core.pushDoc(`content/${id}`, update);
+        // Advance `sent` only after the core accepts the batch, preserving any
+        // newer local ops typed while `pushDoc` was in flight (15 §3.4).
+        if (this.open.get(id) === e) e.sent = mergeVv(e.sent, target);
         if (wires) this.onWires();
       })
       .catch((err: unknown) => {
         const why = refused(err);
         if (!this.onRefused || !why) {
+          // Transient error: keep `e.sent` before the failed batch and retry on
+          // the next edit or flush so Loro never drops causal predecessors.
+          if (this.open.get(id) === e) e.dirty = true;
           this.onError(err);
           return;
         }
@@ -153,8 +173,9 @@ export class CoreDocs {
       }
       if (update.length === 0) continue;
       e.doc.import(update);
-      // What came from the core is not to be sent back.
-      if (!e.dirty) e.sent = e.doc.oplogVersion();
+      // Advance remote peers in `sent` even while a local edit is pending so
+      // peers' updates are never re-uploaded back to the server.
+      e.sent = mergeVv(e.sent, e.doc.oplogVersion(), e.dirty ? e.doc.peerIdStr : undefined);
     }
   }
 
@@ -187,6 +208,7 @@ export class CoreDocs {
   }
 
   destroy(): void {
+    this.destroyed = true;
     for (const e of this.open.values()) {
       if (e.timer) clearTimeout(e.timer);
       e.off();

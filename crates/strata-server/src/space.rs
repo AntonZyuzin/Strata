@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use strata_core::api::{self, Request, Response};
@@ -74,10 +75,18 @@ struct Window {
     out: Line,
 }
 
+/// A queued frame on a live connection.
+#[derive(Debug)]
+pub enum Out {
+    Text(Arc<str>),
+    /// Flush everything queued before this point, then close the socket.
+    Close,
+}
+
 /// The way to a connection: what it is to send, in order, and its end.
 #[derive(Clone, Debug)]
 pub struct Line {
-    queue: mpsc::Sender<Arc<str>>,
+    queue: mpsc::Sender<Out>,
     /// Apart from the queue: a connection too slow has it full.
     end: Arc<Notify>,
 }
@@ -85,7 +94,7 @@ pub struct Line {
 impl Line {
     /// A line of `size` messages at most, its queue and its end for the
     /// connection to read.
-    pub fn new(size: usize) -> (Self, mpsc::Receiver<Arc<str>>, Arc<Notify>) {
+    pub fn new(size: usize) -> (Self, mpsc::Receiver<Out>, Arc<Notify>) {
         let (queue, incoming) = mpsc::channel(size);
         let end = Arc::new(Notify::new());
         let line = Self {
@@ -98,14 +107,30 @@ impl Line {
     /// A connection too slow for what it is told ends: it comes back and
     /// reads everything anew, rather than miss a change.
     fn tell(&self, e: &Value) {
-        if self.queue.try_send(e.to_string().into()).is_err() {
+        if self
+            .queue
+            .try_send(Out::Text(e.to_string().into()))
+            .is_err()
+        {
+            self.close();
+        }
+    }
+
+    /// Sends one last event and ends the connection right after it is flushed.
+    fn tell_and_close(&self, e: &Value) {
+        if self
+            .queue
+            .try_send(Out::Text(e.to_string().into()))
+            .is_err()
+            || self.queue.try_send(Out::Close).is_err()
+        {
             self.close();
         }
     }
 
     /// An answer: whoever asks faster than reads, waits.
     pub async fn answer(&self, text: String) -> bool {
-        self.queue.send(text.into()).await.is_ok()
+        self.queue.send(Out::Text(text.into())).await.is_ok()
     }
 
     /// The connection ends: signed out, a newer one of the same window, too slow.
@@ -179,6 +204,9 @@ const UNPACKED_MOST: u64 = 1 << 30;
 /// The largest document of a board brought from a device: what one call to
 /// the server may be (11 §8.4).
 pub const BOARD_MAX: usize = crate::live::MESSAGE_MAX;
+/// Bounds for cached network views per workspace to prevent memory exhaustion.
+const VIEWS_MAX: usize = 256;
+const VIEWS_BYTES_MAX: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
 struct Core {
@@ -190,6 +218,7 @@ struct Core {
     rev: u64,
     /// Networks as JSON, by the network and by who sees the same of it.
     views: HashMap<(String, Arc<Blind>), (u64, Arc<str>)>,
+    views_bytes: usize,
     seers: HashMap<Person, Seer>,
     /// The nodes with an owner as the lists have them.
     owned: HashMap<String, Option<OwnedNode>>,
@@ -204,6 +233,7 @@ impl Core {
         self.talk = None;
         self.windows.clear();
         self.views.clear();
+        self.views_bytes = 0;
         self.seers.clear();
         self.owned.clear();
     }
@@ -255,6 +285,9 @@ pub struct Hub {
     rooms: Mutex<HashMap<String, Arc<Room>>>,
     windows: Mutex<HashMap<u64, Window>>,
     next: Mutex<u64>,
+    /// Incremented whenever cached call answers are evicted (idle room, aged window, panic)
+    /// so reconnecting clients treat in-flight writes as unsure instead of re-running them.
+    evicted: AtomicU64,
     /// Held while an archive someone brought is taken in.
     unpacking: Mutex<()>,
 }
@@ -371,7 +404,15 @@ impl Hub {
             unpacking: Mutex::default(),
             windows: Mutex::default(),
             next: Mutex::default(),
+            evicted: AtomicU64::new(0),
         })
+    }
+
+    /// Monotonic counter of answer-cache evictions; non-zero values are
+    /// appended to `welcome.epoch` so reconnecting windows will not replay
+    /// non-idempotent writes after their dedup history was dropped.
+    pub fn epoch_suffix(&self) -> u64 {
+        self.evicted.load(Ordering::Acquire)
     }
 
     fn folder(&self, id: &str) -> PathBuf {
@@ -539,16 +580,22 @@ impl Hub {
         let write = writes(&request);
         let purge = matches!(request, Request::PurgeTrash { dry: false });
         let view = match &request {
-            Request::View { net } => Some((net.clone(), Arc::clone(&seer.blind))),
+            Request::View { net } => NodeId::parse(net)
+                .ok()
+                .map(|id| (id.to_text(), Arc::clone(&seer.blind))),
             _ => None,
         };
         // A member is named as their account is (05 §10): not here.
         if let Request::Apply { ops, .. } = &request {
             for op in ops {
-                if let Op::RenamePerson { id, .. } = op
-                    && self.db.account(id)?.is_some()
-                {
-                    return Err(SpaceError::Forbidden);
+                match op {
+                    Op::RenamePerson { id, .. } if self.db.account(id)?.is_some() => {
+                        return Err(SpaceError::Forbidden);
+                    }
+                    Op::AddPerson { id: Some(id), .. } if self.db.account(id)?.is_some() => {
+                        return Err(SpaceError::Forbidden);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -599,12 +646,14 @@ impl Hub {
             let (r, changes) = ws.with_session(author, &seer.sight, &mut kept.undo, |ws| {
                 api::handle(ws, request)
             });
-            (answer_of(&r), changes)
+            let cacheable = matches!(r, Response::View { .. });
+            (answer_of(&r), cacheable, changes)
         }));
-        let Ok((answer, changes)) = done else {
+        let Ok((answer, cacheable, changes)) = done else {
             // The workspace in memory is not to be trusted: the next call
             // reads it from its store, where every step is whole (10 §3.3).
             core.forget();
+            self.evicted.fetch_add(1, Ordering::AcqRel);
             return Err(SpaceError::Failed);
         };
         if write {
@@ -624,9 +673,23 @@ impl Hub {
             let e = json!({ "t": "changed", "ws": space, "by": author, "graph": true, "docs": [] });
             self.tell_window(who, &e);
         }
-        if let Some(key) = view {
+        if cacheable
+            && let Some(key) = view
+            && answer.len() <= VIEWS_BYTES_MAX
+        {
             let rev = core.rev;
             core.views.retain(|_, (at, _)| *at == rev);
+            if core.views.is_empty() {
+                core.views_bytes = 0;
+            }
+            if let Some((_, old)) = core.views.remove(&key) {
+                core.views_bytes = core.views_bytes.saturating_sub(old.len());
+            }
+            if core.views.len() >= VIEWS_MAX || core.views_bytes + answer.len() > VIEWS_BYTES_MAX {
+                core.views.clear();
+                core.views_bytes = 0;
+            }
+            core.views_bytes += answer.len();
             core.views.insert(key, (rev, Arc::clone(&answer)));
         }
         Ok(answer)
@@ -879,12 +942,19 @@ impl Hub {
                 .collect();
             for id in touched {
                 let n = now.remove(&id);
-                if core.owned.get(&id) != Some(&n) {
+                let prev = core.owned.get(&id);
+                if prev != Some(&n) {
+                    let state_changed = prev.map(|p| p.as_ref().map(|x| x.trashed))
+                        != Some(n.as_ref().map(|x| x.trashed));
                     self.db.follow_node(space, &id, n.as_ref())?;
                     if n.is_none() {
                         self.db.forget_notices(space, &id)?;
                     }
                     core.owned.insert(id.clone(), n);
+                    if state_changed {
+                        // A board trashed, restored, or purged changes guest/member sight.
+                        core.seers.clear();
+                    }
                     listed.extend(NodeId::parse(&id));
                 }
             }
@@ -923,12 +993,43 @@ impl Hub {
     /// A connection of window `who`; an older one of the same window ends.
     /// Its number, to be given back at its end.
     pub fn connect(&self, who: Who, session: Option<Vec<u8>>, ip: IpAddr, out: Line) -> u64 {
+        self.connect_checked(who, session, ip, out, None)
+            .expect("unbounded connect always succeeds")
+    }
+
+    /// Like [`Self::connect`], atomically enforcing `guest_limits` (`[total, per-link, per-ip]`)
+    /// under the windows lock when `who.person` is a guest.
+    pub fn connect_checked(
+        &self,
+        who: Who,
+        session: Option<Vec<u8>>,
+        ip: IpAddr,
+        out: Line,
+        guest_limits: Option<[usize; 3]>,
+    ) -> Option<u64> {
+        let mut windows = lock(&self.windows);
+        if let (Some(limits), Person::Guest(link)) = (guest_limits, &who.person) {
+            let mut n = [0; 3];
+            for w in windows.values() {
+                if w.who == who {
+                    // Replacing this exact window keeps its slot.
+                    continue;
+                }
+                if let Person::Guest(by) = &w.who.person {
+                    n[0] += 1;
+                    n[1] += usize::from(by == link);
+                    n[2] += usize::from(w.ip == ip);
+                }
+            }
+            if n.iter().zip(limits).any(|(have, most)| *have >= most) {
+                return None;
+            }
+        }
         let id = {
             let mut next = lock(&self.next);
             *next += 1;
             *next
         };
-        let mut windows = lock(&self.windows);
         for w in windows.values().filter(|w| w.who == who) {
             w.out.close();
         }
@@ -942,7 +1043,7 @@ impl Hub {
                 out,
             },
         );
-        id
+        Some(id)
     }
 
     pub fn disconnect(&self, id: u64) {
@@ -1054,12 +1155,18 @@ impl Hub {
         let mut e = seer.told();
         e["t"] = "access".into();
         e["ws"] = space.into();
+        let mut close_guest = false;
         if seer.out()
             && let Some(w) = lock(&self.windows).get_mut(&id)
         {
             w.spaces.remove(space);
+            close_guest = w.who.person.account().is_none();
         }
-        out.tell(&e);
+        if close_guest {
+            out.tell_and_close(&e);
+        } else {
+            out.tell(&e);
+        }
     }
 
     /// The lists are to be read again: by those who see one of `boards`, or
@@ -1226,6 +1333,7 @@ impl Hub {
             let all = boards.iter().chain(&gone);
             let rows: Vec<_> = all.map(|n| (n, owner.id.as_str())).collect();
             self.db.register(&id, &rows)?;
+            self.tell_person(&Person::Account(owner.id.clone()), &json!({ "t": "lists" }));
             Ok(id)
         });
         if placed.is_err() {
@@ -1373,18 +1481,30 @@ impl Hub {
     }
 
     /// Off every list at once, its folder kept for 30 days in `deleted/`.
-    pub fn delete(&self, space: &str) -> Result<()> {
+    /// When `by` is `Some`, ownership is re-verified under the room lock to avoid TOCTOU.
+    pub fn delete(&self, by: Option<&str>, space: &str) -> Result<()> {
         let room = self.room(space)?;
         let mut core = lock(&room.core);
         let core = &mut *core;
+        if let Some(account) = by {
+            match self.db.role(account, space)? {
+                Some(Role::Owner) => {}
+                Some(_) => return Err(SpaceError::Forbidden),
+                None => return Err(SpaceError::Closed),
+            }
+        }
         self.ready(space, &room, core)?;
         let before = self.seers_here(core, space)?;
-        self.db.delete_space(space)?;
-        core.seers.clear();
-        self.retell(core, space, &before)?;
         // Closed before it moves: its `.lock` and its last backup (10 §3.6).
         core.forget();
-        std::fs::rename(self.folder(space), self.data.join("deleted").join(space))?;
+        let src = self.folder(space);
+        let dst = self.data.join("deleted").join(space);
+        std::fs::rename(&src, &dst)?;
+        if let Err(e) = self.db.delete_space(space) {
+            let _ = std::fs::rename(&dst, &src);
+            return Err(e.into());
+        }
+        self.retell(core, space, &before)?;
         lock(&self.rooms).remove(space);
         Ok(())
     }
@@ -1398,8 +1518,13 @@ impl Hub {
         {
             return Err(SpaceError::Closed);
         }
-        std::fs::rename(self.data.join("deleted").join(space), self.folder(space))?;
-        self.db.restore_space(space)?;
+        let src = self.data.join("deleted").join(space);
+        let dst = self.folder(space);
+        std::fs::rename(&src, &dst)?;
+        if let Err(e) = self.db.restore_space(space) {
+            let _ = std::fs::rename(&dst, &src);
+            return Err(e.into());
+        }
         let room = self.room(space)?;
         let mut core = lock(&room.core);
         let core = &mut *core;
@@ -1444,17 +1569,25 @@ impl Hub {
             )
         };
         let mut rooms = lock(&self.rooms);
+        let before_rooms = rooms.len();
         rooms.retain(|id, room| {
             looked_at.contains(id)
                 || Arc::strong_count(room) > 1
                 || lock(&room.used).elapsed() < idle
         });
+        let mut evicted = rooms.len() < before_rooms;
         for room in rooms.values() {
             // A room busy with a call is tidied the next minute.
             if let Ok(mut core) = room.core.try_lock() {
+                let before_windows = core.windows.len();
                 core.windows
                     .retain(|who, k| connected.contains(who) || k.last.elapsed() < kept);
+                evicted |= core.windows.len() < before_windows;
             }
+        }
+        drop(rooms);
+        if evicted {
+            self.evicted.fetch_add(1, Ordering::AcqRel);
         }
     }
 

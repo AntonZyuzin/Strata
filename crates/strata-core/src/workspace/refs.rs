@@ -21,13 +21,19 @@ impl<S: Store> Workspace<S> {
                 else {
                     continue;
                 };
-                if key.ends_with("|asset") && is_sha256(&text) {
+                if (key.ends_with("|asset") || key.ends_with("|preview")) && is_sha256(&text) {
                     out.insert(text);
                 } else if key.ends_with("|icon")
                     && let Some(sha) = uploaded_icon(&text)
                 {
                     out.insert(sha.to_owned());
                 }
+            }
+        }
+        // Custom kind icons stored in the workspace manifest (05 §3).
+        for icon in self.kind_icons().into_values() {
+            if let Some(sha) = uploaded_icon(&icon) {
+                out.insert(sha.to_owned());
             }
         }
         // Backgrounds, the workspace's in the root's network document.

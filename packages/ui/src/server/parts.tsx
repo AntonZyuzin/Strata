@@ -33,11 +33,32 @@ export function Modal(props: {
 }) {
   const id = useId();
   const box = useRef<HTMLElement>(null);
+  const closeRef = useRef(props.onClose);
+  closeRef.current = props.onClose;
   useEffect(() => {
     const from = document.activeElement;
     const el = box.current;
     (el?.querySelector<HTMLElement>('[data-first]') ?? el)?.focus();
+    // If an active button inside becomes `disabled` (e.g. while `busy` or after
+    // saving), browsers drop focus to `document.body`; keep `Esc`/`Tab` alive.
+    const onWinKey = (e: KeyboardEvent) => {
+      const root = box.current;
+      if (!root) return;
+      const active = document.activeElement;
+      if (active && root.contains(active)) return;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      if (e.key === 'Tab') {
+        e.stopPropagation();
+        keepTab(e as unknown as React.KeyboardEvent, root);
+      } else if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+      }
+    };
+    window.addEventListener('keydown', onWinKey);
     return () => {
+      window.removeEventListener('keydown', onWinKey);
       if (from instanceof HTMLElement && from.isConnected) from.focus();
     };
   }, []);

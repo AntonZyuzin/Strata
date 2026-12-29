@@ -21,7 +21,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ureq::http::{Request, Response};
 use ureq::{Body, ResponseExt as _};
@@ -141,7 +142,10 @@ pub struct Client {
     device: String,
     agent: ureq::Agent,
     rt: tokio::runtime::Handle,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    /// Serializes atomic writes to `servers.json` across concurrent tasks.
+    save_lock: Mutex<()>,
+    save_seq: AtomicU64,
 }
 
 impl fmt::Debug for Client {
@@ -210,10 +214,12 @@ impl Client {
             device: device.into(),
             agent: agent(),
             rt,
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 servers: saved.servers,
                 ..State::default()
-            }),
+            })),
+            save_lock: Mutex::new(()),
+            save_seq: AtomicU64::new(0),
         }
     }
 
@@ -222,16 +228,27 @@ impl Client {
     }
 
     fn save(&self) -> Result<()> {
+        let _saving = self
+            .save_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let saved = Saved {
             version: 1,
             servers: self.state().servers.clone(),
         };
         std::fs::create_dir_all(&self.dir).map_err(failed)?;
         let json = serde_json::to_vec_pretty(&saved).map_err(failed)?;
-        // Written aside and renamed: a crash leaves the old list, not half a file.
-        let next = self.dir.join(format!("{FILE}.tmp"));
-        std::fs::write(&next, json).map_err(failed)?;
-        std::fs::rename(&next, self.dir.join(FILE)).map_err(failed)
+        // Written aside and renamed under `save_lock` so concurrent saves never
+        // clobber the temp file or overwrite newer state with older state.
+        let seq = self.save_seq.fetch_add(1, Ordering::Relaxed);
+        let next = self.dir.join(format!("{FILE}.{seq}.tmp"));
+        if let Err(e) =
+            std::fs::write(&next, json).and_then(|()| std::fs::rename(&next, self.dir.join(FILE)))
+        {
+            let _ = std::fs::remove_file(&next);
+            return Err(failed(e));
+        }
+        Ok(())
     }
 
     /// The servers one signed in to from here, the last visited first.
@@ -444,11 +461,10 @@ impl Client {
         load: Load,
     ) -> Result<Reply> {
         self.known(origin)?;
-        let at = path
-            .strip_prefix(API)
-            .ok_or_else(|| failed(format!("not a path of the server's API: {path}")))?;
-        let signing = method == "POST" && matches!(at, "login" | "register" | "setup");
-        let leaving = method == "POST" && matches!(at, "logout" | "me/sign-out-all");
+        let method = method.to_ascii_uppercase();
+        let at = api_route(path)?;
+        let signing = method == "POST" && matches!(at.as_str(), "login" | "register" | "setup");
+        let leaving = method == "POST" && matches!(at.as_str(), "logout" | "me/sign-out-all");
         let token = account.and_then(|a| self.token(origin, a));
         let load = match load {
             Load::Json(body) if signing => Load::Json(self.with_device(&body)?),
@@ -456,7 +472,7 @@ impl Client {
         };
         let wait = leaving.then_some(SHORT);
         let answer = self
-            .ask(origin, token.as_deref(), method, path, load, wait)
+            .ask(origin, token.as_deref(), &method, path, load, wait)
             .and_then(|mut r| {
                 Ok(Reply {
                     status: r.status().as_u16(),
@@ -556,9 +572,7 @@ impl Client {
         to: &Path,
     ) -> Result<Reply> {
         self.known(origin)?;
-        if !path.starts_with(API) {
-            return Err(failed(format!("not a path of the server's API: {path}")));
-        }
+        api_route(path)?;
         let token = account.and_then(|a| self.token(origin, a));
         let mut r = self.ask(origin, token.as_deref(), "GET", path, Load::None, None)?;
         let status = r.status().as_u16();
@@ -619,10 +633,22 @@ impl Client {
     ) -> Result<u32> {
         self.known(origin)?;
         let token = account.and_then(|a| self.token(origin, a));
-        let line = line::dial(&self.rt, origin, token.as_deref(), on);
         let mut state = self.state();
-        state.lines_made += 1;
+        state.lines_made = state.lines_made.wrapping_add(1);
         let n = state.lines_made;
+        let shared = Arc::clone(&self.state);
+        // Hold `state` across spawn + insert so an immediate `Event::Close` on
+        // the spawned task always finds and removes `n`.
+        let line = line::dial(&self.rt, origin, token.as_deref(), move |e| {
+            if matches!(e, Event::Close) {
+                shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .lines
+                    .remove(&n);
+            }
+            on(e);
+        });
         state.lines.insert(n, line);
         Ok(n)
     }
@@ -645,4 +671,60 @@ fn read(r: &mut Response<Body>) -> std::result::Result<Vec<u8>, String> {
         .read_to_end(&mut body)
         .map_err(|e| e.to_string())?;
     Ok(body)
+}
+
+/// Validates an API path and returns its canonical route under `/api/v1/`
+/// (without query string) so auth endpoints cannot bypass token stripping via
+/// query strings, dot segments, or percent-encoding (11 §7.0).
+fn api_route(path: &str) -> Result<String> {
+    let bad = || failed(format!("not a path of the server's API: {path}"));
+    if path.bytes().any(|b| b < 0x20 || b == 0x7f) || path.contains(['\\', '#']) {
+        return Err(bad());
+    }
+    let route = path.split('?').next().unwrap_or(path);
+    let rest = route.strip_prefix(API).ok_or_else(bad)?;
+    if rest.is_empty() {
+        return Err(bad());
+    }
+    let mut segs = Vec::new();
+    for raw in rest.split('/') {
+        let seg = percent_decode(raw).ok_or_else(bad)?;
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.contains(['/', '\\'])
+            || seg.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
+            return Err(bad());
+        }
+        segs.push(seg);
+    }
+    Ok(segs.join("/"))
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex_nibble(*bytes.get(i + 1)?)?;
+            let lo = hex_nibble(*bytes.get(i + 2)?)?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }

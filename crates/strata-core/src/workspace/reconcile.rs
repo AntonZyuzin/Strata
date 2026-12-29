@@ -389,7 +389,7 @@ pub(super) fn cycle_cuts<K: Ord>(
 
 /// One write a key: the value before its first write and after its last;
 /// a key that came back to where it was is none.
-fn one_a_key(writes: Vec<KeyWrite>) -> Vec<KeyWrite> {
+pub(super) fn one_a_key(writes: Vec<KeyWrite>) -> Vec<KeyWrite> {
     let mut at: HashMap<(String, String, String), usize> = HashMap::new();
     let mut out: Vec<KeyWrite> = Vec::new();
     for w in writes {

@@ -76,7 +76,9 @@ export function CopyBoardWindow(props: {
       const zip = await api.boardArchive(what.space, what.board);
       if (!live.current) return;
       if (home) {
-        props.onDone(await home.takeBoard(zip, into ? { id: into } : { name }));
+        const taken = await home.takeBoard(zip, into ? { id: into } : { name });
+        if (!live.current) return;
+        props.onDone(taken);
       } else {
         download(file, zip);
         props.onDone(null);

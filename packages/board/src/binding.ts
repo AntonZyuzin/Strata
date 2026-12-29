@@ -103,6 +103,25 @@ export function writeLocal(
   return n;
 }
 
+/**
+ * Whether any element in `ids` lost a concurrent edit against a strictly newer
+ * version already stored in `doc` (so the local scene must reconcile back).
+ */
+export function hasStaleLocal(
+  doc: LoroDoc,
+  elements: readonly BoardElement[],
+  ids: Iterable<string>,
+): boolean {
+  const map = elementsOf(doc);
+  const wanted = new Set(ids);
+  for (const el of elements) {
+    if (!wanted.has(el.id)) continue;
+    const stored = map.get(el.id) as BoardElement | undefined;
+    if (stored && newer(stored, el)) return true;
+  }
+  return false;
+}
+
 /** Every element in the document, in z-order (fractional index, then id). */
 export function readElements(doc: LoroDoc): BoardElement[] {
   const out = Object.values(elementsOf(doc).toJSON() as Record<string, BoardElement>);
@@ -159,11 +178,12 @@ export function reconcile(
       merged.set(r.id, r);
     }
   }
-  // Local elements the document does not have yet: new ones not yet written.
+  // Local elements the document does not have yet: new ones not yet written,
+  // skipping elements still mid-gesture so an aborted draw is not persisted.
   for (const l of local) {
     if (!merged.has(l.id)) {
       merged.set(l.id, l);
-      writeBack.push(l.id);
+      if (!editing.has(l.id)) writeBack.push(l.id);
     }
   }
   const elements = [...merged.values()].sort((a, b) => {

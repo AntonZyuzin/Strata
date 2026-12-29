@@ -102,9 +102,10 @@ void main() {
   if (part == 0 && vHigh > ${(FLOOR - 0.2).toFixed(3)}) tone = mix(tone, shadeTone, 0.55);
   float s = clamp(0.56 + 0.66 * dot(normalize(vNormal), lightDir), 0.4, 1.0);
   outTone = vec4(tone * s, 1.0);
-  float r = mod(vPick, 256.0);
-  float g = mod(floor(vPick / 256.0), 256.0);
-  outPick = vec4(r, g, floor(vPick / 65536.0), 255.0) / 255.0;
+  float pick = floor(vPick + 0.5);
+  float r = mod(pick, 256.0);
+  float g = mod(floor(pick / 256.0), 256.0);
+  outPick = vec4(r, g, floor(pick / 65536.0), 255.0) / 255.0;
 }
 `;
 
@@ -836,6 +837,8 @@ export class ShelfView {
 
   private readIds(): void {
     if (this.fresh) this.frame();
+    const need = this.lowW * this.lowH * 4;
+    if (this.ids.length !== need) this.ids = new Uint8Array(need);
     this.renderer.readRenderTargetPixels(
       this.target,
       0,
@@ -853,6 +856,7 @@ export class ShelfView {
     if (x < 0 || y < 0 || x >= this.lowW || y >= this.lowH) return 0;
     const i = ((this.lowH - 1 - y) * this.lowW + x) * 4;
     const d = this.ids;
+    if (i + 2 >= d.length) return 0;
     const id = (d[i] as number) + (d[i + 1] as number) * 256 + (d[i + 2] as number) * 65536;
     return id >= GROUND_ID ? 0 : id;
   }
@@ -1050,6 +1054,7 @@ export class ShelfView {
     if (this.scheduled) cancelAnimationFrame(this.scheduled);
     this.setThreads(null);
     for (const m of this.meshes) m.geometry.dispose();
+    this.screen.geometry.dispose();
     this.dropTables();
     this.target.dispose();
     this.picture.dispose();

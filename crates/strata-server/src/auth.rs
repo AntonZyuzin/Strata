@@ -173,6 +173,16 @@ impl Limiter {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         if tries.len() > 10_000 {
             tries.retain(|_, t| now < t.last + LONGEST);
+            // If flooded with > 10_000 distinct fresh keys, evict the oldest half
+            // so the map cannot stay above the cap and trigger O(N) scans per request.
+            if tries.len() > 10_000 {
+                let mut by_age: Vec<(Instant, String)> =
+                    tries.iter().map(|(k, t)| (t.last, k.clone())).collect();
+                by_age.sort_unstable_by_key(|(at, _)| *at);
+                for (_, k) in by_age.into_iter().take(tries.len() / 2) {
+                    tries.remove(&k);
+                }
+            }
         }
         let t = tries.entry(key.to_owned()).or_insert(Tries {
             count: 0,

@@ -89,7 +89,7 @@ pub fn add(backups: &[Backup], kind: BackupKind, now: i64) -> Added {
             let after = all
                 .iter()
                 .filter(|b| b.kind == BackupKind::Replaced)
-                .map(|b| b.at + 1)
+                .map(|b| b.at.saturating_add(1))
                 .max()
                 .unwrap_or(now);
             Some(Backup::replaced(now.max(after)))

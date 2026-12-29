@@ -316,6 +316,9 @@ export function loadGeckoAssets(): Promise<void> {
     };
     image.onerror = () => reject(new Error('The approved gecko image could not be loaded.'));
     image.src = approvedAtlasUrl;
+  }).catch((error) => {
+    loading = undefined;
+    throw error;
   });
   return loading;
 }

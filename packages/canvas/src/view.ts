@@ -682,6 +682,7 @@ export class CanvasView {
     this.kindIcons.values().next().value?.source.destroy();
     for (const t of this.kindIcons.values()) t.destroy();
     for (const t of this.ownIcons.values()) t.destroy(true);
+    this.clearPictures();
     this.app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true });
   }
 
@@ -963,6 +964,13 @@ export class CanvasView {
         this.views.delete(id);
       }
     }
+    this.decor.prune(graph.nodes);
+    for (const [id, tex] of this.pictures) {
+      if (!graph.nodes.has(id)) {
+        tex.destroy(true);
+        this.pictures.delete(id);
+      }
+    }
     // Wires seen here, by node: eight or more make a bubble a step larger (06 §4.2).
     const edges = graph.edges();
     const seen = new Map<string, number>();
@@ -983,7 +991,9 @@ export class CanvasView {
       }
       // The «soon» halo and the sprites' scales are made with the view: a
       // deadline, icon or radius change remakes it — a wire too, past eight.
-      const remade = v.node !== node && (v.node.due !== node.due || v.node.icon !== node.icon);
+      const remade =
+        v.node !== node &&
+        (v.node.due !== node.due || v.node.status !== node.status || v.node.icon !== node.icon);
       if (remade || v.r !== r) {
         v.body.destroy();
         v.icon.destroy();

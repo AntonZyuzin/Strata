@@ -17,15 +17,15 @@ export type CommandGroup = 'canvas' | 'node' | 'nav' | 'app';
 export interface AppActions {
   /** The workspace to a `.strata.zip`; none while nothing is open. */
   save?: (() => void) | undefined;
-  /** A `.strata.zip` opened as a new workspace. */
-  open(): void;
-  create(): void;
+  /** A `.strata.zip` opened as a new workspace; undefined when creation is disabled. */
+  open?: (() => void) | undefined;
+  create?: (() => void) | undefined;
   home(): void;
   settings(): void;
   /** «Добро пожаловать» (06 §17.2). */
   welcome(): void;
   /** «Импорт из Obsidian…»: a vault's folder as a new workspace, from the home (13 §3). */
-  vault(): void;
+  vault?: (() => void) | undefined;
 }
 
 /** What a command may do and know: the workspace screen gives it. */
@@ -417,24 +417,24 @@ export const COMMANDS: readonly Command[] = [
     title: 'cmd.app.open',
     aliases: ['открыть', 'архив', 'импорт', 'файл', 'open', 'archive', 'import', 'zip'],
     group: 'app',
-    why: bar,
-    run: (c) => c.app?.open(),
+    why: (c) => bar(c) ?? (c.app?.open ? null : 'cmd.why.looks'),
+    run: (c) => c.app?.open?.(),
   },
   {
     id: 'app.vault',
     title: 'cmd.app.vault',
     aliases: ['импорт', 'obsidian', 'хранилище', 'обсидиан', 'import', 'vault', 'markdown'],
     group: 'app',
-    why: bar,
-    run: (c) => c.app?.vault(),
+    why: (c) => bar(c) ?? (c.app?.vault ? null : 'cmd.why.looks'),
+    run: (c) => c.app?.vault?.(),
   },
   {
     id: 'app.new',
     title: 'cmd.app.new',
     aliases: ['новое', 'пространство', 'создать', 'вкладка', 'new', 'workspace', 'create', 'tab'],
     group: 'app',
-    why: bar,
-    run: (c) => c.app?.create(),
+    why: (c) => bar(c) ?? (c.app?.create ? null : 'cmd.why.looks'),
+    run: (c) => c.app?.create?.(),
   },
   {
     id: 'app.home',

@@ -34,7 +34,10 @@ export function WhenField(props: {
   // A value from the core does not overwrite what is being typed.
   useEffect(() => {
     last.current = shown;
-    if (document.activeElement !== field.current) setText(shown);
+    if (document.activeElement !== field.current) {
+      setText(shown);
+      setBad(false);
+    }
   }, [shown]);
   const { day, time } = splitWhen(value);
 

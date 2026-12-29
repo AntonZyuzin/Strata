@@ -4,7 +4,7 @@
 
 ## Состояние проекта
 
-Реализация, этап 0 дорожной карты (`docs/16-roadmap.md` §3): каркас репозитория и спайки. Весь код пишет Claude (✅ R2), владелец проверяет сборки вех на macOS и Windows. Документация — в `docs/`, начинать с `docs/README.md`.
+Реализация: этап 0 и MVP (вехи 1A–1D), единое окно поиска, свой сервер и совместная работа (ADR-0018, ADR-0019), 3D-вид «Стан» (ADR-0020) и перенос досок между компьютером и сервером (ADR-0021) реализованы; актуальный статус и долги — в `HANDOFF.md` и `docs/16-roadmap.md`. Документация — в `docs/`, начинать с `docs/README.md`.
 
 ## Код
 
@@ -33,7 +33,7 @@
 | `packages/layout` | `strata-layout` как WASM: `pkg/` собирает `pnpm wasm` (wasm-pack, не коммитится), загрузчик и воркер `L` (`net-worker.ts`) |
 | `packages/board` | Доска (ADR-0006, спайк 5): холст Excalidraw `next` с `ui={false}` (Excalidraw импортирует только этот пакет, холст грузится лениво); `binding.ts` — элементы и файлы в Loro и правило слияния Excalidraw; `widgets.ts` — виджеты «Заметка» и «To-do» (п. 4 ADR: `widgets` в документе доски, ссылка `strata://…/widget/…`), их лица — `packages/ui/src/proto/BoardWidgets.tsx`; `assets.ts` — шрифты из сборки без CDN; `synth.ts` — B-2k для бенчмарка |
 | `packages/checklist` | Список (05 §4.2): пункты с галочками и вложенностью — `items: LoroTree` в документе содержимого (10 §2.4); каждая правка — один коммит, то есть шаг отмены UndoManager; без React — пункты в панели свойств рисует `packages/ui` (`ListItems.tsx`) |
-| `packages/editor` | Редактор заметок (ADR-0007, спайк 6): CodeMirror 6, live preview, OFM на Lezer, `loro-codemirror`, исходник ↔ `LoroText` с `meta` (BOM, переводы строк), корпус V-synth; `embeds.ts` — встраивания ассетов в тексте (13 §2.5): картинка и плеер под строкой, плашка файла; брошенный и вставленный файл — `![[имя]]` одним шагом отмены |
+| `packages/editor` | Редактор заметок (ADR-0007, спайк 6): CodeMirror 6, live preview, OFM на Lezer, прямой биндинг `loroBinding` на `loro-crdt`, исходник ↔ `LoroText` с `meta` (BOM, переводы строк), корпус V-synth; `embeds.ts` — встраивания ассетов в тексте (13 §2.5): картинка и плеер под строкой, плашка файла; брошенный и вставленный файл — `![[имя]]` одним шагом отмены |
 | `packages/gecko` | Компаньон-гекон (07 §10.4): `GeckoCompanion.tsx` — React-слой и ввод, `geckoEngine.ts` — поведение без DOM (дом, прогулка, очередь реакций, нити), `geckoRig.ts` — части позы и движения, `geckoSprite.ts` — вырезка поз и сборка кадра на сетке 96×72, `geckoRotsprite.ts` — поворот пиксель-арта, `geckoEffects.ts` — сердечки и значки реакций; в Strata — `workspace/gecko.ts` (какие шаги замечает) и `.ws-gecko`; остаток — `packages/gecko/HANDOFF.md` |
 | `packages/design-tokens` | Токены «Тумана» (`07 §2.2`) → CSS-переменные и числа для сцены; пиксельная единица и шкала пиксельных кеглей (`07 §2.3–2.4`); свои 1-битные значки (`07 §6.2`) |
 | `packages/i18n` | Строки RU + EN (✅ R2); `icons.ts` — имена и слова пресетов иконок для палитры `Z` (тест покрытия — `packages/ui/src/workspace/iconWords.test.ts`) |
@@ -83,7 +83,7 @@ node scripts/build.mjs app | server | docker | clean                         # �
 
 ## AI Workflow (Claude Code + Antigravity + Qwen)
 
-- **Навигация:** начинать с `docs/map/README.md` и `~/.local/bin/ai-graph` (`outline`, `callers`, `search`) до чтения больших файлов целиком; для границы WASM / Tauri `invoke()` — `rg`.
+- **Навигация:** начинать с `docs/map/README.md` (и карточек областей в `docs/map/areas/`) и `~/.local/bin/ai-graph` (`outline`, `callers`, `search`) до чтения больших файлов целиком; для границы WASM / Tauri `invoke()` — `rg`.
 - **Роутинг:** XS/S (< 80 LoC, ≤ 2 файла) — короткая свежая сессия (< 100k контекста); M/L — по фазам через `session-work/tasks/<id>/` (`01-SCOUT.md` → `02-PLAN.md` → Qwen через `~/.local/bin/ai-qwen` → свежая приёмка `05-ACCEPT.md`); рисковое ядро (`strata-core`, `canvas`, `sync.ts`, `corpus/`) — план и ядро за Архитектором, тесты/бойлерплейт за Qwen, кросс-модельная приёмка Claude ↔ Antigravity.
 - **Гигиена контекста:** одна фаза = свежая сессия (или субагент), потолок ≤ 150k; не продолжать большую сессию после паузы > 1 ч.
 - **Единый гейт:** `pnpm check:gates` (поддерживает `-- --base <ref> --plan <02-PLAN.md> --mutate`).

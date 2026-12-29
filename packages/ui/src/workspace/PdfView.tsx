@@ -16,10 +16,15 @@ function loadPdfJs(): Promise<PdfJs> {
   pdfjs ??= Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),
     import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
-  ]).then(([lib, worker]) => {
-    lib.GlobalWorkerOptions.workerSrc = worker.default;
-    return lib;
-  });
+  ])
+    .then(([lib, worker]) => {
+      lib.GlobalWorkerOptions.workerSrc = worker.default;
+      return lib;
+    })
+    .catch((e) => {
+      pdfjs = null;
+      throw e;
+    });
   return pdfjs;
 }
 
@@ -44,6 +49,9 @@ export function PdfView(props: { locale: Locale; title: string; file: Blob }) {
   useEffect(() => {
     let live = true;
     let task: ReturnType<PdfJs['getDocument']> | null = null;
+    setDoc(null);
+    setFailed(false);
+    setRatios([]);
     void (async () => {
       const lib = await loadPdfJs();
       const data = new Uint8Array(await file.arrayBuffer());

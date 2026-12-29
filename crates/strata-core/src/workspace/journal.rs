@@ -162,6 +162,9 @@ pub(super) fn ids_of(w: &KeyWrite, ends: &dyn Fn(&str, &str) -> Vec<String>) -> 
             _ => vec![net.to_owned()],
         };
     }
+    if w.doc == "sys" && w.map == "purged" {
+        return vec![w.key.clone()];
+    }
     w.doc
         .strip_prefix("content/")
         .map(|id| vec![id.to_owned()])

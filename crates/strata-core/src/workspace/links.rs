@@ -173,7 +173,39 @@ pub(super) fn walk(mut base: Vec<String>, segs: &[String]) -> Option<Vec<String>
 /// link's text: its offset, its length, and whether it is in `<…>` (where
 /// spaces are written as they are).
 fn markdown_path(link: &str) -> Option<(usize, usize, bool)> {
-    let open = link.rfind("](")? + 2;
+    // Walk from the opening `[` (skipping optional `!` and nested `[...]` or
+    // escaped brackets) so `](` inside a link's title or nested image does not
+    // confuse the destination boundary.
+    let bytes = link.as_bytes();
+    let mut i = usize::from(bytes.first() == Some(&b'!'));
+    if bytes.get(i) != Some(&b'[') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut close = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let close = close?;
+    if bytes.get(close + 1) != Some(&b'(') {
+        return None;
+    }
+    let open = close + 2;
     let rest = link.get(open..link.len().checked_sub(1)?)?;
     let (start, path, angle) = match rest.strip_prefix('<') {
         Some(inner) => (open + 1, &inner[..inner.find('>')?], true),

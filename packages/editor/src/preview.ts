@@ -120,7 +120,13 @@ export const livePreview = ViewPlugin.fromClass(
       this.decorations = previewDecorations(view);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged) {
+      if (
+        u.docChanged ||
+        u.selectionSet ||
+        u.viewportChanged ||
+        u.focusChanged ||
+        syntaxTree(u.state) !== syntaxTree(u.startState)
+      ) {
         this.decorations = previewDecorations(u.view);
       }
     }

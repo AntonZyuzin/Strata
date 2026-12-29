@@ -372,7 +372,11 @@ describe('an asset (05 §4.4)', () => {
     expect(linkOf('example.com/page')).toBe('https://example.com/page');
     expect(linkOf('  https://example.com ')).toBe('https://example.com');
     expect(linkOf('mailto:a@b.c')).toBe('mailto:a@b.c');
+    expect(linkOf('mailto:123@example.com')).toBe('mailto:123@example.com');
+    expect(linkOf('tel:123456')).toBe('tel:123456');
     expect(linkOf('localhost:8080/x')).toBe('https://localhost:8080/x');
+    expect(linkOf('javascript:alert(1)')).toBe('');
+    expect(linkOf('data:text/html,<h1>x</h1>')).toBe('');
     expect(linkOf('')).toBe('');
   });
 });
@@ -502,5 +506,20 @@ describe('insert into a wire through dots (05 §8.4, §9.2)', () => {
     expect(g.route('h', 'b')).toEqual(['d']);
     expect(g.route('h', 'c')).toEqual(['d']);
     expect(g.sourceOf('d')).toBe('h');
+  });
+
+  it('keeps unshared downstream dots when a later dot is shared with another wire from A', () => {
+    const g = graph(['ab', 'ac']);
+    g.transaction({ key: 't' }, (tx) => {
+      tx.putDot({ id: 'd1', x: 0, y: 0, pinned: false });
+      tx.putDot({ id: 'd2', x: 1, y: 0, pinned: false });
+      tx.route('a', 'b', ['d1', 'd2']);
+      tx.route('a', 'c', ['d2']);
+    });
+    // Drop H onto A -> d1: d2 stays owned by A -> C, but d1 must stay on H -> B.
+    g.transaction({ key: 't' }, (tx) => expect(insertIntoWire(g, tx, 'h', 'a', 'b', 0)).toBe(true));
+    expect(g.route('a', 'c')).toEqual(['d2']);
+    expect(g.route('h', 'b')).toEqual(['d1']);
+    expect(g.dots.has('d1')).toBe(true);
   });
 });

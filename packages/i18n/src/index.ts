@@ -355,6 +355,7 @@ const ru = {
   'import.item.duplicateCard': 'Повтор карточки: {detail}',
   'import.item.edgeToGroup': 'Ребро к группе пропущено',
   'import.item.missingFile': 'Нет файла: {detail}',
+  'import.item.badUrl': 'Некорректная ссылка: {detail}',
   'import.item.deadlineColors': 'Цвета сроков сняты',
   'import.item.groups': 'Группы станут рамками в 1.3: {detail}',
   'import.item.groupBackground': 'Фон группы потерян: {detail}',
@@ -1558,6 +1559,7 @@ const en: Catalog = {
   'import.item.duplicateCard': 'Card repeated: {detail}',
   'import.item.edgeToGroup': 'Edge to a group left out',
   'import.item.missingFile': 'No such file: {detail}',
+  'import.item.badUrl': 'Invalid link: {detail}',
   'import.item.deadlineColors': 'Deadline colours taken off',
   'import.item.groups': 'Groups become frames in 1.3: {detail}',
   'import.item.groupBackground': 'Group background lost: {detail}',
@@ -2380,9 +2382,14 @@ export function formatNumber(locale: Locale, n: number, maxFractionDigits = 1): 
   return new Intl.NumberFormat(locale, { maximumFractionDigits: maxFractionDigits }).format(n);
 }
 
-/** Locale from the system language: Russian for `ru*`, English otherwise. */
+/** Locale from the system language list in preference order: first matching `ru*` or `en*`, else `en`. */
 export function detectLocale(languages: readonly string[]): Locale {
-  return languages.some((l) => l.toLowerCase().startsWith('ru')) ? 'ru' : 'en';
+  for (const l of languages) {
+    const lower = l.toLowerCase();
+    if (lower.startsWith('ru')) return 'ru';
+    if (lower.startsWith('en')) return 'en';
+  }
+  return 'en';
 }
 
 /**

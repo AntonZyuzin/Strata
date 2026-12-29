@@ -531,6 +531,21 @@ function Settings(props: {
   const [name, setName] = useState('');
   /** The server's password being typed; null — not asked. */
   const [password, setPassword] = useState<string | null>(null);
+  const pwdInput = useRef<HTMLInputElement>(null);
+  const pwdShown = password !== null;
+  useEffect(() => {
+    if (pwdShown) pwdInput.current?.focus();
+  }, [pwdShown]);
+  const pendingName = useRef({ name: '', saved: '', onSave });
+  pendingName.current = { name, saved: now?.name ?? '', onSave };
+  useEffect(
+    () => () => {
+      const { name: n, saved: s, onSave: commit } = pendingName.current;
+      const trimmed = n.trim();
+      if (s && trimmed && trimmed !== s) void commit({ name: trimmed });
+    },
+    [],
+  );
   const read = useCallback(
     () =>
       api.settings().then((s) => {
@@ -645,9 +660,7 @@ function Settings(props: {
               onValue={setPassword}
               autoComplete="off"
               placeholder={t(locale, 'admin.serverPassword.min')}
-              inputRef={(el) => {
-                if (el && password === '') el.focus();
-              }}
+              inputRef={pwdInput}
             />
             <button type="button" onClick={() => setPassword(null)}>
               {t(locale, 'home.cancel')}
@@ -730,13 +743,30 @@ function Log(props: { prefs: Prefs; api: ServerApi; onFailed: (e: unknown) => vo
   /** Names of the accounts and the workspaces, by their ids. */
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
   const load = useCallback(
-    (before?: number) =>
-      api.audit(before).then((r) => {
-        setRows((old) => (before === undefined ? r.rows : [...(old ?? []), ...r.rows]));
-        setNames((old) => new Map([...old, ...r.people.map((p) => [p.id, p.name] as const)]));
-        setMore(r.rows.length >= AUDIT_PAGE);
-      }, onFailed),
+    (before?: number) => {
+      if (before !== undefined && loadingRef.current) return Promise.resolve();
+      loadingRef.current = true;
+      setLoading(true);
+      return api
+        .audit(before)
+        .then((r) => {
+          setRows((old) => {
+            if (before === undefined) return r.rows;
+            const prev = old ?? [];
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...r.rows.filter((x) => !seen.has(x.id))];
+          });
+          setNames((old) => new Map([...old, ...r.people.map((p) => [p.id, p.name] as const)]));
+          setMore(r.rows.length >= AUDIT_PAGE);
+        }, onFailed)
+        .finally(() => {
+          loadingRef.current = false;
+          setLoading(false);
+        });
+    },
     [api, onFailed],
   );
   useEffect(() => void load(), [load]);
@@ -791,7 +821,7 @@ function Log(props: { prefs: Prefs; api: ServerApi; onFailed: (e: unknown) => vo
         <p className="srv-text srv-quiet">{t(locale, 'admin.log.empty')}</p>
       ) : null}
       {rows && rows.length > 0 && more ? (
-        <button type="button" onClick={() => void load(rows.at(-1)?.id)}>
+        <button type="button" disabled={loading} onClick={() => void load(rows.at(-1)?.id)}>
           {t(locale, 'admin.log.more')}
         </button>
       ) : null}
@@ -878,8 +908,11 @@ function ChooseOwner(props: {
   useEffect(() => {
     api.people().then(setPeople, () => undefined);
   }, [api]);
+  const submit = () => {
+    if (chosen && !props.busy) props.onChoose(chosen);
+  };
   return (
-    <Modal title={props.title} className="srv-choose" onClose={props.onCancel}>
+    <Modal title={props.title} className="srv-choose" onClose={props.onCancel} onSubmit={submit}>
       <div className="window-body srv-form">
         <p className="srv-text">{props.text}</p>
         <PersonPicker
@@ -890,6 +923,7 @@ function ChooseOwner(props: {
           people={people.filter((p) => p.id !== props.except)}
           chosen={chosen}
           onChoose={setChosen}
+          onSend={submit}
           first
         />
         <Failure text={props.error} />
@@ -897,12 +931,7 @@ function ChooseOwner(props: {
           <button type="button" onClick={props.onCancel}>
             {t(locale, 'home.cancel')}
           </button>
-          <button
-            type="button"
-            className="is-default"
-            disabled={!chosen || props.busy}
-            onClick={() => chosen && props.onChoose(chosen)}
-          >
+          <button type="submit" className="is-default" disabled={!chosen || props.busy}>
             {t(locale, 'admin.handOverDo')}
           </button>
         </div>

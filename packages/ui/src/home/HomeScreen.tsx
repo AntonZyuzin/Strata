@@ -13,6 +13,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { pickFolder, pickSavePath } from '../backend';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { errorText } from '../errors';
+import { keepTab } from '../focusTrap';
 import type { Clock, DateFormat } from '../prefs';
 import { IconButton } from '../TabBar';
 import { keepJob } from '../workspace/imports';
@@ -119,12 +120,8 @@ export function HomeScreen(props: {
     Promise.all(
       state.workspaces.map(async (w) => {
         const png = await home.preview(w.id).catch(() => null);
-        if (png) {
-          urls.set(
-            w.id,
-            URL.createObjectURL(new Blob([new Uint8Array(png)], { type: 'image/png' })),
-          );
-        }
+        if (!live || !png) return;
+        urls.set(w.id, URL.createObjectURL(new Blob([new Uint8Array(png)], { type: 'image/png' })));
       }),
     ).then(() => {
       if (live) setPreviews(urls);
@@ -256,7 +253,10 @@ export function HomeScreen(props: {
     home.backups(w.id).then(
       (backups) =>
         setDialog((d) => (d?.t === 'restore' && d.entry.id === w.id ? { ...d, backups } : d)),
-      (e: unknown) => setError(e),
+      (e: unknown) => {
+        setDialog((d) => (d?.t === 'restore' && d.entry.id === w.id ? null : d));
+        setError(e);
+      },
     );
   };
 
@@ -481,43 +481,73 @@ export function HomeScreen(props: {
         />
       ) : null}
       {dialog?.t === 'remove' ? (
-        <div className="dialog-backdrop">
-          <section
-            className="window dialog"
-            role="alertdialog"
-            aria-labelledby="remove-title"
-            aria-describedby="remove-text"
-          >
-            <header className="window-title">
-              <h2
-                id="remove-title"
-                title={t(locale, 'home.removeAsk', { name: dialog.entry.name })}
-              >
-                {t(locale, 'home.removeAsk', { name: dialog.entry.name })}
-              </h2>
-            </header>
-            <div className="window-body">
-              <p id="remove-text" className="dialog-text">
-                {t(locale, home.where === 'desktop' ? 'home.removeDesktop' : 'home.removeBrowser')}
-              </p>
-              <div className="dialog-actions">
-                <button type="button" onClick={() => setDialog(null)}>
-                  {t(locale, 'home.cancel')}
-                </button>
-                <button
-                  type="button"
-                  className="is-default"
-                  disabled={busy}
-                  onClick={() => void remove(dialog.entry)}
-                >
-                  {t(locale, 'home.remove')}
-                </button>
-              </div>
-            </div>
-          </section>
-        </div>
+        <RemoveWorkspaceDialog
+          locale={locale}
+          name={dialog.entry.name}
+          desktop={home.where === 'desktop'}
+          busy={busy}
+          onCancel={() => setDialog(null)}
+          onRemove={() => void remove(dialog.entry)}
+        />
       ) : null}
     </main>
+  );
+}
+
+function RemoveWorkspaceDialog(props: {
+  locale: Locale;
+  name: string;
+  desktop: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onRemove: () => void;
+}) {
+  const { locale } = props;
+  const box = useRef<HTMLElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    cancel.current?.focus();
+    return () => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <div className="dialog-backdrop">
+      <section
+        ref={box}
+        className="window dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="remove-title"
+        aria-describedby="remove-text"
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          keepTab(e, box.current);
+          if (e.key === 'Escape' && !props.busy) props.onCancel();
+        }}
+      >
+        <header className="window-title">
+          <h2 id="remove-title" title={t(locale, 'home.removeAsk', { name: props.name })}>
+            {t(locale, 'home.removeAsk', { name: props.name })}
+          </h2>
+        </header>
+        <div className="window-body">
+          <p id="remove-text" className="dialog-text">
+            {t(locale, props.desktop ? 'home.removeDesktop' : 'home.removeBrowser')}
+          </p>
+          <div className="dialog-actions">
+            <button ref={cancel} type="button" className="is-default" onClick={props.onCancel}>
+              {t(locale, 'home.cancel')}
+            </button>
+            <button type="button" disabled={props.busy} onClick={props.onRemove}>
+              {t(locale, 'home.remove')}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -533,23 +563,34 @@ export function NameDialog(props: {
 }) {
   const { locale } = props;
   const [name, setName] = useState(props.initial);
+  const box = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     input.current?.focus();
     input.current?.select();
+    return () => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
   const ok = name.trim() !== '';
   return (
     <div className="dialog-backdrop">
       <form
+        ref={box}
         className="window dialog"
+        role="dialog"
+        aria-modal="true"
         aria-labelledby="name-title"
+        tabIndex={-1}
         onSubmit={(e) => {
           e.preventDefault();
-          if (ok) props.onCommit(name.trim());
+          if (ok && !props.busy) props.onCommit(name.trim());
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') props.onCancel();
+          e.stopPropagation();
+          keepTab(e, box.current);
+          if (e.key === 'Escape' && !props.busy) props.onCancel();
         }}
       >
         <header className="window-title">

@@ -217,7 +217,7 @@ pub fn origin_of(app: &App, headers: &HeaderMap, peer: IpAddr) -> From_ {
         ip: last("x-forwarded-for")
             .and_then(|v| v.parse().ok())
             .unwrap_or(peer),
-        https: last("x-forwarded-proto") == Some("https"),
+        https: last("x-forwarded-proto").is_some_and(|v| v.eq_ignore_ascii_case("https")),
     }
 }
 
@@ -502,6 +502,7 @@ async fn gate(app: &App, from: From_, given: Option<&str>) -> Answer<i64> {
         )
     })?;
     let key = format!("gate {}", from.ip);
+    app.limiter.take("gate-global", 30).map_err(slow)?;
     app.limiter.take(&key, 10).map_err(slow)?;
     if given.len() > PASSWORD_MAX || !app.passwords.check(given, Some(stored)).await {
         return Err(fail(
@@ -511,6 +512,7 @@ async fn gate(app: &App, from: From_, given: Option<&str>) -> Answer<i64> {
         ));
     }
     app.limiter.clear(&key);
+    app.limiter.give_back("gate-global");
     Ok(s.gate)
 }
 
@@ -568,9 +570,11 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
     let login = r.login.trim().to_lowercase();
     let shown: String = login.chars().take(40).collect();
     let key = format!("login {} {shown}", from.ip);
+    let account_key = format!("login-account {shown}");
     app.limiter
         .take(&format!("address {}", from.ip), 30)
         .map_err(slow)?;
+    app.limiter.take(&account_key, 20).map_err(slow)?;
     app.limiter.take(&key, 5).map_err(slow)?;
     let found = app.db.by_login(&login)?;
     let right = r.password.len() <= PASSWORD_MAX
@@ -584,6 +588,7 @@ async fn login(State(app): Shared, from: From_, Json(r): Json<SignIn>) -> Answer
     };
     // The password was right: what else is asked is no guess at it.
     app.limiter.clear(&key);
+    app.limiter.clear(&account_key);
     app.limiter.give_back(&format!("address {}", from.ip));
     if account.disabled {
         return Err(fail(
@@ -738,6 +743,20 @@ async fn people(State(app): Shared, _me: Me) -> Answer<Json<Value>> {
     ))
 }
 
+fn strip_default_port(host: &str, https: bool) -> &str {
+    let port = if https { ":443" } else { ":80" };
+    if let Some(rest) = host.strip_suffix(port)
+        && (rest.starts_with('[') || !rest.contains(':'))
+    {
+        return rest;
+    }
+    host
+}
+
+fn same_host(a: &str, b: &str, https: bool) -> bool {
+    strip_default_port(a, https).eq_ignore_ascii_case(strip_default_port(b, https))
+}
+
 /// `/sync` (`live`). A page's connection carries the cookie by itself: only
 /// our own page may open one. With no session it is a guest's, by a link.
 async fn sync(
@@ -749,11 +768,15 @@ async fn sync(
 ) -> Answer<Response> {
     if let Some(origin) = headers.get(header::ORIGIN) {
         let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+        let want_scheme = if from.https { "https" } else { "http" };
         let ours = origin
             .to_str()
             .ok()
             .and_then(|o| o.split_once("://"))
-            .is_some_and(|(_, o)| Some(o) == host);
+            .zip(host)
+            .is_some_and(|((scheme, o), h)| {
+                scheme.eq_ignore_ascii_case(want_scheme) && same_host(o, h, from.https)
+            });
         if !ours {
             return Err(fail(
                 StatusCode::FORBIDDEN,
@@ -862,7 +885,7 @@ async fn rename_space(
 async fn delete_space(State(app): Shared, me: Me, Path(id): Path<String>) -> Answer<Json<Value>> {
     let (space, _) = role_in(&app, &me, &id, Action::Manage)?;
     blocking(&app, move |app| {
-        app.hub.delete(&id)?;
+        app.hub.delete(Some(&me.account.id), &id)?;
         app.db.log(
             Some(&me.account.id),
             "space-deleted",

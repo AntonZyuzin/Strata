@@ -72,6 +72,7 @@ function Over(props: Within) {
   }, [stage, chosen]);
 
   // Names of the picture keep off the Chrome: its boxes change with what it shows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: chosen mounts/unmounts Card and locale resizes labels
   useLayoutEffect(() => {
     const root = side.current?.parentElement;
     if (!root) return;
@@ -85,9 +86,12 @@ function Over(props: Within) {
       );
     const watch = new ResizeObserver(tell);
     for (const el of root.querySelectorAll('.v3-side, .v3-side > *, .v3-legend')) watch.observe(el);
+    for (const el of root.closest('.workspace')?.querySelectorAll('.ws-path') ?? []) {
+      watch.observe(el);
+    }
     tell();
     return () => watch.disconnect();
-  });
+  }, [stage, chosen, locale]);
 
   // What had the focus may be gone with the card: the picture takes it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: when another node is chosen

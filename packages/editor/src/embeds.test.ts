@@ -342,4 +342,17 @@ describe('V-synth round trip with embeds on', () => {
     expect(Array.from(out)).toEqual(Array.from(bytes));
     ed.destroy();
   });
+
+  it('parses alt text and size past inline emphasis or escapes in Markdown images', async () => {
+    const src = fake({
+      'pic.png': { id: '1', kind: 'asset', name: 'pic.png', type: 'image' },
+    });
+    const { ed } = await editorWith('![cover *v2* \\!|240x120](pic.png)\n\nend', src);
+    const img = ed.view.dom.querySelector<HTMLImageElement>('.cm-st-embed-box img');
+    expect(img).not.toBeNull();
+    expect(img?.alt).toBe('cover *v2* \\!');
+    expect(img?.style.width).toBe('240px');
+    expect(img?.style.height).toBe('120px');
+    ed.destroy();
+  });
 });

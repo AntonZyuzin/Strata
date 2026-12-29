@@ -83,6 +83,8 @@ export function followOthers<P extends Followed>(host: {
       host.followed(p, view);
       return;
     }
+    // Still behind after local edits overlapped every round: schedule another pass.
+    if (!host.cancelled()) later();
   };
 
   const exists = async (net: string): Promise<boolean> => {

@@ -35,6 +35,8 @@ describe('i18n', () => {
 
   it('detects the locale from system languages', () => {
     expect(detectLocale(['ru-RU', 'en-US'])).toBe('ru');
+    expect(detectLocale(['en-US', 'ru-RU'])).toBe('en');
+    expect(detectLocale(['de-DE', 'ru-RU'])).toBe('ru');
     expect(detectLocale(['en-GB'])).toBe('en');
     expect(detectLocale([])).toBe('en');
   });

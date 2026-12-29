@@ -464,15 +464,15 @@ impl Index {
     /// share enough trigrams, checked by the distance itself.
     fn near_tokens(&self, w: &[char], max: usize) -> Fast<u32, usize> {
         let padded: Vec<char> = std::iter::once(START).chain(w.iter().copied()).collect();
-        // A typo changes at most four trigrams: three, a swap of two letters four.
-        let need = (w.len() as i64 - 1) - 4 * max as i64;
+        let mut grams: Vec<[char; 3]> = trigrams(&padded).collect();
+        grams.sort_unstable();
+        grams.dedup();
+        // A typo changes at most four distinct trigrams (three, or four for a swap).
+        let need = (grams.len() as i64) - 4 * max as i64;
         let pool: Vec<u32> = if need <= 0 {
             (0..self.tokens.len() as u32).collect()
         } else {
             let mut shared: Fast<u32, i64> = Fast::default();
-            let mut grams: Vec<[char; 3]> = trigrams(&padded).collect();
-            grams.sort_unstable();
-            grams.dedup();
             for g in grams {
                 for &t in self.word_trigrams.get(&g).map_or(&[][..], Vec::as_slice) {
                     *shared.entry(t).or_default() += 1;
@@ -827,5 +827,17 @@ mod tests {
         };
         assert_eq!(ix.query("мельница туман", &ctx).len(), 12);
         assert!(!ix.query("мельнциа", &ctx).is_empty(), "a typo");
+    }
+
+    #[test]
+    fn repeated_trigram_words_still_match_under_fuzzy_query() {
+        let ix = Index::new(vec![item(
+            "n1",
+            "абабабабабаб шейдер",
+            NodeKind::Note,
+            None,
+        )]);
+        let ctx = Context::default();
+        assert_eq!(ix.query("абабабабабаб шейдре", &ctx).len(), 1);
     }
 }

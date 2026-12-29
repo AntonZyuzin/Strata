@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { keepTab } from '../focusTrap';
 import { EraserStrokes } from './eraser';
+import { displayKey } from './help';
 import { takesThreshold } from './ownIcons';
 
 type State = 'normal' | 'selected' | 'dimmed';
@@ -302,15 +303,17 @@ export function OwnIconDialog(props: {
         aria-modal="true"
         aria-labelledby="own-icon-title"
         tabIndex={-1}
-        title={t(locale, 'own.keys')}
+        title={displayKey(t(locale, 'own.keys'))}
         onKeyDown={(e) => {
           e.stopPropagation();
           keepTab(e, box.current);
           const k = e.key.toLowerCase();
-          if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'z' || k === 'y')) {
+          const isZ = e.code === 'KeyZ' || k === 'z';
+          const isY = e.code === 'KeyY' || k === 'y';
+          if ((e.ctrlKey || e.metaKey) && !e.altKey && (isZ || isY)) {
             // The eraser's strokes, one a step; the workspace's undo waits.
             e.preventDefault();
-            const again = k === 'y' || e.shiftKey;
+            const again = isY || e.shiftKey;
             if (again ? eraser.redo() : eraser.undo()) setStrokes((n) => n + 1);
           } else if (e.key === 'Escape') {
             e.preventDefault();
@@ -380,7 +383,7 @@ export function OwnIconDialog(props: {
               className="own-eraser"
               aria-pressed={erasing}
               aria-label={t(locale, 'own.eraser')}
-              title={t(locale, 'own.eraserHint')}
+              title={displayKey(t(locale, 'own.eraserHint'))}
               onClick={() => setErasing((on) => !on)}
             >
               <span

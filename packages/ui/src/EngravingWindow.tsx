@@ -43,19 +43,24 @@ interface Item {
 /** Decodes any image the WebView can show; SVG goes through <img>, so no script runs (07 §6.4). */
 async function decode(file: File): Promise<{ url: string; px: Pixels }> {
   const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const k = Math.min(1, DECODE_SIDE / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-  const w = Math.max(1, Math.round((img.naturalWidth || DECODE_SIDE) * k));
-  const h = Math.max(1, Math.round((img.naturalHeight || DECODE_SIDE) * k));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('2D canvas is not available');
-  ctx.drawImage(img, 0, 0, w, h);
-  return { url, px: { width: w, height: h, data: ctx.getImageData(0, 0, w, h).data } };
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, DECODE_SIDE / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || DECODE_SIDE) * k));
+    const h = Math.max(1, Math.round((img.naturalHeight || DECODE_SIDE) * k));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D canvas is not available');
+    ctx.drawImage(img, 0, 0, w, h);
+    return { url, px: { width: w, height: h, data: ctx.getImageData(0, 0, w, h).data } };
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    throw e;
+  }
 }
 
 function run(px: Pixels, params: StyleParams): { result: StyleResult; ms: number } {
@@ -147,21 +152,29 @@ export function EngravingWindow(props: { locale: Locale; onBack: () => void }) {
   const nextId = useRef(1);
   const input = useRef<HTMLInputElement>(null);
   const urls = useRef<string[]>([]);
+  const mounted = useRef(true);
 
   // Object URLs of the originals live as long as the window.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       for (const u of urls.current) URL.revokeObjectURL(u);
-    },
-    [],
-  );
+      urls.current = [];
+    };
+  }, []);
 
   const add = async (files: Iterable<File>) => {
     const added: Item[] = [];
     for (const file of files) {
+      if (!mounted.current) break;
       if (!file.type.startsWith('image/')) continue;
       try {
         const { url, px } = await decode(file);
+        if (!mounted.current) {
+          URL.revokeObjectURL(url);
+          break;
+        }
         urls.current.push(url);
         // The check of «Гравюра» (spike 9): its mode, whatever the default.
         const params = { ...DEFAULT_STYLE, mode: 'engraving' as const };

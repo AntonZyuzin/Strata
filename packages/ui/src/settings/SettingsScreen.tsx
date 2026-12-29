@@ -3,6 +3,7 @@ import { type Locale, type MessageKey, t } from '@strata/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { pickFolder } from '../backend';
 import { errorText } from '../errors';
+import { keepTab } from '../focusTrap';
 import { LocaleSwitch } from '../LocaleSwitch';
 import {
   CARD_MODES,
@@ -15,6 +16,7 @@ import {
   UPDATE_ANSWERS,
   WELCOME_MODES,
 } from '../prefs';
+import { displayKey } from '../workspace/help';
 
 /**
  * «Настройки» (✅ Q-06-23): a window the gear opens under itself (owner,
@@ -43,14 +45,19 @@ export function SettingsScreen(props: {
   // In front with the keyboard once, when it opens; a press elsewhere closes
   // it, the gear's own press is the gear's (it closes it by its click).
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     box.current?.focus();
     const away = (e: PointerEvent) => {
       const at = e.target instanceof Element ? e.target : null;
       if (box.current?.contains(at) || at?.closest('.tabbar-settings')) return;
+      saveNameRef.current();
       close.current();
     };
     window.addEventListener('pointerdown', away, true);
-    return () => window.removeEventListener('pointerdown', away, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
   const [saved, setSaved] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -92,19 +99,27 @@ export function SettingsScreen(props: {
     if (saved === null || v === saved) return;
     void home.setProfile({ name: v }).then((s) => setSaved(s.profile.name));
   };
+  const saveNameRef = useRef(saveName);
+  saveNameRef.current = saveName;
+  const closeWithSave = () => {
+    saveNameRef.current();
+    onClose();
+  };
 
   return (
     <section
       ref={box}
       className="window settings"
       role="dialog"
+      aria-modal="true"
       aria-labelledby="settings-title"
       data-profile={saved ?? ''}
       tabIndex={-1}
       onKeyDown={(e) => {
+        e.stopPropagation();
+        keepTab(e, box.current);
         if (e.key === 'Escape') {
-          e.stopPropagation();
-          onClose();
+          closeWithSave();
         }
       }}
     >
@@ -115,7 +130,7 @@ export function SettingsScreen(props: {
           className="window-close"
           aria-label={t(locale, 'settings.close')}
           title={t(locale, 'settings.close')}
-          onClick={onClose}
+          onClick={closeWithSave}
         >
           ×
         </button>
@@ -272,7 +287,7 @@ export function SettingsScreen(props: {
               <select
                 className="field"
                 aria-label={t(locale, 'settings.welcome')}
-                title={t(locale, 'settings.welcomeHint')}
+                title={displayKey(t(locale, 'settings.welcomeHint'))}
                 value={prefs.welcome}
                 onChange={(e) =>
                   onPrefs({ ...prefs, welcome: e.currentTarget.value as Prefs['welcome'] })

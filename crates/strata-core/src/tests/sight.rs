@@ -1085,3 +1085,184 @@ fn nobody_is_told_of_a_board_closed_to_them_whatever_is_done() {
         }
     }
 }
+
+#[test]
+fn pin_link_undo_is_refused_after_workspace_role_is_revoked() {
+    // N1: revoking workspace write permission blocks reverting `PinLink` text edits
+    // even if the user remains an editor on a board; `history()` also hides
+    // workspace-only undo steps when removed from the workspace.
+    let mut s = Space::new();
+    let root = s.w.root();
+    let folder = s.make("ann", &root, NodeKind::Network, "Папка");
+    let target = s.make("ann", &folder, NodeKind::Note, "Цель");
+    let note = s.make("bob", &root, NodeKind::Note, "Заметка");
+    let board = s.make("bob", &root, NodeKind::Board, "Доска");
+    s.write("bob", &note, "См. [[Цель]]");
+    s.act("bob", |w| {
+        w.pin_link(&note, "Цель", &target, false).expect("pin link")
+    });
+    assert_eq!(s.text(&note), "См. [[Папка/Цель]]");
+
+    // Downgrade Bob to Viewer in the workspace (still Owner of `board`).
+    s.members.insert("bob", Role::Viewer);
+    let undone = s.ask("bob", &json!({"call": "undo"}));
+    assert_eq!(undone["code"], "forbidden", "{undone}");
+    assert_eq!(s.text(&note), "См. [[Папка/Цель]]");
+
+    // Remove Bob from the workspace entirely (only has `board`).
+    s.members.remove("bob");
+    let history = s.ask("bob", &json!({"call": "history"}));
+    assert_eq!(history["history"]["undo"], Value::Null, "{history}");
+    let undone = s.ask("bob", &json!({"call": "undo"}));
+    assert_eq!(undone["code"], "forbidden", "{undone}");
+    assert_eq!(s.text(&note), "См. [[Папка/Цель]]");
+    let _ = board;
+}
+
+#[test]
+fn closed_board_does_not_leak_via_note_links_or_journal() {
+    // N3: neither active guessing with `[[Name]]` nor passive creation/renaming
+    // of a closed board may leak its existence through journal labels or `noticed`.
+    let mut s = Space::new();
+    let root = s.w.root();
+    let note = s.make("bob", &root, NodeKind::Note, "Заметка");
+    s.make("ann", &root, NodeKind::Board, "Секрет");
+
+    let rows = |s: &mut Space, who| {
+        s.ask(who, &json!({"call": "journal", "limit": 50}))["journal"]["entries"]
+            .as_array()
+            .cloned()
+            .expect("entries")
+    };
+
+    // Active oracle: linking to an existing closed board alongside a ghost must
+    // look identical in Bob's journal to linking to two nonexistent ghosts.
+    s.write("bob", &note, "[[Секрет]] [[Заглушка]]");
+    let after_hit = rows(&mut s, "bob");
+    assert_eq!(
+        after_hit[0]["label"]["key"], "core.change.links",
+        "must not become core.change.partly: {}",
+        after_hit[0]
+    );
+
+    // Passive leak: Bob already has a ghost `[[Дорожная]]`; Ann creates, renames,
+    // and trashes a closed board with that name. Bob must receive neither live
+    // `noticed.graph` events nor new journal entries.
+    s.write("bob", &note, "[[Дорожная]]");
+    let before_count = rows(&mut s, "bob").len();
+
+    let board = NodeId::new().to_text();
+    let (_, changes_make) = s.act("ann", |w| {
+        w.apply(
+            &[Op::CreateNode {
+                id: Some(board.clone()),
+                kind: NodeKind::Board,
+                name: "Дорожная".to_owned(),
+                net: root.clone(),
+                x: 10.0,
+                y: 20.0,
+            }],
+            Label::new("t.make"),
+        )
+        .expect("made")
+    });
+    let bob_sight = s.sight("bob");
+    assert!(
+        !s.w.noticed(&changes_make, &bob_sight).graph,
+        "creating a closed board matching Bob's ghost must not notify Bob"
+    );
+    assert_eq!(rows(&mut s, "bob").len(), before_count);
+
+    let (_, changes_rename) = s.act("ann", |w| {
+        w.apply(
+            &[Op::Rename {
+                id: board.clone(),
+                name: "Другое".to_owned(),
+            }],
+            Label::new("t.rename"),
+        )
+        .expect("renamed")
+    });
+    let bob_sight = s.sight("bob");
+    assert!(
+        !s.w.noticed(&changes_rename, &bob_sight).graph,
+        "renaming a closed board away from Bob's ghost must not notify Bob"
+    );
+    assert_eq!(rows(&mut s, "bob").len(), before_count);
+}
+
+#[test]
+fn closed_board_assets_purge_and_project_conversion_stay_private() {
+    // N14, N15, N16: closed boards never leak via purge, asset binding, or Project -> Task.
+    let mut s = Space::new();
+    let root = s.w.root();
+    let project = s.make("bob", &root, NodeKind::Project, "Проект");
+    let secret = s.make("ann", &project, NodeKind::Board, "Секрет");
+    let bob_note = s.make("bob", &root, NodeKind::Note, "Заметка");
+
+    // N15: Ann attaches an uploaded icon to her closed board; Bob must not bind it.
+    let icon = s
+        .act("ann", |w| w.put_asset(b"\x89PNG secret"))
+        .0
+        .expect("asset");
+    s.apply(
+        "ann",
+        Op::SetAttr {
+            id: secret.clone(),
+            key: "icon".to_owned(),
+            value: Some(crate::value::Val::str(format!("asset/{icon}/engraving"))),
+        },
+    )
+    .expect("ann sets icon");
+    assert!(
+        s.apply(
+            "bob",
+            Op::SetAttr {
+                id: bob_note.clone(),
+                key: "icon".to_owned(),
+                value: Some(crate::value::Val::str(format!("asset/{icon}/engraving"))),
+            },
+        )
+        .is_err(),
+        "Bob must not steal a closed board's icon SHA"
+    );
+
+    // N16: Bob sees `project` as empty and converts it to a Task; Ann's closed board
+    // lifts to `root` without revealing its existence to Bob.
+    s.apply(
+        "bob",
+        Op::SetKind {
+            id: project.clone(),
+            kind: NodeKind::Task,
+        },
+    )
+    .expect("project converts to task");
+    assert!(
+        s.view("ann", &root).0.contains(&"Секрет".to_owned()),
+        "Ann's closed board lifted to root"
+    );
+
+    // N14: Purging Ann's trashed closed board must not appear in Bob's journal or noticed().
+    let bob_before = s.ask("bob", &json!({"call": "journal", "limit": 50}))["journal"]["entries"]
+        .as_array()
+        .expect("entries")
+        .len();
+    s.apply(
+        "ann",
+        Op::Trash {
+            ids: vec![secret.clone()],
+        },
+    )
+    .expect("trashed");
+    let (_, purge_changes) = s.act("ann", |w| w.purge_trash(false).expect("purged"));
+    let bob_sight = s.sight("bob");
+    assert!(
+        !s.w.noticed(&purge_changes, &bob_sight).graph,
+        "purging a closed board must not notify Bob"
+    );
+    let bob_after = s.ask("bob", &json!({"call": "journal", "limit": 50}))["journal"]["entries"]
+        .as_array()
+        .expect("entries")
+        .len();
+    assert_eq!(bob_after, bob_before);
+}

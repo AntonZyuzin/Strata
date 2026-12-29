@@ -8,6 +8,7 @@ import { Icon, nodeIcon } from '../icons/Icon';
 import { dropSeries, pointerMoved } from '../pointer';
 import { Glyph } from '../TabBar';
 import type { CommandContext } from './commands';
+import { displayKey, onMac } from './help';
 import { completePath, missingSpan, pathQuery, pathRows } from './pathRows';
 import {
   groupRows,
@@ -415,7 +416,7 @@ export function SearchWindow(props: {
             value={query}
             placeholder={t(locale, PLACEHOLDER[lead])}
             aria-label={label}
-            title={t(locale, 'search.keys')}
+            title={displayKey(t(locale, 'search.keys'))}
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={true}
@@ -487,7 +488,7 @@ export function SearchWindow(props: {
                           type="button"
                           tabIndex={-1}
                           className="search-act"
-                          title={`${name} · ${keys}`}
+                          title={`${name} · ${displayKey(keys, onMac())}`}
                           onMouseDown={(e) => {
                             // Not the row's press; the keys stay in the field.
                             e.preventDefault();
@@ -505,7 +506,7 @@ export function SearchWindow(props: {
                 {row.tail ? (
                   // A command's key is said with it; the `+` only draws what the group's name says.
                   <span className="search-tail" aria-hidden={row.t !== 'command'}>
-                    {row.tail}
+                    {row.t === 'command' ? displayKey(row.tail, onMac()) : row.tail}
                   </span>
                 ) : null}
               </div>

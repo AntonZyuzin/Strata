@@ -191,3 +191,12 @@ export function keyName(token: string, mac: boolean): string {
 export function onMac(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
+
+/** Rewrites Windows/Linux shortcut strings (`Ctrl+`, `Alt+`, `Shift+`) to macOS signs (`⌘`, `⌥`, `⇧`). */
+export function displayKey(text: string, mac = onMac()): string {
+  if (!mac) return text;
+  return text
+    .replace(/\bCtrl\+/g, '⌘+')
+    .replace(/\bAlt\+/g, '⌥+')
+    .replace(/\bShift\+/g, '⇧+');
+}

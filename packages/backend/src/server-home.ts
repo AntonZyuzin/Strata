@@ -46,10 +46,14 @@ class ServerCore extends Core {
         if (!(e instanceof CoreError) || !e.code) throw e;
         throw new CoreError(words(e.code, e.message), e.invalid, e.code);
       }
-      if (!answer.startsWith('{"type":"error"')) return answer;
+      if (!answer.includes('"type":"error"')) return answer;
       // One with no code is worded too: the core speaks English and names ids.
-      const { code = 'other', ...said } = JSON.parse(answer) as { message: string; code?: string };
-      return JSON.stringify({ ...said, code, message: words(code, said.message) });
+      // `serde_json` emits object keys in alphabetical order, so `"type":"error"`
+      // is not always at the start of the JSON string.
+      const parsed = JSON.parse(answer) as { type?: unknown; message?: unknown; code?: unknown };
+      if (parsed.type !== 'error' || typeof parsed.message !== 'string') return answer;
+      const code = typeof parsed.code === 'string' ? parsed.code : 'other';
+      return JSON.stringify({ ...parsed, code, message: words(code, parsed.message) });
     });
   }
 

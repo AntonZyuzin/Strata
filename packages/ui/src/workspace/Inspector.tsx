@@ -39,7 +39,7 @@ export interface InspectorActions {
   rename(name: string): void;
   attr(key: AttrKey, value: string | number | null): void;
   assign(person: string, on: boolean): void;
-  addPerson(name: string): Promise<string>;
+  addPerson(name: string): Promise<string | null>;
   /** The node's own content document: its description, a note's text, a list's items. */
   content(): Promise<LoroDoc | null>;
   /** What a note's embeds name (13 §2.5); none — its text shows them as text. */
@@ -127,15 +127,21 @@ function Commit(props: {
   label: string;
   placeholder?: string;
   fresh?: boolean;
+  autoFocus?: boolean;
   onCommit: (v: string) => void;
   onCancel?: () => void;
 }) {
   const [v, setV] = useState(props.value);
   /** Esc was pressed: the blur that follows writes nothing. */
   const cancelled = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => setV(props.value), [props.value]);
+  useEffect(() => {
+    if (props.autoFocus) input.current?.focus();
+  }, [props.autoFocus]);
   return (
     <input
+      ref={input}
       className="field"
       aria-label={props.label}
       title={props.label}
@@ -150,6 +156,7 @@ function Commit(props: {
           return;
         }
         if (v.trim() !== props.value) props.onCommit(v.trim());
+        else props.onCancel?.();
         if (props.fresh) setV('');
       }}
       onKeyDown={(e) => {
@@ -178,7 +185,15 @@ function Title(props: {
 }) {
   const { locale } = props;
   const [editing, setEditing] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
   const shown = props.name || t(locale, 'note.untitled');
+  useEffect(() => {
+    if (!editing && returnFocus.current) {
+      returnFocus.current = false;
+      btn.current?.focus();
+    }
+  }, [editing]);
   if (props.fixed) {
     return (
       <h2>
@@ -203,8 +218,12 @@ function Title(props: {
           if (v && v !== props.name) props.onRename(v);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Enter') {
+            returnFocus.current = true;
+            e.currentTarget.blur();
+          }
           if (e.key === 'Escape') {
+            returnFocus.current = true;
             e.currentTarget.value = props.name;
             e.currentTarget.blur();
           }
@@ -216,6 +235,7 @@ function Title(props: {
   return (
     <h2>
       <button
+        ref={btn}
         type="button"
         className="ins-title-name"
         // A cut name shows whole in its tooltip; the text cursor says it edits.
@@ -506,9 +526,36 @@ export function Inspector(props: {
     ['network', 'project', 'note', 'board'].includes(n.kind) || (type !== null && viewable(type));
   // One fact once: a file open in its viewer is not played twice.
   const shown = props.viewerOpen ? null : a.fileUrl;
+  const asideRef = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
+
+  // If a focused control inside the inspector unmounts (e.g. removed chip/button), keep focus here.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check focus when inspector controls change
+  useEffect(() => {
+    if (!hadFocus.current) return;
+    const id = requestAnimationFrame(() => {
+      if (
+        hadFocus.current &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        asideRef.current?.querySelector<HTMLElement>('.window-close')?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [n, fixed, openable, adding]);
 
   return (
-    <aside className="window ws-inspector" aria-label={t(locale, 'ins.label', { name: n.name })}>
+    <aside
+      ref={asideRef}
+      className="window ws-inspector"
+      aria-label={t(locale, 'ins.label', { name: n.name })}
+      onFocusCapture={() => {
+        hadFocus.current = true;
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocus.current = false;
+      }}
+    >
       <header className="window-title ins-title">
         <span className="ins-kind" title={kindName} role="img" aria-label={kindName}>
           <Icon name={nodeIcon(n.kind, n)} />
@@ -600,7 +647,7 @@ export function Inspector(props: {
                     onCommit={(v) => a.attr('url', linkOf(v) || null)}
                   />
                 )}
-                {n.url ? (
+                {n.url && linkOf(n.url) ? (
                   <a
                     href={n.url}
                     target="_blank"
@@ -671,7 +718,7 @@ export function Inspector(props: {
               </dd>
               <dt className="ins-label">{t(locale, 'ins.assignees')}</dt>
               <dd className="ins-value ins-people">
-                {(n.assignees ?? []).map((id) => {
+                {(n.assignees ?? []).map((id, idx) => {
                   const p = people.find((x) => x.id === id);
                   const name = p?.name ?? id;
                   return fixed ? (
@@ -684,7 +731,19 @@ export function Inspector(props: {
                       type="button"
                       className="ins-chip"
                       title={t(locale, 'ins.unassign', { name })}
-                      onClick={() => a.assign(id, false)}
+                      onClick={() => {
+                        a.assign(id, false);
+                        requestAnimationFrame(() => {
+                          if (!document.activeElement || document.activeElement === document.body) {
+                            const chips =
+                              asideRef.current?.querySelectorAll<HTMLElement>('button.ins-chip');
+                            const next =
+                              chips?.[Math.min(idx, (chips?.length ?? 1) - 1)] ??
+                              asideRef.current?.querySelector<HTMLElement>('.ins-add');
+                            next?.focus();
+                          }
+                        });
+                      }}
                     >
                       <PersonName color={p?.color} name={name} />
                     </button>
@@ -695,13 +754,29 @@ export function Inspector(props: {
                 ) : adding ? (
                   <Commit
                     value=""
+                    autoFocus
                     label={t(locale, 'ins.personName')}
                     placeholder={t(locale, 'ins.personName')}
                     onCommit={(v) => {
                       setAdding(false);
-                      if (v) void a.addPerson(v).then((id) => a.assign(id, true));
+                      if (v)
+                        void a.addPerson(v).then((id) => {
+                          if (id) a.assign(id, true);
+                        });
+                      requestAnimationFrame(() => {
+                        if (!document.activeElement || document.activeElement === document.body) {
+                          asideRef.current?.querySelector<HTMLElement>('.ins-add')?.focus();
+                        }
+                      });
                     }}
-                    onCancel={() => setAdding(false)}
+                    onCancel={() => {
+                      setAdding(false);
+                      requestAnimationFrame(() => {
+                        if (!document.activeElement || document.activeElement === document.body) {
+                          asideRef.current?.querySelector<HTMLElement>('.ins-add')?.focus();
+                        }
+                      });
+                    }}
                   />
                 ) : (
                   <select

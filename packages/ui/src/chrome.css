@@ -2587,11 +2587,11 @@ input[type="date"].field::-webkit-calendar-picker-indicator {
   color: var(--st-color-text-muted);
 }
 
-/* Dialogs: a small window over a dimmed screen. */
+/* Dialogs: a small window over a dimmed screen. Above settings (15), notices (15), toasts (18), menus (20). */
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: 25;
   display: grid;
   place-items: center;
   background: rgb(0 0 0 / 0.45);
@@ -3523,7 +3523,7 @@ button.is-danger {
   position: absolute;
   top: calc(8 * var(--u));
   right: calc(8 * var(--u));
-  z-index: 30;
+  z-index: 15;
   display: flex;
   flex-direction: column;
   width: min(var(--panel-w, 46ch), calc(100% - 16 * var(--u)));
@@ -3770,6 +3770,11 @@ button.is-danger {
     64ch,
     calc(100% - var(--layers-w) - 32 * var(--u) - var(--gecko-w) - var(--minimap-w, 0px))
   );
+}
+
+/* Raise the path bar above side panels and content windows while its dropdown or editor is open. */
+.ws-path:has(.path-menu, .path-answer) {
+  z-index: 12;
 }
 
 /* Left of the properties panel when it is open, as the gecko. */
@@ -4951,5 +4956,20 @@ span.ins-chip {
   .is-current .kind-icon,
   [aria-selected="true"] .icon-own-mask {
     background: HighlightText;
+  }
+
+  /* Keep colour swatches meaningful and preserve selection/active-pane bars without box-shadow. */
+  .color-cell:not(.is-none),
+  .ins-swatch {
+    forced-color-adjust: none;
+    border: 1px solid ButtonText;
+  }
+
+  .layer-row.is-chosen {
+    border-left: 2px solid Highlight;
+  }
+
+  .workspace[data-split="on"] .proto-canvas.is-active::after {
+    border: 2px solid Highlight;
   }
 }

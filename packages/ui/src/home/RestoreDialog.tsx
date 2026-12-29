@@ -96,7 +96,8 @@ export function RestoreDialog(props: {
             aria-activedescendant={chosen ? `${ids}-${rows.indexOf(chosen)}` : undefined}
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') setIndex((i) => Math.min(rows.length - 1, i + 1));
+              if (e.key === 'ArrowDown')
+                setIndex((i) => (rows.length > 0 ? Math.min(rows.length - 1, i + 1) : 0));
               else if (e.key === 'ArrowUp') setIndex((i) => Math.max(0, i - 1));
               else if (e.key === 'Home') setIndex(0);
               else if (e.key === 'End') setIndex(Math.max(0, rows.length - 1));

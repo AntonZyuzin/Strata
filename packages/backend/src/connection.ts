@@ -178,6 +178,11 @@ export class Connection {
     return this.spaces.get(ws) ?? null;
   }
 
+  /** Whether `ws` is currently subscribed (including while offline or opening). */
+  isOpen(ws: string): boolean {
+    return this.spaces.has(ws);
+  }
+
   /** From now on `ws` is told of; its roles back. A workspace not there for one fails, `closed`. */
   open(ws: string): Promise<SpaceAccess> {
     return new Promise((done, fail) => {
@@ -197,6 +202,12 @@ export class Connection {
 
   leave(ws: string): void {
     this.spaces.delete(ws);
+    const waiting = this.opening.get(ws);
+    if (waiting) {
+      this.opening.delete(ws);
+      const e = new CoreError('left the workspace before it opened', false, 'closed');
+      for (const w of waiting) w.fail(e);
+    }
     if (this.now === 'online') this.say({ t: 'leave', ws });
   }
 
@@ -299,7 +310,9 @@ export class Connection {
 
   private lost(): void {
     this.dialled++;
+    const dead = this.line;
     this.line = null;
+    dead?.close();
     this.stopPing();
     this.become('offline');
     // Many windows of a restarted server do not come back in one moment.
@@ -315,9 +328,7 @@ export class Connection {
   private beat(): void {
     this.stopPing = this.time.after(PING, () => {
       if (this.pinged) {
-        const dead = this.line;
         this.lost();
-        dead?.close();
         return;
       }
       this.pinged = true;
@@ -406,6 +417,7 @@ export class Connection {
   private opened(ws: string, m: Record<string, unknown>): void {
     const waiting = this.opening.get(ws) ?? [];
     this.opening.delete(ws);
+    if (!this.spaces.has(ws)) return;
     if (typeof m.error === 'string') {
       const known = this.spaces.get(ws);
       this.spaces.delete(ws);

@@ -273,11 +273,49 @@ export function CommentLayer(props: {
   const movable = (x: Thread) =>
     may && (x.comments[0]?.author === me || c.role === 'editor' || c.role === 'owner');
 
+  const cancelDrag = useRef<(() => void) | null>(null);
+  const hadFocus = useRef(false);
+  useEffect(() => () => cancelDrag.current?.(), []);
+
+  // Restore focus to a pin or the board scene if a focused pin/card unmounts.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check focus when threads, open card, or draft change
+  useEffect(() => {
+    if (!hadFocus.current) return;
+    const id = requestAnimationFrame(() => {
+      if (
+        hadFocus.current &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        const next =
+          (c.open !== null
+            ? layer.current?.querySelector<HTMLElement>(`[data-pin="${c.open}"]`)
+            : null) ??
+          layer.current?.querySelector<HTMLElement>('.cmt-pin') ??
+          stage.current?.querySelector<HTMLElement>('.excalidraw');
+        next?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [threads.length, c.open, c.draft, stage]);
+
   const grab = (e: React.PointerEvent<HTMLButtonElement>, x: Thread, at: Pin) => {
     if (e.button !== 0) return;
+    cancelDrag.current?.();
     const el = e.currentTarget;
     const start = { x: e.clientX, y: e.clientY };
     let now: Pin | null = null;
+    const detach = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', end);
+      el.removeEventListener('pointercancel', end);
+      el.removeEventListener('lostpointercapture', end);
+      window.removeEventListener('keydown', end, true);
+      if (cancelDrag.current === abort) cancelDrag.current = null;
+    };
+    const abort = () => {
+      detach();
+      setDragged(null);
+    };
     const move = (m: PointerEvent) => {
       const [dx, dy] = [m.clientX - start.x, m.clientY - start.y];
       if (!now && (Math.hypot(dx, dy) < STILL || !movable(x))) return;
@@ -291,10 +329,7 @@ export function CommentLayer(props: {
         m.stopPropagation();
         now = null;
       }
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', end);
-      el.removeEventListener('pointercancel', end);
-      window.removeEventListener('keydown', end, true);
+      detach();
       setDragged(null);
       if (!now || m.type !== 'pointerup') return;
       // Let go of, the press is no click on the pin; it comes with the release or not at all.
@@ -312,9 +347,11 @@ export function CommentLayer(props: {
         .move(x.id, { ...spot, ...(x.at.w && x.at.h ? { w: x.at.w, h: x.at.h } : {}) })
         .catch(fail);
     };
+    cancelDrag.current = abort;
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
+    el.addEventListener('lostpointercapture', end);
     window.addEventListener('keydown', end, true);
   };
 
@@ -324,6 +361,12 @@ export function CommentLayer(props: {
       ref={layer}
       className="cmt-layer"
       data-own-keys
+      onFocusCapture={() => {
+        hadFocus.current = true;
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocus.current = false;
+      }}
       onKeyDown={(e) => {
         // A pin has the focus: its `Esc` leaves the mode, as over the board.
         if (e.key !== 'Escape' || e.defaultPrevented) return;

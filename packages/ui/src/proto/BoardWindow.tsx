@@ -17,7 +17,7 @@ import {
 import { type GlyphName, glyphUrl } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import type { LoroDoc } from 'loro-crdt';
-import { type CSSProperties, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Suspense, useEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
 import { CommentLayer } from '../server/comments/CommentLayer';
 import { CommentList } from '../server/comments/CommentList';
@@ -36,7 +36,7 @@ import {
   type WindowMode,
   WindowTitle,
 } from '../workspace/ContentWindow';
-import { onMac } from '../workspace/help';
+import { displayKey, onMac } from '../workspace/help';
 import { BoardWidget, widgetUndo } from './BoardWidgets';
 
 /** The widgets' buttons on the toolbar (ADR-0006 item 4). */
@@ -70,6 +70,7 @@ function pictureLink(data: DataTransfer): string | null {
 }
 
 const TOOL_BY_KEY = new Map(BOARD_TOOLS.map((k) => [BOARD_TOOL_KEYS[k], k]));
+const TOOL_BY_CODE = new Map(BOARD_TOOLS.map((k) => [`Key${BOARD_TOOL_KEYS[k]}`, k]));
 
 /** A text, a box or a radio: its keys are its own (06 §1.1). */
 function editable(target: EventTarget | null): boolean {
@@ -90,6 +91,8 @@ function toggle(target: EventTarget | null): boolean {
 export interface BoardUndo {
   undo: () => void;
   redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 /** Excalidraw's undo is its keys alone, its API only clears the history: the same press as by hand. */
@@ -215,37 +218,78 @@ export function BoardWindow(props: {
     setTool(k);
   };
   // The widgets' own undo, as long as the window is open (10 §9.2).
+  // Owned by an effect (not useMemo) so React StrictMode never reuses a freed WASM UndoManager.
   const doc = props.doc;
-  const undo = useMemo(() => (doc ? widgetUndo(doc) : null), [doc]);
-  useEffect(() => () => undo?.free(), [undo]);
+  const [undoEntry, setUndoEntry] = useState<{
+    doc: NonNullable<typeof doc>;
+    mgr: ReturnType<typeof widgetUndo>;
+  } | null>(null);
+  useEffect(() => {
+    if (!doc) {
+      setUndoEntry(null);
+      return;
+    }
+    const mgr = widgetUndo(doc);
+    setUndoEntry({ doc, mgr });
+    return () => {
+      setUndoEntry((cur) => (cur?.mgr === mgr ? null : cur));
+      mgr.free();
+    };
+  }, [doc]);
+  const undo = undoEntry && undoEntry.doc === doc ? undoEntry.mgr : null;
   // The bar's buttons undo as the keys do: what was changed last says whose
   // undo it is — the scene's own or the widgets'.
   const undoing = useRef(alone?.onUndo);
   undoing.current = alone?.onUndo;
   useEffect(() => {
-    if (!doc || !undo || viewOnly) return;
+    if (!doc || !undo || viewOnly) {
+      undoing.current?.(null);
+      return;
+    }
     let widgets = false;
-    let told = false;
+    let sceneUndo = false;
+    let sceneRedo = false;
+    const publish = () => {
+      const canUndo = undo.canUndo() || sceneUndo;
+      const canRedo = undo.canRedo() || sceneRedo;
+      undoing.current?.(
+        canUndo || canRedo
+          ? { undo: () => turn(true), redo: () => turn(false), canUndo, canRedo }
+          : null,
+      );
+    };
     const turn = (back: boolean) => {
       if (widgets && (back ? undo.canUndo() : undo.canRedo())) {
         if (back) undo.undo();
         else undo.redo();
+        publish();
+        return;
+      }
+      if (!back && !sceneRedo && undo.canRedo()) {
+        undo.redo();
+        publish();
+        return;
+      }
+      if (back && !sceneUndo && undo.canUndo()) {
+        undo.undo();
+        publish();
         return;
       }
       const scene = stage.current?.querySelector<HTMLElement>('.excalidraw');
       scene?.focus({ preventScroll: true });
       scene?.dispatchEvent(undoPress(back));
+      if (back) sceneRedo = true;
+      publish();
     };
     const off = doc.subscribe((e) => {
       if (e.by !== 'local') return;
       widgets = e.origin !== LOCAL;
-      if (told) return;
-      told = true;
-      undoing.current?.({ undo: () => turn(true), redo: () => turn(false) });
+      if (!widgets) sceneUndo = true;
+      publish();
     });
     return () => {
       off();
-      if (told) undoing.current?.(null);
+      undoing.current?.(null);
     };
   }, [doc, undo, viewOnly]);
   const ids = props.ids;
@@ -434,7 +478,7 @@ export function BoardWindow(props: {
           openInsert();
           return;
         }
-        const k = TOOL_BY_KEY.get(e.key.toUpperCase());
+        const k = TOOL_BY_CODE.get(e.code) ?? TOOL_BY_KEY.get(e.key.toUpperCase());
         if (!k || viewOnly) return;
         // Excalidraw would refuse the switch itself: the tool is the host's.
         e.preventDefault();
@@ -532,7 +576,7 @@ export function BoardWindow(props: {
                     type="button"
                     className="board-tool board-picture"
                     aria-label={t(locale, 'board.insertPicture')}
-                    title={t(locale, 'board.pictureHint')}
+                    title={displayKey(t(locale, 'board.pictureHint'))}
                     onClick={() => choosePicture()}
                   >
                     <span

@@ -149,8 +149,12 @@ export class Talk {
           const { threads, people } = v as { threads: Thread[]; people: Talker[] };
           this.become({ ready: true, threads, people: new Map(people.map((p) => [p.id, p])) });
         },
-        // The line is down or the board is closed: its window says so.
-        () => undefined,
+        // If access was revoked or the board is gone, drop stale cached threads.
+        (e: unknown) => {
+          if (e instanceof CoreError && (e.code === 'closed' || e.code === 'gone')) {
+            this.become({ ready: true, threads: [], people: new Map() });
+          }
+        },
       )
       .finally(() => {
         this.reading = null;

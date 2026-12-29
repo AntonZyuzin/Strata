@@ -456,8 +456,9 @@ impl Talk {
                         "UPDATE comments SET text = ?2, edited_at = ?3 WHERE id = ?1",
                         params![comment, text, now_ms()],
                     )?;
-                    // Named in it before, one has been told.
-                    let named = &named_in(text) - &named_in(&was);
+                    // Named in it before, one has been told; never notify the author themselves.
+                    let mut named = &named_in(text) - &named_in(&was);
+                    named.remove(me);
                     let heard = Heard {
                         thread: thread.clone(),
                         comment: comment.clone(),

@@ -1,6 +1,7 @@
 import { people as palette } from '@strata/design-tokens';
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { keepTab } from '../focusTrap';
 
 /** CSS px between the window and the canvas's edges. */
 const MARGIN = 8;
@@ -31,7 +32,11 @@ export function ColorPalette(props: {
   const [pos, setPos] = useState({ left: props.x, top: props.y });
 
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     row.current?.focus();
+    return () => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
 
   // At the cursor, clamped into the canvas one sees.
@@ -55,6 +60,8 @@ export function ColorPalette(props: {
     cell === 0 ? t(locale, 'ins.noColor') : t(locale, `colors.${cell}` as 'colors.1');
 
   const onKey = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    keepTab(e, box.current);
     if (/^[0-8]$/.test(e.key)) {
       e.preventDefault();
       pick(Number(e.key));
@@ -94,8 +101,17 @@ export function ColorPalette(props: {
         ref={box}
         className="tab-menu color-palette"
         role="dialog"
+        aria-modal="true"
         aria-label={label}
         style={{ left: pos.left, top: pos.top }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          keepTab(e, box.current);
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            props.onClose();
+          }
+        }}
       >
         <div className="tab-menu-header" aria-hidden="true">
           {label}

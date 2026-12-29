@@ -71,8 +71,39 @@ fn invalid(msg: impl Into<String>) -> CoreError {
     CoreError::Invalid(msg.into())
 }
 
-/// A folder name from a workspace name: no path separators or characters
-/// Windows refuses, at most 60 characters.
+/// Whether `name` (before its first dot) is a Windows reserved device name.
+fn is_windows_reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// A folder name from a workspace name: no path separators, characters, or
+/// reserved device names Windows refuses, at most 60 characters.
 fn folder_name(name: &str) -> String {
     let clean: String = name
         .trim()
@@ -89,6 +120,8 @@ fn folder_name(name: &str) -> String {
     let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if clean.is_empty() {
         "Strata".to_owned()
+    } else if is_windows_reserved(clean) {
+        format!("{clean}-ws")
     } else {
         clean.to_owned()
     }
@@ -461,8 +494,17 @@ impl Home {
     }
 
     /// A half-made workspace goes: an import that did not come in leaves
-    /// none behind (13 §3).
+    /// none behind (13 §3). Only removes workspaces with an active or
+    /// interrupted import so a completed workspace cannot be wiped by a race.
     fn drop_import(&mut self, desk: &mut Desk, id: &str) {
+        let pending = desk.started.iter().any(|t| t.workspace == id);
+        let active_or_interrupted = desk
+            .get_mut(id)
+            .is_some_and(|ws| ws.import_progress().is_some() || ws.interrupted().is_some());
+        if !pending && !active_or_interrupted {
+            return;
+        }
+        desk.started.retain(|t| t.workspace != id);
         desk.release(id);
         if let Ok(path) = self.forget(id) {
             let _ = std::fs::remove_dir_all(path);
@@ -513,6 +555,7 @@ impl Home {
     }
 
     pub fn preview(&self, id: &str) -> Option<Vec<u8>> {
+        self.entry(id).ok()?;
         std::fs::read(self.preview_path(id)).ok()
     }
 }

@@ -115,4 +115,15 @@ describe('the talk on a board (05 §15)', () => {
     await l.answer({ type: 'error', message: 'no', invalid: true, code: 'forbidden' });
     await refused;
   });
+
+  it('clears cached threads when access to the board is revoked', async () => {
+    const l = line();
+    const talk = new Talk(l.on, 'w', 'b');
+    await l.answer(told([thread('t', 'Секрет')]));
+    expect(talk.state.threads).toHaveLength(1);
+    l.say({ type: 'talk', ws: 'w', canvas: 'b' });
+    await l.answer({ type: 'error', message: 'closed', invalid: true, code: 'closed' });
+    expect(talk.state.threads).toEqual([]);
+    expect(talk.state.people.size).toBe(0);
+  });
 });

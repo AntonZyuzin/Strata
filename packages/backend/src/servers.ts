@@ -109,6 +109,7 @@ export class DeskCarrier implements Carrier {
     const { wires } = this.desk;
     let line: number | null = null;
     let over = false;
+    let closed = false;
     let busy = false;
     const waiting: string[] = [];
     const call = (c: object) => wires.call(JSON.stringify(c)).then(JSON.parse).then(checked);
@@ -122,13 +123,19 @@ export class DeskCarrier implements Carrier {
       busy = false;
     };
     const close = () => {
-      if (line !== null) void call({ call: 'close', line }).catch(() => undefined);
+      if (closed || line === null) return;
+      closed = true;
+      void call({ call: 'close', line }).catch(() => undefined);
     };
     wires
       .connect(this.origin, this.account, (e) => {
         if (e.type === 'open') on.open();
         else if (e.type === 'message') on.message(e.text);
-        else on.close();
+        else {
+          over = true;
+          close();
+          on.close();
+        }
       })
       .then(
         (n) => {
@@ -136,7 +143,10 @@ export class DeskCarrier implements Carrier {
           if (over) close();
           else void flush();
         },
-        () => on.close(),
+        () => {
+          over = true;
+          on.close();
+        },
       );
     return {
       send(text) {

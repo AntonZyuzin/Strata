@@ -62,14 +62,29 @@ fn options() -> Options {
 
 /// Reads links, tags and properties from a note's text.
 pub fn scan(text: &str) -> Scan {
+    enum OpenLink {
+        Wiki {
+            start: usize,
+            embed: bool,
+            dest: String,
+            label: String,
+            pothole: bool,
+        },
+        File {
+            start: usize,
+            embed: bool,
+            dest: String,
+        },
+        Other,
+    }
+
     let mut out = Scan::default();
     let mut code = 0usize;
     let mut meta: Option<String> = None;
     let mut in_meta = false;
-    // An open wikilink: its start, embed flag, destination, the label so far.
-    let mut open: Option<(usize, bool, String, String, bool)> = None;
-    // An open Markdown link to a file of the vault: its start, embed flag, path.
-    let mut file: Option<(usize, bool, String)> = None;
+    // Stack of open links/images so an inline image nested inside a link
+    // (`[![alt](https://...)](Note.md)`) pops independently of the outer link.
+    let mut stack: Vec<OpenLink> = Vec::new();
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => {
@@ -83,59 +98,72 @@ pub fn scan(text: &str) -> Scan {
                 link_type: LinkType::WikiLink { has_pothole },
                 dest_url,
                 ..
-            }) => {
-                open = Some((
-                    range.start,
-                    false,
-                    dest_url.into_string(),
-                    String::new(),
-                    has_pothole,
-                ))
-            }
+            }) => stack.push(OpenLink::Wiki {
+                start: range.start,
+                embed: false,
+                dest: dest_url.into_string(),
+                label: String::new(),
+                pothole: has_pothole,
+            }),
             Event::Start(Tag::Image {
                 link_type: LinkType::WikiLink { has_pothole },
                 dest_url,
                 ..
-            }) => {
-                open = Some((
-                    range.start,
-                    true,
-                    dest_url.into_string(),
-                    String::new(),
-                    has_pothole,
-                ))
-            }
+            }) => stack.push(OpenLink::Wiki {
+                start: range.start,
+                embed: true,
+                dest: dest_url.into_string(),
+                label: String::new(),
+                pothole: has_pothole,
+            }),
             Event::Start(Tag::Link {
                 link_type: LinkType::Inline,
                 dest_url,
                 ..
-            }) if local(&dest_url) => file = Some((range.start, false, dest_url.into_string())),
+            }) if local(&dest_url) => stack.push(OpenLink::File {
+                start: range.start,
+                embed: false,
+                dest: dest_url.into_string(),
+            }),
             Event::Start(Tag::Image {
                 link_type: LinkType::Inline,
                 dest_url,
                 ..
-            }) if local(&dest_url) => file = Some((range.start, true, dest_url.into_string())),
-            Event::End(TagEnd::Link | TagEnd::Image) => {
-                if let Some((start, embed, dest, label, pothole)) = open.take() {
+            }) if local(&dest_url) => stack.push(OpenLink::File {
+                start: range.start,
+                embed: true,
+                dest: dest_url.into_string(),
+            }),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => stack.push(OpenLink::Other),
+            Event::End(TagEnd::Link | TagEnd::Image) => match stack.pop() {
+                Some(OpenLink::Wiki {
+                    start,
+                    embed,
+                    dest,
+                    label,
+                    pothole,
+                }) => {
                     out.links.push(link(
                         &dest,
                         pothole.then_some(label),
                         embed,
                         start..range.end,
                     ));
-                } else if let Some((start, embed, dest)) = file.take() {
+                }
+                Some(OpenLink::File { start, embed, dest }) => {
                     let mut l = link(&percent_decode(&dest), None, embed, start..range.end);
                     l.markdown = true;
                     out.links.push(l);
                 }
-            }
+                Some(OpenLink::Other) | None => {}
+            },
             Event::Text(t) => {
                 if in_meta {
                     if let Some(m) = meta.as_mut() {
                         m.push_str(&t);
                     }
-                } else if let Some(o) = open.as_mut() {
-                    o.3.push_str(&t);
+                } else if let Some(OpenLink::Wiki { label, .. }) = stack.last_mut() {
+                    label.push_str(&t);
                 } else if code == 0 {
                     tags_in(&t, &mut out.tags);
                 }
@@ -901,5 +929,16 @@ mod tests {
         ] {
             assert!(checklist(not).is_none(), "{not:?} is a note");
         }
+    }
+
+    #[test]
+    fn nested_image_inside_local_markdown_link_keeps_outer_link_intact() {
+        let text = "[![badge](https://example.com/badge.svg)](OldNote.md)";
+        let scanned = scan(text);
+        assert_eq!(scanned.links.len(), 1);
+        assert_eq!(scanned.links[0].target, "OldNote.md");
+        assert!(scanned.links[0].markdown);
+        assert!(!scanned.links[0].embed);
+        assert_eq!(&text[scanned.links[0].range.clone()], text);
     }
 }

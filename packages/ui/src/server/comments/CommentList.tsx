@@ -1,5 +1,5 @@
 import { formatAgo, type Locale, t } from '@strata/i18n';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuEntry } from '../../ContextMenu';
 import { Glyph } from '../../TabBar';
 import { Avatar } from '../parts';
@@ -15,6 +15,8 @@ export function CommentList(props: { locale: Locale; c: Comments }) {
   const { locale, c } = props;
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
   const { threads, ready } = c.state;
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const all = listed(threads, c.shown, c.me);
@@ -70,11 +72,36 @@ export function CommentList(props: { locale: Locale; c: Comments }) {
       : threads.length > 0
         ? 'cmt.noneOpen'
         : 'cmt.none';
+  // Keep focus inside the comment list if a focused thread row disappears.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check focus when visible thread count changes
+  useEffect(() => {
+    if (!hadFocus.current) return;
+    const id = requestAnimationFrame(() => {
+      if (
+        hadFocus.current &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        const next =
+          asideRef.current?.querySelector<HTMLElement>('.cmt-row') ??
+          asideRef.current?.querySelector<HTMLElement>('.cmt-search') ??
+          asideRef.current?.querySelector<HTMLElement>('.window-close');
+        next?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [rows.length]);
   return (
     <aside
+      ref={asideRef}
       className="cmt-side"
       data-own-keys
       aria-label={t(locale, 'cmt.title')}
+      onFocusCapture={() => {
+        hadFocus.current = true;
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocus.current = false;
+      }}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented) return;
         e.preventDefault();

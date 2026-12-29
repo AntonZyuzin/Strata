@@ -1,8 +1,17 @@
 import type { NodeKind, PathHit, Resolved } from '@strata/backend';
 import { type Locale, t } from '@strata/i18n';
 import type { SearchClient } from '@strata/search';
-import { type CSSProperties, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { ContextMenu, type MenuEntry } from '../ContextMenu';
+import { activeOptionId, listboxId } from '../combobox';
 import { Icon, nodeIcon } from '../icons/Icon';
 import { Glyph } from '../TabBar';
 import { MENU_GAP, PathMenu, type PathRow, PathRows } from './PathMenu';
@@ -405,6 +414,16 @@ function PathEdit(props: {
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const asked = useRef(0);
+  const mounted = useRef(true);
+  const idBase = useId();
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      asked.current++;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     input.current?.focus();
@@ -413,30 +432,33 @@ function PathEdit(props: {
 
   const ask = (value: string) => {
     const ticket = ++asked.current;
-    void props.resolve(value).then((r) => {
-      if (ticket !== asked.current) return;
-      const [one] = r.found;
-      if (one && r.found.length === 1) {
-        props.onHit(one);
-        return;
-      }
-      setIndex(0);
-      if (r.found.length > 1) {
-        setAnswer({ kind: 'choice', hits: r.found });
-        return;
-      }
-      const missing = r.missing;
-      if (!missing) return;
-      const span = segmentSpans(value)[missing.at];
-      setAnswer({
-        kind: 'missing',
-        at: missing.at,
-        segment: span ? value.slice(span.start, span.end) : '',
-        near: missing.near,
-      });
-      // The segment that named nothing, chosen to be typed over.
-      if (span) input.current?.setSelectionRange(span.start, span.end);
-    });
+    void props
+      .resolve(value)
+      .then((r) => {
+        if (!mounted.current || ticket !== asked.current) return;
+        const [one] = r.found;
+        if (one && r.found.length === 1) {
+          props.onHit(one);
+          return;
+        }
+        setIndex(0);
+        if (r.found.length > 1) {
+          setAnswer({ kind: 'choice', hits: r.found });
+          return;
+        }
+        const missing = r.missing;
+        if (!missing) return;
+        const span = segmentSpans(value)[missing.at];
+        setAnswer({
+          kind: 'missing',
+          at: missing.at,
+          segment: span ? value.slice(span.start, span.end) : '',
+          near: missing.near,
+        });
+        // The segment that named nothing, chosen to be typed over.
+        if (span) input.current?.setSelectionRange(span.start, span.end);
+      })
+      .catch(() => undefined);
   };
 
   const hits = answer?.kind === 'choice' ? answer.hits : (answer?.near ?? []);
@@ -470,6 +492,8 @@ function PathEdit(props: {
   const missing = answer?.kind === 'missing';
   const label = t(locale, 'path.field');
   const said = missing ? t(locale, 'path.missing', { name: answer.segment }) : undefined;
+  const safeIndex = rows.length > 0 ? Math.min(index, rows.length - 1) : 0;
+  const expanded = answer !== null && rows.length > 0;
   return (
     <div className="ws-path-box is-editing">
       {answer ? (
@@ -478,8 +502,9 @@ function PathEdit(props: {
             <PathRows
               locale={locale}
               label={said ?? t(locale, 'path.choice')}
+              idBase={idBase}
               rows={rows}
-              index={Math.min(index, rows.length - 1)}
+              index={safeIndex}
               onIndex={setIndex}
               onPick={take}
               maxHeight={Math.max(0, props.room)}
@@ -495,6 +520,13 @@ function PathEdit(props: {
         ref={input}
         className="ws-path-input"
         value={text}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={expanded}
+        aria-controls={expanded ? listboxId(idBase) : undefined}
+        aria-activedescendant={
+          expanded ? activeOptionId(idBase, rows.length, safeIndex) : undefined
+        }
         aria-label={label}
         aria-invalid={missing || undefined}
         title={said ?? `${label} · ${t(locale, 'path.fieldKeys')}`}
@@ -513,9 +545,10 @@ function PathEdit(props: {
             if (answer) setAnswer(null);
             else props.onCancel();
           } else if (e.key === 'Enter') {
-            if (answer && rows.length > 0) take(Math.min(index, lastRow));
+            if (answer && rows.length > 0) take(safeIndex);
             else ask(text);
-          } else if (e.key === 'ArrowDown' && answer) setIndex((i) => Math.min(lastRow, i + 1));
+          } else if (e.key === 'ArrowDown' && answer)
+            setIndex((i) => (rows.length > 0 ? Math.min(lastRow, i + 1) : 0));
           else if (e.key === 'ArrowUp' && answer) setIndex((i) => Math.max(0, i - 1));
           else return;
           e.preventDefault();

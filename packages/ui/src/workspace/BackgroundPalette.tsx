@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { keepTab } from '../focusTrap';
 import { backgroundPixels, DOTS_DEFAULT, pictureKey, presetBackground } from './backgrounds';
 
 /** CSS px between the window and the canvas's edges. */
@@ -159,7 +160,10 @@ export function BackgroundPalette(props: {
   assetRef.current = props.asset;
   const ws = props.workspace;
   useEffect(() => {
-    if (!ws?.source.startsWith('asset:')) return;
+    if (!ws?.source.startsWith('asset:')) {
+      setInherited(swatchOf(ws));
+      return;
+    }
     let live = true;
     pictureSwatch(ws, (sha) => assetRef.current(sha)).then(
       (url) => {
@@ -173,7 +177,11 @@ export function BackgroundPalette(props: {
   }, [ws]);
 
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     row.current?.focus();
+    return () => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
 
   // At the menu's place, clamped into the canvas one sees.
@@ -234,8 +242,18 @@ export function BackgroundPalette(props: {
         ref={box}
         className="tab-menu bg-palette"
         role="dialog"
+        aria-modal="true"
         aria-label={label}
+        tabIndex={-1}
         style={{ left: pos.left, top: pos.top }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          keepTab(e, box.current);
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            props.onClose();
+          }
+        }}
       >
         {root ? (
           <div className="tab-menu-header" aria-hidden="true">

@@ -15,8 +15,9 @@ export function NoticesButton(props: {
   locale: Locale;
   home: ServerHome;
   onOpen: (n: Notice) => void;
+  onOpenChange?: ((open: boolean) => void) | undefined;
 }) {
-  const { locale, home } = props;
+  const { locale, home, onOpenChange } = props;
   const [rows, setRows] = useState<readonly Notice[] | null>(null);
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [open, setOpen] = useState(false);
@@ -47,6 +48,11 @@ export function NoticesButton(props: {
       .then(read)
       .catch(() => undefined);
   }, [home, read]);
+  useEffect(() => {
+    onOpenChange?.(open);
+    return () => onOpenChange?.(false);
+  }, [open, onOpenChange]);
+
   useEffect(() => {
     if (!open) return;
     box.current?.focus();

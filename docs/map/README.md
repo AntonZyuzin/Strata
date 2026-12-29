@@ -3,6 +3,14 @@
 Компактный машинно-проверяемый индекс (`pnpm map:lint`), общий для Claude Code, Antigravity, Codex и Qwen.
 Полная спецификация и архитектура — в [`../README.md`](../README.md), [`../05-domain-model.md`](../05-domain-model.md) и [`../15-architecture.md`](../15-architecture.md).
 
+## Карточки областей
+
+- [Ядро, хранилище, CLI и корпус форматов](areas/core.md)
+- [Сервер, сетевая синхронизация, права и клиент устройства](areas/network.md)
+- [2D-холст Pixi, 3D-вид «Стан» и раскладки](areas/canvas-3d.md)
+- [UI, доска, редактор заметок, списки, гекон и дизайн-система](areas/editors-ui.md)
+- [Чек-лист UX и доступности](ux-checklist.md)
+
 ## Области
 
 | Область | Точки входа | Риск |
@@ -10,17 +18,19 @@
 | Доменная модель (Rust, без IO) | `crates/strata-model/src/lib.rs` | высокий |
 | Ядро (Loro, SQLite, бэкапы, импорт, журнал) | `crates/strata-core/src/workspace.rs`, `crates/strata-core/src/api.rs` | высокий |
 | WASM-ядро для браузера | `crates/strata-core-wasm/src/lib.rs` | высокий |
-| Раскладки сети (`L`) | `crates/strata-layout/src/lib.rs` | средний |
-| Markdown / Поиск | `crates/strata-markdown/src/lib.rs`, `crates/strata-search/src/lib.rs` | средний |
+| CLI (`doctor`, `backup`, `serve`, `health`) | `crates/strata-cli/src/main.rs` | средний |
+| Раскладки сети (`L`, Rust + WASM + воркер) | `crates/strata-layout/src/lib.rs`, `crates/strata-layout-wasm/src/lib.rs`, `packages/layout/src/net-worker.ts` | средний |
+| Markdown / Поиск (Rust + WASM + воркер) | `crates/strata-markdown/src/lib.rs`, `crates/strata-search/src/lib.rs`, `crates/strata-search-wasm/src/lib.rs`, `packages/search/src/index.ts` | средний |
 | Свой сервер: права, комментарии, живая линия | `crates/strata-server/src/lib.rs`, `crates/strata-server/src/roles.rs`, `crates/strata-server/src/space.rs` | высокий |
 | Серверы на устройстве | `crates/strata-client/src/lib.rs`, `packages/backend/src/connection.ts`, `packages/ui/src/server/ServerShell.tsx` | высокий |
-| Десктоп Tauri 2 | `crates/strata-desktop` | высокий |
-| Синхронизация и бэкенд-клиент | `packages/backend/src/sync.ts` | высокий |
-| UI (React 19 + Vite, панели, окна, e2e) | `packages/ui/src/Shell.tsx` | средний |
-| 2D-холст Pixi (вне React, шейдеры) | `packages/canvas/src/looks.ts` | высокий |
+| Десктоп Tauri 2 | `crates/strata-desktop/src/lib.rs` | высокий |
+| Синхронизация и бэкенд-клиент | `packages/backend/src/sync.ts`, `packages/backend/src/browser.ts` | высокий |
+| UI (React 19 + Vite, панели, окна, e2e) | `packages/ui/src/Shell.tsx`, `packages/ui/src/workspace/WorkspaceScreen.tsx` | средний |
+| 2D-холст Pixi (вне React, шейдеры) | `packages/canvas/src/editor.ts`, `packages/canvas/src/view.ts`, `packages/canvas/src/looks.ts` | высокий |
 | 3D-вид «Стан» (three.js) | `packages/view3d/src/shelfview.ts`, на экране — `packages/ui/src/workspace/space3d/space3d.ts` | средний |
-| Редактор заметок / Доска / Компаньон | `packages/editor/src/embeds.ts`, `packages/board/src/binding.ts`, `packages/gecko/src/geckoEngine.ts` | средний |
-| Локализация RU + EN | `packages/i18n/src/index.ts` | низкий |
+| Редактор заметок / Доска / Список / Компаньон | `packages/editor/src/editor.ts`, `packages/board/src/binding.ts`, `packages/checklist/src/checklist.ts`, `packages/gecko/src/geckoEngine.ts` | средний |
+| Дизайн-токены и локализация RU + EN | `packages/design-tokens/src/index.ts`, `packages/i18n/src/index.ts` | низкий |
+| Бенчмарки и корпус форматов (NFR-78) | `packages/bench`, `corpus/README.md` | средний |
 
 ## Граф кода (`ai-graph` поверх `codebase-memory-mcp`)
 

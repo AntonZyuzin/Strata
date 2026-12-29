@@ -1,6 +1,7 @@
 import { type Locale, t } from '@strata/i18n';
 import { useEffect, useMemo, useRef } from 'react';
 import { isTauri } from '../backend';
+import { keepTab } from '../focusTrap';
 import { HELP, keysText, onMac } from './help';
 
 /**
@@ -17,7 +18,11 @@ export function HelpWindow(props: { locale: Locale; onClose: () => void }) {
   const desktop = useMemo(isTauri, []);
 
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
     box.current?.focus();
+    return () => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, []);
 
   return (
@@ -31,12 +36,13 @@ export function HelpWindow(props: { locale: Locale; onClose: () => void }) {
         ref={box}
         className="window help-window"
         role="dialog"
+        aria-modal="true"
         aria-labelledby="help-title"
         tabIndex={-1}
         onKeyDown={(e) => {
-          if (e.key !== 'Escape') return;
           e.stopPropagation();
-          props.onClose();
+          keepTab(e, box.current);
+          if (e.key === 'Escape') props.onClose();
         }}
       >
         <header className="window-title">

@@ -368,9 +368,18 @@ impl<S: Store> Workspace<S> {
     /// What of `changes` a person of `sight` may be told: a write about a
     /// node closed to them is none of it, whatever network it was in.
     pub fn noticed(&self, changes: &Changes, sight: &Sight) -> Noticed {
-        let sees = |id: &String| NodeId::parse(id).is_ok_and(|n| self.role_by(sight, n).is_some());
+        let sees_node = |n: NodeId| self.role_by(sight, n).is_some();
+        let sees = |id: &String| NodeId::parse(id).is_ok_and(sees_node);
+        let graph = changes
+            .touched
+            .iter()
+            .any(|ids| !ids.is_empty() && ids.iter().all(sees))
+            || changes.links.iter().any(|cs| {
+                self.links_seen(cs, sees_node)
+                    || self.links_for_edited_docs(cs, &changes.docs, sees_node)
+            });
         Noticed {
-            graph: changes.touched.iter().any(|ids| ids.iter().all(sees)),
+            graph,
             docs: changes
                 .docs
                 .iter()
@@ -383,7 +392,131 @@ impl<S: Store> Workspace<S> {
         }
     }
 
+    /// Whether a derived `core.change.links` changeset changes anything visible
+    /// under `sees` (05 §16 rule 2): a link to a hidden board renders as a
+    /// ghost, so swapping a ghost with a wire to a hidden board is a no-op,
+    /// while adding/removing a link on a visible note is always visible
+    /// identically whether the target is a hidden board or does not exist.
+    fn links_seen(&self, cs: &Changeset, sees: impl Fn(NodeId) -> bool) -> bool {
+        let ends = self.ends_in(cs);
+        let mut before_ghostish: HashMap<NodeId, usize> = HashMap::new();
+        let mut after_ghostish: HashMap<NodeId, usize> = HashMap::new();
+        for w in &cs.writes {
+            if w.doc.starts_with("index/") {
+                match w.map.as_str() {
+                    "itemsDue" => {
+                        if NodeId::parse(&w.key).is_ok_and(&sees) {
+                            return true;
+                        }
+                    }
+                    "edge" => {
+                        let edge_of = |v: &Option<Val>| {
+                            let v = v.as_ref()?;
+                            let from = v.get("from").and_then(Val::as_str)?;
+                            let from = NodeId::parse(from).ok()?;
+                            let to = v
+                                .get("to")
+                                .and_then(Val::as_str)
+                                .and_then(|s| NodeId::parse(s).ok());
+                            let ghost = v.get("ghost").and_then(Val::as_str);
+                            Some((from, to, ghost))
+                        };
+                        let before = edge_of(&w.before);
+                        let after = edge_of(&w.after);
+                        let from = before.or(after).map(|(f, _, _)| f);
+                        if !from.is_some_and(&sees) {
+                            continue;
+                        }
+                        let visible_to = |e: Option<(NodeId, Option<NodeId>, Option<&str>)>| {
+                            e.and_then(|(_, to, _)| to).is_some_and(&sees)
+                        };
+                        if visible_to(before) || visible_to(after) {
+                            return true;
+                        }
+                        // A ghost whose spelling changed in place (same key, both ghosts).
+                        if let (Some((_, None, Some(a))), Some((_, None, Some(b)))) =
+                            (before, after)
+                            && a != b
+                        {
+                            return true;
+                        }
+                    }
+                    "edgeOrigin" => {
+                        let Some((wire, origin)) = w.key.split_once('|') else {
+                            continue;
+                        };
+                        let wire_ids = ends(&w.doc, wire);
+                        let Some(from) = wire_ids
+                            .first()
+                            .and_then(|s| NodeId::parse(s).ok())
+                            .filter(|&f| sees(f))
+                        else {
+                            continue;
+                        };
+                        let to = wire_ids.get(1).and_then(|s| NodeId::parse(s).ok());
+                        if to.is_some_and(&sees) {
+                            return true;
+                        }
+                        if origin == "text" {
+                            if w.before.is_some() {
+                                *before_ghostish.entry(from).or_default() += 1;
+                            }
+                            if w.after.is_some() {
+                                *after_ghostish.entry(from).or_default() += 1;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            } else if let Some(net) = w.doc.strip_prefix("net/")
+                && w.map == "route"
+                && NodeId::parse(net).is_ok_and(&sees)
+                && let Some((a, b)) = w.key.split_once('|')
+                && NodeId::parse(a).is_ok_and(&sees)
+                && NodeId::parse(b).is_ok_and(&sees)
+            {
+                return true;
+            }
+        }
+        before_ghostish != after_ghostish
+    }
+
+    /// When a visible note's text itself was edited in the same call (e.g.
+    /// replacing `[[Ghost1]]` with `[[Ghost2]]`), observers of the note refresh
+    /// its ghost wires even when the net ghost count stayed equal.
+    fn links_for_edited_docs(
+        &self,
+        cs: &Changeset,
+        docs: &BTreeSet<String>,
+        sees: impl Fn(NodeId) -> bool,
+    ) -> bool {
+        if docs.is_empty() {
+            return false;
+        }
+        let edited: HashSet<NodeId> = docs
+            .iter()
+            .filter_map(|d| d.strip_prefix("content/"))
+            .filter_map(|id| NodeId::parse(id).ok())
+            .filter(|&n| sees(n))
+            .collect();
+        if edited.is_empty() {
+            return false;
+        }
+        let ends = self.ends_in(cs);
+        cs.writes.iter().any(|w| {
+            w.doc.starts_with("index/")
+                && matches!(w.map.as_str(), "edge" | "edgeOrigin")
+                && super::journal::ids_of(w, &ends)
+                    .first()
+                    .and_then(|id| NodeId::parse(id).ok())
+                    .is_some_and(|from| edited.contains(&from))
+        })
+    }
+
     /// The nodes each write and text of `cs` is about, once each set.
+    /// Workspace-wide metadata (`manifest` and `sys` other than `purged`) is
+    /// attributed to the root network so workspace members see it while
+    /// board-only guests do not.
     pub(super) fn touches(&self, cs: &Changeset) -> BTreeSet<Vec<String>> {
         let ends = self.ends_in(cs);
         let texts = cs
@@ -393,24 +526,40 @@ impl<S: Store> Workspace<S> {
             .map(|id| vec![id.to_owned()]);
         cs.writes
             .iter()
-            .map(|w| super::journal::ids_of(w, &ends))
+            .map(|w| {
+                if w.doc == "manifest" || (w.doc == "sys" && w.map != "purged") {
+                    vec![self.root.to_text()]
+                } else {
+                    super::journal::ids_of(w, &ends)
+                }
+            })
             .chain(texts)
             .collect()
     }
 
     /// How much of `cs` the person of the call sees: all, some or none of it.
     pub(super) fn sees_of(&self, cs: &Changeset) -> Part {
+        if cs.origin == strata_model::ChangesetOrigin::System && cs.label.key == "core.change.links"
+        {
+            return if self.links_seen(cs, |n| self.sees(n)) {
+                Part::All
+            } else {
+                Part::None
+            };
+        }
         let touches = self.touches(cs);
         let seen = touches
             .iter()
             .filter(|ids| {
-                ids.iter()
-                    .all(|id| NodeId::parse(id).is_ok_and(|n| self.sees(n)))
+                !ids.is_empty()
+                    && ids
+                        .iter()
+                        .all(|id| NodeId::parse(id).is_ok_and(|n| self.sees(n)))
             })
             .count();
         match seen {
-            _ if seen == touches.len() => Part::All,
             0 => Part::None,
+            _ if seen == touches.len() => Part::All,
             _ => Part::Some,
         }
     }
@@ -423,9 +572,14 @@ impl<S: Store> Workspace<S> {
         skipped
             .into_iter()
             .filter(|w| {
-                super::journal::ids_of(w, &|doc, wire| self.wire_ends(doc, wire))
-                    .iter()
-                    .all(|id| NodeId::parse(id).is_ok_and(|n| self.sees(n)))
+                if w.doc == "manifest" || (w.doc == "sys" && w.map != "purged") {
+                    return self.sees(self.root);
+                }
+                let ids = super::journal::ids_of(w, &|doc, wire| self.wire_ends(doc, wire));
+                !ids.is_empty()
+                    && ids
+                        .iter()
+                        .all(|id| NodeId::parse(id).is_ok_and(|n| self.sees(n)))
             })
             .collect()
     }

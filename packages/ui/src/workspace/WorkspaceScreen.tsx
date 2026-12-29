@@ -470,6 +470,7 @@ export function keepsFocusFromCanvas(state: {
   colorPick: unknown;
   bgPick: unknown;
   help: boolean;
+  journal: boolean;
   search: unknown;
   removal: unknown;
   emptying: unknown;
@@ -487,6 +488,7 @@ export function keepsFocusFromCanvas(state: {
     state.colorPick !== null ||
     state.bgPick !== null ||
     state.help ||
+    state.journal ||
     state.search !== null ||
     state.removal !== null ||
     state.emptying !== null ||
@@ -893,6 +895,15 @@ export function WorkspaceScreen(props: {
   const blobs = useRef(new Map<string, Blob>());
   /** Object URLs being made: a second asker waits for the same one (13 §2.5). */
   const making = useRef(new Map<string, Promise<string>>());
+  /** Generation counter so asset reads settling after tab switch or unmount do not leak object URLs. */
+  const urlsGen = useRef(0);
+  const revokeUrls = useCallback(() => {
+    urlsGen.current++;
+    for (const url of urls.current.values()) URL.revokeObjectURL(url);
+    urls.current.clear();
+    blobs.current.clear();
+    making.current.clear();
+  }, []);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
   /** Fetches the previews of these link assets (✅ Q-13-16); set with the canvas. */
@@ -2465,6 +2476,7 @@ export function WorkspaceScreen(props: {
       cancelled = true;
       unfollow?.();
       if (trashTimer) clearTimeout(trashTimer);
+      if (detailsTimer) clearTimeout(detailsTimer);
       window.removeEventListener('pagehide', leave);
       void docs.current?.flush().finally(() => docs.current?.destroy());
       for (const r of resolvers.current.values()) r.dispose();
@@ -2482,6 +2494,7 @@ export function WorkspaceScreen(props: {
         p.view = null;
       }
       view?.destroy();
+      revokeUrls();
     };
   }, []);
 
@@ -2512,7 +2525,8 @@ export function WorkspaceScreen(props: {
     sending !== null ||
     interrupted !== null ||
     importReport !== null ||
-    ownPick !== null;
+    ownPick !== null ||
+    journal;
   /** A note's window waits for its text: the keys are its own, not the canvas's (06 §13.1). */
   const noteWaits = note !== null && note.doc === null;
   /** Anything that holds the keys over the canvas (Д3). */
@@ -2541,6 +2555,7 @@ export function WorkspaceScreen(props: {
     colorPick,
     bgPick,
     help,
+    journal,
     search: searching?.lead === 'create' ? null : searching,
     removal,
     emptying,
@@ -2647,7 +2662,7 @@ export function WorkspaceScreen(props: {
     ps.active = which;
     const to = activePane(ps);
     from.editor?.setOverlayOpen(true);
-    to.editor?.setOverlayOpen(false);
+    to.editor?.setOverlayOpen(overlayOpenRef.current);
     setSplit((s) => (s ? { ...s, active: which } : s));
     setNet(to.info);
     setEntry(to.entry);
@@ -2713,8 +2728,20 @@ export function WorkspaceScreen(props: {
   useLayoutEffect(() => {
     // On the way there or back (08 §7) neither view takes keys.
     if (view3d === 'to3d' || view3d === 'to2d') return;
-    // The search window and a modal list take their own keys while open.
-    if (searching || covered || help || modal) return;
+    // The search window, palettes, content windows with focus, and modals take their own keys.
+    if (
+      searching ||
+      covered ||
+      help ||
+      modal ||
+      colorPick ||
+      iconPick ||
+      bgPick ||
+      boardFocus ||
+      viewerFocus ||
+      noteWaits
+    )
+      return;
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       // A field keeps its keys, and so does a window over the 3D view
@@ -2756,14 +2783,42 @@ export function WorkspaceScreen(props: {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [view3d, searching, covered, help, modal, name, mapCtx, removal, toggleSplit]);
+  }, [
+    view3d,
+    searching,
+    covered,
+    help,
+    modal,
+    colorPick,
+    iconPick,
+    bgPick,
+    boardFocus,
+    viewerFocus,
+    noteWaits,
+    name,
+    mapCtx,
+    removal,
+    toggleSplit,
+  ]);
 
   // `Ctrl+F`, `Ctrl+O`, `Ctrl+P` (09 §3.1): the search window, on the canvas
   // and in 3D, from a text and a window's content too (06 §1.1) —
   // caught before the note's editor and Excalidraw, whose «open» asks for a file.
   useLayoutEffect(() => {
     if (view3d === 'to3d' || view3d === 'to2d') return;
-    if (searching || covered || help || modal || name || mapCtx) return;
+    if (
+      searching ||
+      covered ||
+      help ||
+      modal ||
+      name ||
+      mapCtx ||
+      colorPick ||
+      iconPick ||
+      bgPick ||
+      noteWaits
+    )
+      return;
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
       if (e.code !== 'KeyF' && e.code !== 'KeyO' && e.code !== 'KeyP') return;
@@ -2777,7 +2832,20 @@ export function WorkspaceScreen(props: {
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [view3d, searching, covered, help, modal, name, mapCtx, openSearch]);
+  }, [
+    view3d,
+    searching,
+    covered,
+    help,
+    modal,
+    name,
+    mapCtx,
+    colorPick,
+    iconPick,
+    bgPick,
+    noteWaits,
+    openSearch,
+  ]);
 
   // A window opened over the 3D view belongs to it (08 §6.3): back in 2D it
   // stays only for a node of the canvas's network.
@@ -2911,7 +2979,21 @@ export function WorkspaceScreen(props: {
   // The history's and the marks' keys (06 §10.3), on the canvas and in
   // 3D; a layout effect for the same reason as the view's keys above.
   useLayoutEffect(() => {
-    if (view3d === 'to3d' || view3d === 'to2d' || searching || covered || modal) return;
+    if (
+      view3d === 'to3d' ||
+      view3d === 'to2d' ||
+      searching ||
+      covered ||
+      help ||
+      modal ||
+      colorPick ||
+      iconPick ||
+      bgPick ||
+      boardFocus ||
+      viewerFocus ||
+      noteWaits
+    )
+      return;
     // A digit held: its timer, or -1 once the mark is set.
     const held = new Map<string, number>();
     const down = (e: KeyboardEvent) => {
@@ -2962,7 +3044,23 @@ export function WorkspaceScreen(props: {
       window.removeEventListener('keyup', up);
       for (const timer of held.values()) if (timer >= 0) window.clearTimeout(timer);
     };
-  }, [view3d, searching, covered, modal, name, walk, setMark, goMark]);
+  }, [
+    view3d,
+    searching,
+    covered,
+    help,
+    modal,
+    colorPick,
+    iconPick,
+    bgPick,
+    boardFocus,
+    viewerFocus,
+    noteWaits,
+    name,
+    walk,
+    setMark,
+    goMark,
+  ]);
 
   /** The canvas one sees, page px: the properties panel covers its right (review 2026-10-24). */
   const seenBounds = (): DOMRect | undefined => {
@@ -3040,10 +3138,29 @@ export function WorkspaceScreen(props: {
     docs.current = makeDocs.current();
     for (const r of resolvers.current.values()) r.dispose();
     resolvers.current.clear();
+    revokeUrls();
+    setFileUrl(null);
     setNote(null);
     setBoard(null);
+    setBoardFocus(false);
     setViewer(null);
     setViewerFocus(false);
+    setJournal(false);
+    setHelp(false);
+    setRemoval(null);
+    setEmptying(null);
+    setSending(null);
+    setInterrupted(null);
+    setOwnPick(null);
+    setIconPick(null);
+    setColorPick(null);
+    setBgPick(null);
+    setExternal(null);
+    setSearching(null);
+    setCtx(null);
+    setMapCtx(null);
+    setInfo(null);
+    setName(null);
     setTrash(null);
     // Nodes cut or copied belong to the workspace they came from.
     clipRef.current = null;
@@ -3055,7 +3172,7 @@ export function WorkspaceScreen(props: {
     setMarks(loadMarks(readLocal(marksKey(opened.workspace.id))));
     netRef.current = opened.root;
     void loadRef.current(opened.root);
-  }, [opened]);
+  }, [opened, revokeUrls]);
 
   // A report is shown once; the palette opens it again (13 §3.6).
   useEffect(() => reportShown(opened.workspace.id), [opened.workspace.id]);
@@ -3659,16 +3776,20 @@ export function WorkspaceScreen(props: {
     if (known) return Promise.resolve(known);
     const going = making.current.get(key);
     if (going) return going;
+    const gen = urlsGen.current;
     const made = core
       .asset(sha)
       .then((bytes) => {
+        if (urlsGen.current !== gen) throw new Error('workspace closed');
         const blob = new Blob([new Uint8Array(bytes)], { type: mime });
         const url = URL.createObjectURL(blob);
         urls.current.set(key, url);
         blobs.current.set(url, blob);
         return url;
       })
-      .finally(() => making.current.delete(key));
+      .finally(() => {
+        if (making.current.get(key) === made) making.current.delete(key);
+      });
     making.current.set(key, made);
     return made;
   };
@@ -4466,12 +4587,17 @@ export function WorkspaceScreen(props: {
             ),
           addPerson: async (name) => {
             const id = newId();
+            let ok = true;
             await coreStep(
               // The core gives the next colour of the palette (07 §2.2).
               [{ op: 'addPerson', id, name }],
               'change.assign',
               { name },
-            ).catch(failed);
+            ).catch((e: unknown) => {
+              ok = false;
+              failed(e);
+            });
+            if (!ok) return null;
             const ppl = await core.people();
             peopleRef.current = ppl;
             setPeople(ppl);

@@ -377,7 +377,12 @@ export function Shell(props: {
           setPending(id);
           void act(async () => {
             await away();
-            show(await home.open(id));
+            try {
+              show(await home.open(id));
+            } catch (e) {
+              await toHome();
+              throw e;
+            }
           }).finally(() => setPending(null));
         }}
         onClose={(id) =>
@@ -399,8 +404,14 @@ export function Shell(props: {
             await away();
             await home.release(id);
             const next = rest[Math.min(at, rest.length - 1)];
-            if (next) show(await home.open(next.id));
-            else await toHome();
+            if (next) {
+              try {
+                show(await home.open(next.id));
+              } catch (e) {
+                await toHome();
+                throw e;
+              }
+            } else await toHome();
           })
         }
         onNew={create}
@@ -436,7 +447,9 @@ export function Shell(props: {
             home={home}
             opened={opened}
             prefs={prefs}
-            covered={settings || welcome || keys}
+            covered={
+              settings || welcome || keys || asking || placeAsk || offer !== null || connecting
+            }
             app={{
               save,
               open: openArchive,

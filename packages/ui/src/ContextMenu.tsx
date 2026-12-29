@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Glyph } from './TabBar';
+import { displayKey } from './workspace/help';
 
 /**
  * A context menu (07 §8.2: `surface-raised`, 1u frame, `shadow-menu`, rows
@@ -37,6 +38,7 @@ export function ContextMenu(props: {
   onClose: () => void;
 }) {
   const { items, onClose } = props;
+  const ids = useId();
   const box = useRef<HTMLDivElement>(null);
   /** Who had the keys as it opened. */
   const [from] = useState(() => document.activeElement);
@@ -78,13 +80,18 @@ export function ContextMenu(props: {
   }, []);
 
   const step = (d: number) => {
-    if (items.length === 0) return;
-    let i = current;
+    if (items.length === 0 || items.every((item) => item.disabled)) {
+      setCurrent(-1);
+      return;
+    }
+    let i = current < 0 ? (d > 0 ? -1 : 0) : current;
     for (let k = 0; k < items.length; k++) {
       i = (i + d + items.length) % items.length;
-      if (!items[i]?.disabled) break;
+      if (!items[i]?.disabled) {
+        setCurrent(i);
+        return;
+      }
     }
-    setCurrent(i);
   };
 
   const choose = (i: number) => {
@@ -94,12 +101,18 @@ export function ContextMenu(props: {
     item.onSelect();
   };
 
+  const activeId =
+    current >= 0 && current < items.length && !items[current]?.disabled
+      ? `${ids}-${current}`
+      : undefined;
+
   return (
     <div
       ref={box}
       className="context-menu"
       role="menu"
       aria-label={props.label}
+      aria-activedescendant={activeId}
       tabIndex={-1}
       data-ticks={ticks || undefined}
       style={{ left: at.x, top: at.y, ...(props.width ? { width: `${props.width}ch` } : {}) }}
@@ -108,14 +121,15 @@ export function ContextMenu(props: {
         e.stopPropagation();
         if (e.key === 'ArrowDown') step(1);
         else if (e.key === 'ArrowUp') step(-1);
-        else if (e.key === 'Enter') choose(current);
-        else if (e.key === 'Escape') close();
+        else if (e.key === 'Enter' || e.key === ' ') choose(current);
+        else if (e.key === 'Escape' || e.key === 'Tab') close();
         else return;
         e.preventDefault();
       }}
     >
       {items.map((item, i) => {
         const row = {
+          id: `${ids}-${i}`,
           'aria-disabled': item.disabled || undefined,
           className: [
             'context-menu-row',
@@ -139,7 +153,7 @@ export function ContextMenu(props: {
             <span className="context-menu-label" title={item.title ?? item.label}>
               {item.label}
             </span>
-            {item.hint ? <span className="context-menu-hint">{item.hint}</span> : null}
+            {item.hint ? <span className="context-menu-hint">{displayKey(item.hint)}</span> : null}
           </>
         );
         if (item.checked !== undefined && item.radio) {

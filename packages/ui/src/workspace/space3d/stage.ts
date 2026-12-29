@@ -161,6 +161,8 @@ export class SpaceStage {
   private atHome = true;
   /** Not shown: it keeps up with the space, but draws nothing. */
   private hidden3d = false;
+  /** Clears any active pointer drag/pinch and pending hover frame. */
+  private clearInput = () => {};
   /** `Enter`, a double press: into the node. */
   onOpen: ((body: number) => void) | null = null;
   /** Another body is chosen, or none. */
@@ -295,6 +297,7 @@ export class SpaceStage {
     this.hidden3d = hidden;
     this.view.asleep = hidden;
     if (hidden) {
+      this.clearInput();
       this.drive(0, 0);
       this.view.cam.interrupt();
       return;
@@ -383,7 +386,7 @@ export class SpaceStage {
     }
     // A ring turns about its core; the core and one or two bookcases — about the middle of them all.
     const mid = (axis: 'x' | 'z') =>
-      towers.length > 3
+      towers.length === 0 || towers.length > 3
         ? 0
         : (Math.min(...towers.map((w) => w[axis] - w.radius)) +
             Math.max(...towers.map((w) => w[axis] + w.radius))) /
@@ -974,6 +977,18 @@ export class SpaceStage {
     /** The press before: a double one opens what the first took, though the picture has moved since. */
     let before = { t: 0, x: 0, y: 0, body: -1 };
     let raf = 0;
+    let hoverBody = -1;
+    this.clearInput = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      hoverBody = -1;
+      fingers.clear();
+      press = null;
+      el.classList.remove('is-dragging');
+      this.dragging = false;
+    };
     const named = (e: Event): number => {
       const tag = (e.target as Element | null)?.closest?.<HTMLElement>('[data-body]');
       return tag ? Number(tag.dataset.body) : -1;
@@ -1017,12 +1032,12 @@ export class SpaceStage {
         this.setWalks(false);
         this.pointer = e.pointerType === 'touch' ? null : { x, y };
         if (!press) {
-          const body = named(e);
+          hoverBody = named(e);
           if (raf) return;
           raf = requestAnimationFrame(() => {
             raf = 0;
-            if (this.pointer && !press && (body >= 0 || this.view.known))
-              this.point(this.pointer.x, this.pointer.y, body >= 0 ? body : undefined);
+            if (!this.hidden3d && this.pointer && !press && (hoverBody >= 0 || this.view.known))
+              this.point(this.pointer.x, this.pointer.y, hoverBody >= 0 ? hoverBody : undefined);
           });
           return;
         }
@@ -1068,7 +1083,7 @@ export class SpaceStage {
       press = null;
       el.classList.remove('is-dragging');
       this.dragging = false;
-      if (!p || e.type === 'pointercancel') return;
+      if (!p || e.type === 'pointercancel' || e.type === 'lostpointercapture') return;
       if (p.moved) {
         if (!p.pan) cam.release(performance.now() - last.t < 80 ? last.v : 0);
         this.view.invalidate();
@@ -1097,6 +1112,7 @@ export class SpaceStage {
     };
     el.addEventListener('pointerup', up, o);
     el.addEventListener('pointercancel', up, o);
+    el.addEventListener('lostpointercapture', up, o);
     el.addEventListener(
       'pointerleave',
       () => {
@@ -1498,6 +1514,7 @@ export class SpaceStage {
   }
 
   destroy(): void {
+    this.clearInput();
     this.abort.abort();
     this.resizer.disconnect();
     this.view.onFrame = null;

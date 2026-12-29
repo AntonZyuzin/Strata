@@ -885,7 +885,9 @@ export function insertIntoWire(
   tx.route(from, x, route.slice(0, i));
   for (const [t, rest] of tails) {
     tx.connect(x, t);
-    tx.route(x, t, rest);
+    // Keep every downstream dot not still held by another wire from `from` (06 §6.6).
+    const usable = rest.filter((d) => graph.wiresThrough(d).every(([f]) => f === x));
+    if (usable.length > 0) tx.route(x, t, usable);
   }
   return true;
 }

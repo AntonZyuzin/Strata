@@ -24,7 +24,7 @@ pub(crate) fn layout(net: &Net, edges: &[Edge], sp: Spacing) -> Vec<f32> {
         cy += f64::from(p[1]);
     }
     let (cx, cy) = ((cx / n as f64) as f32, (cy / n as f64) as f32);
-    let mean_r = net.radius.iter().sum::<f32>() / n as f32;
+    let mean_r = (net.radius.iter().sum::<f32>() / n as f32).max(1e-3);
     let mut pos = Vec::with_capacity(n * 3);
     let mut seen = std::collections::HashSet::new();
     for i in 0..n {
@@ -37,7 +37,7 @@ pub(crate) fn layout(net: &Net, edges: &[Edge], sp: Spacing) -> Vec<f32> {
         }
         pos.extend_from_slice(&[x, y, 0.0]);
     }
-    let mass: Vec<f32> = net.radius.iter().map(|r| r / mean_r).collect();
+    let mass: Vec<f32> = net.radius.iter().map(|r| (r / mean_r).max(1e-3)).collect();
     let springs = Springs {
         a: edges.iter().map(|e| e[0] as u32).collect(),
         b: edges.iter().map(|e| e[1] as u32).collect(),

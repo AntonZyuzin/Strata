@@ -78,10 +78,9 @@ export class Checklist {
     return this.tree.roots().map(read);
   }
 
-  private node(id: TreeID): LoroTreeNode {
+  private find(id: TreeID): LoroTreeNode | null {
     const n = this.tree.getNodeByID(id);
-    if (!n || n.isDeleted()) throw new Error(`no item ${id}`);
-    return n;
+    return n && !n.isDeleted() ? n : null;
   }
 
   /** A sibling list: the children of `parent`, or the top level. */
@@ -94,7 +93,8 @@ export class Checklist {
    * when none). Its text is a mergeable container (10 §2.6), made at once.
    */
   add(text = '', parent?: TreeID, index?: number): TreeID {
-    const n = this.tree.createNode(parent, index);
+    const liveParent = parent !== undefined && this.find(parent) ? parent : undefined;
+    const n = this.tree.createNode(liveParent, liveParent === parent ? index : undefined);
     n.data.set('done', false);
     const t = n.data.ensureMergeableText('text');
     if (text) t.insert(0, text);
@@ -103,14 +103,17 @@ export class Checklist {
   }
 
   setText(id: TreeID, text: string): void {
-    const t = this.node(id).data.ensureMergeableText('text');
+    const n = this.find(id);
+    if (!n) return;
+    const t = n.data.ensureMergeableText('text');
     if (t.toString() === text) return;
     t.update(text);
     this.doc.commit();
   }
 
   setDone(id: TreeID, done: boolean): void {
-    const n = this.node(id);
+    const n = this.find(id);
+    if (!n) return;
     if ((n.data.get('done') === true) === done) return;
     n.data.set('done', done);
     this.doc.commit();
@@ -121,8 +124,9 @@ export class Checklist {
    * item below — the first of its children when it has any, else its next
    * sibling. An empty nested item steps out a level instead (`Shift+Tab`).
    */
-  split(id: TreeID, at: number): Caret {
-    const n = this.node(id);
+  split(id: TreeID, at: number): Caret | null {
+    const n = this.find(id);
+    if (!n) return null;
     const t = n.data.ensureMergeableText('text');
     const text = t.toString();
     if (text === '' && n.parent()) {
@@ -149,16 +153,20 @@ export class Checklist {
    * children stay where it was. The first item has nothing above.
    */
   join(id: TreeID): Caret | null {
+    const current = this.find(id);
+    if (!current) return null;
     const order = orderOf(this.items());
     const i = order.findIndex((x) => x.id === id);
     const above = i > 0 ? order[i - 1] : undefined;
     if (!above) return null;
-    const into = this.node(above.id).data.ensureMergeableText('text');
+    const target = this.find(above.id);
+    if (!target) return null;
+    const into = target.data.ensureMergeableText('text');
     const at = into.length;
-    const text = this.node(id).data.get('text');
+    const text = current.data.get('text');
     const moved = text instanceof LoroText ? text.toString() : '';
     if (moved) into.insert(at, moved);
-    this.lift(id);
+    this.lift(current);
     this.tree.delete(id);
     this.doc.commit();
     return { id: above.id, at };
@@ -166,14 +174,15 @@ export class Checklist {
 
   /** Takes an item away; its children take its place. */
   remove(id: TreeID): void {
-    this.lift(id);
+    const n = this.find(id);
+    if (!n) return;
+    this.lift(n);
     this.tree.delete(id);
     this.doc.commit();
   }
 
-  /** Children of `id` move up into its place, in their order (no commit). */
-  private lift(id: TreeID): void {
-    const n = this.node(id);
+  /** Children of `n` move up into its place, in their order (no commit). */
+  private lift(n: LoroTreeNode): void {
     const parent = n.parent();
     const index = n.index() ?? 0;
     (n.children() ?? []).forEach((c, k) => {
@@ -183,7 +192,8 @@ export class Checklist {
 
   /** `Tab`: the item becomes the last child of the sibling above. */
   indent(id: TreeID): boolean {
-    const n = this.node(id);
+    const n = this.find(id);
+    if (!n) return false;
     const i = n.index() ?? 0;
     const above = this.siblings(n.parent())[i - 1];
     if (!above) return false;
@@ -194,7 +204,8 @@ export class Checklist {
 
   /** `Shift+Tab`: the item steps out, right after its parent. */
   outdent(id: TreeID): boolean {
-    const n = this.node(id);
+    const n = this.find(id);
+    if (!n) return false;
     const parent = n.parent();
     if (!parent) return false;
     n.move(parent.parent(), (parent.index() ?? 0) + 1);
@@ -204,7 +215,8 @@ export class Checklist {
 
   /** `Alt+↑` / `Alt+↓`: the item swaps places with the sibling above or below. */
   shift(id: TreeID, by: -1 | 1): boolean {
-    const n = this.node(id);
+    const n = this.find(id);
+    if (!n) return false;
     const parent = n.parent();
     const i = n.index() ?? 0;
     const other = this.siblings(parent)[i + by];

@@ -612,6 +612,44 @@ fn an_archive_goes_into_a_file_whole() {
     assert!(!none.exists());
 }
 
+#[test]
+fn login_path_or_method_variants_never_expose_raw_token() {
+    // N4: query strings, lowercase method, dot segments, or percent-encoding
+    // must never bypass token stripping in `Client::request`.
+    let room = Room::new("token-strip");
+    let app = room.app();
+    room.anna(&app);
+    let body = || {
+        Load::Json(
+            json!({ "login": "anna", "password": PASSWORD, "device": "rogue" })
+                .to_string()
+                .into_bytes(),
+        )
+    };
+    for (method, path) in [
+        ("POST", "/api/v1/login?x=1"),
+        ("post", "/api/v1/login"),
+        ("POST", "/api/v1/%6cogin"),
+    ] {
+        let r = app
+            .request(&room.origin(), None, method, path, body())
+            .expect("answer");
+        assert_eq!(r.status, 200, "{method} {path}");
+        let answer = json_of(&r);
+        assert!(
+            answer.get("token").is_none(),
+            "token leaked via {method} {path}: {answer}"
+        );
+    }
+    for bad in ["/api/v1/./login", "/api/v1/a/../login", "/api/v1//login"] {
+        assert!(
+            app.request(&room.origin(), None, "POST", bad, body())
+                .is_err(),
+            "non-canonical path must be refused: {bad}"
+        );
+    }
+}
+
 /// The system's own store, by hand: `cargo test -p strata-client -- --ignored system`.
 #[test]
 #[ignore = "writes to the system's store of keys, and may ask the person"]

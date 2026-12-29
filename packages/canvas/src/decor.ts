@@ -238,6 +238,25 @@ export class Decor {
     this.dues.clear();
   }
 
+  /** Destroys cached label and due texts for nodes no longer in the graph. */
+  prune(live: { has(id: string): boolean }): void {
+    for (const [id, t] of this.labels) {
+      if (!live.has(id)) {
+        t.destroy();
+        this.labels.delete(id);
+      }
+    }
+    for (const [id, t] of this.dues) {
+      if (!live.has(id)) {
+        t.destroy();
+        this.dues.delete(id);
+      }
+    }
+    for (const id of this.pulseStart.keys()) {
+      if (!live.has(id)) this.pulseStart.delete(id);
+    }
+  }
+
   destroy(): void {
     this.glyphs.destroy();
     this.rings.destroy();

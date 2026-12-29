@@ -8,6 +8,7 @@ import { Icon, nodeIcon } from '../icons/Icon';
 import { useFixed, useOnlyLooks, useOwns } from '../server/context';
 import { Glyph, IconButton } from '../TabBar';
 import { dueWord, nearDue } from './due';
+import { displayKey } from './help';
 
 /** A press moves this far before it is a drag of rows, CSS px (06 §1.3). */
 const DRAG_PX = 4;
@@ -93,6 +94,8 @@ export function Layers(props: {
   /** A drag just ended on its own row: the click that follows is not a choice. */
   const dragged = useRef(false);
   const label = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
   const children = useMemo(() => {
     const m = new Map<string, TreeItem[]>();
     for (const it of items) {
@@ -130,9 +133,31 @@ export function Layers(props: {
     return p && d.ids.some((id) => p.cycle.includes(id)) ? 'refused' : 'ok';
   };
 
+  const cancelDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelDrag.current?.(), []);
+
+  // Keep keyboard focus inside the panel if the focused row or trash button disappears.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check focus when tree or trash list changes
+  useEffect(() => {
+    if (!hadFocus.current) return;
+    const id = requestAnimationFrame(() => {
+      if (
+        hadFocus.current &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        const next =
+          navRef.current?.querySelector<HTMLElement>('.layer-name') ??
+          navRef.current?.querySelector<HTMLElement>('.layers-search');
+        next?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [items, props.trash.length]);
+
   /** A press on a row: past 4 px it drags the row, the selection with it when it is chosen. */
   const press = (e: { button: number; clientX: number; clientY: number }, it: TreeItem) => {
     if (e.button !== 0 || !it.parent || looks) return;
+    cancelDrag.current?.();
     const x0 = e.clientX;
     const y0 = e.clientY;
     const ids = selected.has(it.id)
@@ -151,19 +176,32 @@ export function Layers(props: {
       live = { ids, name: it.name, x: ev.clientX, y: ev.clientY, to };
       setDrag(live);
     };
-    const end = (drop: boolean) => {
+    const detach = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
       window.removeEventListener('keydown', key, true);
+      if (cancelDrag.current === abort) cancelDrag.current = null;
+    };
+    const abort = () => {
+      detach();
+      live = null;
+      setDrag(null);
+    };
+    const end = (drop: boolean) => {
+      detach();
       if (!live) return;
+      const done = live;
+      live = null;
       dragged.current = true;
       setTimeout(() => {
         dragged.current = false;
       });
       setDrag(null);
-      if (drop && live.to && verdict(live) === 'ok') props.onMove(live.ids, live.to);
+      if (drop && done.to && verdict(done) === 'ok') props.onMove(done.ids, done.to);
     };
     const up = () => end(true);
+    const cancel = () => end(false);
     // `Esc` puts the rows back (06 §1.2).
     const key = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape' || !live) return;
@@ -171,8 +209,10 @@ export function Layers(props: {
       ev.stopPropagation();
       end(false);
     };
+    cancelDrag.current = abort;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
     window.addEventListener('keydown', key, true);
   };
   const dropVerdict = drag ? verdict(drag) : 'none';
@@ -239,6 +279,13 @@ export function Layers(props: {
                     setRenaming(null);
                     const typed = name?.trim();
                     if (typed && typed !== it.name) props.onRename(it.id, typed);
+                    requestAnimationFrame(() => {
+                      if (!document.activeElement || document.activeElement === document.body) {
+                        navRef.current
+                          ?.querySelector<HTMLElement>(`[data-layer="${it.id}"] .layer-name`)
+                          ?.focus();
+                      }
+                    });
                   }}
                 />
               </div>
@@ -311,7 +358,17 @@ export function Layers(props: {
   const menuItem = menu ? byId.get(menu.id) : undefined;
   const menuFixed = menuItem !== undefined && fixed(menuItem);
   return (
-    <nav className={drag ? 'ws-layers is-dragging' : 'ws-layers'} aria-labelledby="layers-title">
+    <nav
+      ref={navRef}
+      className={drag ? 'ws-layers is-dragging' : 'ws-layers'}
+      aria-labelledby="layers-title"
+      onFocusCapture={() => {
+        hadFocus.current = true;
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocus.current = false;
+      }}
+    >
       <h2 className="layers-title" id="layers-title">
         {t(locale, 'tree.label')}
       </h2>
@@ -319,7 +376,7 @@ export function Layers(props: {
       <button
         type="button"
         className="tab-menu-prompt layers-search"
-        title={`${t(locale, 'search.title')} · Ctrl+F`}
+        title={displayKey(`${t(locale, 'search.title')} · Ctrl+F`)}
         onClick={props.onSearch}
       >
         <Glyph name="search" />
@@ -398,7 +455,7 @@ export function Layers(props: {
               {t(locale, 'ws.trash', { n: props.trash.length })}
             </summary>
             <ul>
-              {props.trash.map((item) => (
+              {props.trash.map((item, idx) => (
                 <li key={item.id}>
                   <span className="trash-name" title={item.name}>
                     {item.name || t(locale, 'note.untitled')}
@@ -407,7 +464,20 @@ export function Layers(props: {
                     icon="undo"
                     className="layers-trash-restore"
                     label={t(locale, 'ws.restore')}
-                    onClick={() => props.onRestore(item)}
+                    onClick={() => {
+                      props.onRestore(item);
+                      requestAnimationFrame(() => {
+                        if (!document.activeElement || document.activeElement === document.body) {
+                          const buttons =
+                            navRef.current?.querySelectorAll<HTMLElement>('.layers-trash-restore');
+                          const target =
+                            buttons?.[Math.min(idx, (buttons?.length ?? 1) - 1)] ??
+                            navRef.current?.querySelector<HTMLElement>('.layers-trash > summary') ??
+                            navRef.current?.querySelector<HTMLElement>('.layers-search');
+                          target?.focus();
+                        }
+                      });
+                    }}
                   />
                 </li>
               ))}

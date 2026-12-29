@@ -274,11 +274,20 @@ export async function browserHome(
   };
   const remember = async (core: WasmCore): Promise<Opened> => {
     const entry: WorkspaceEntry = { id: core.id(), name: core.rootName(), openedAt: now() };
+    const prev = saved.workspaces;
+    const prevCopied = copied.has(entry.id);
     // A workspace made today has its first copy when a day has passed (10 §3.5).
-    if (!copied.has(entry.id)) copied.set(entry.id, dayOf(now()));
-    saved.workspaces = [...saved.workspaces.filter((e) => e.id !== entry.id), entry];
-    await shelf.set(ws(entry.id), core.bytes());
-    await save();
+    if (!prevCopied) copied.set(entry.id, dayOf(now()));
+    saved.workspaces = [...prev.filter((e) => e.id !== entry.id), entry];
+    try {
+      await shelf.set(ws(entry.id), core.bytes());
+      await save();
+    } catch (e) {
+      saved.workspaces = prev;
+      if (!prevCopied) copied.delete(entry.id);
+      if (tabs.get(entry.id) !== core) core.free();
+      throw e;
+    }
     // A workspace of the same id in a tab gives way to this one.
     const was = tabs.get(entry.id);
     if (was && was !== core) was.free();
@@ -349,8 +358,10 @@ export async function browserHome(
     const job = importJob(id, async () => {
       stopped = true;
     });
+    let finished = false;
     const drop = () =>
       later(async () => {
+        if (finished) return;
         release(id);
         saved.workspaces = saved.workspaces.filter((e) => e.id !== id);
         await shelf.delete(ws(id));
@@ -360,23 +371,31 @@ export async function browserHome(
     const batches = async () => {
       for (;;) {
         await new Promise((done) => setTimeout(done, pause));
-        if (stopped || tabs.get(id) !== c) {
+        // Serialize every step and final snapshot inside `later()` so `release(id)`
+        // cannot free `WasmCore` mid-call and cause a WASM use-after-free.
+        const stepped = await later(async () => {
+          if (stopped || tabs.get(id) !== c) return { t: 'cancelled' as const };
+          const r = JSON.parse(c.call(JSON.stringify({ call: 'importStep' }))) as Answer;
+          if (r.type === 'error') return { t: 'error' as const, message: r.message };
+          if (r.progress?.report) {
+            // Kept once whole: the bytes after each batch would cost the
+            // whole store each time.
+            await shelf.set(ws(id), c.bytes());
+            finished = true;
+          }
+          return { t: 'ok' as const, progress: r.progress };
+        });
+        if (stepped.t === 'cancelled') {
           await drop();
           return job.tell({ type: 'cancelled', workspace: id });
         }
-        const r = JSON.parse(c.call(JSON.stringify({ call: 'importStep' }))) as Answer;
-        if (r.type === 'error') {
+        if (stepped.t === 'error') {
           await drop();
-          return job.tell({ type: 'failed', workspace: id, message: r.message });
+          return job.tell({ type: 'failed', workspace: id, message: stepped.message });
         }
-        if (!r.progress) continue;
-        if (r.progress.report) {
-          // Kept once whole: the bytes after each batch would cost the
-          // whole store each time.
-          await later(() => shelf.set(ws(id), c.bytes()));
-        }
-        job.tell({ type: 'progress', workspace: id, progress: r.progress });
-        if (r.progress.report) return;
+        if (!stepped.progress) continue;
+        job.tell({ type: 'progress', workspace: id, progress: stepped.progress });
+        if (stepped.progress.report) return;
       }
     };
     // A batch that throws ends the import as failed: its count would
@@ -427,14 +446,18 @@ export async function browserHome(
       later(async () => {
         const n = name.trim();
         if (!n) throw new CoreError('a workspace needs a name', true);
+        const owned = !tabs.has(id);
         const c = tabs.get(id) ?? (await load(id));
-        said(c, {
-          call: 'apply',
-          label: { key: 'home.change.rename', params: { name: n } },
-          ops: [{ op: 'rename', id: c.root(), name: n }],
-        });
-        await shelf.set(ws(id), c.bytes());
-        if (!tabs.has(id)) c.free();
+        try {
+          said(c, {
+            call: 'apply',
+            label: { key: 'home.change.rename', params: { name: n } },
+            ops: [{ op: 'rename', id: c.root(), name: n }],
+          });
+          await shelf.set(ws(id), c.bytes());
+        } finally {
+          if (owned) c.free();
+        }
         saved.workspaces = saved.workspaces.map((e) => (e.id === id ? { ...e, name: n } : e));
         await save();
         return state();

@@ -419,6 +419,9 @@ pub fn palette_color(c: &str) -> Colour {
 /// The hue of `#rrggbb` or `#rgb`, in degrees; none for grey and for what is no hex.
 fn hue(hex: &str) -> Option<f64> {
     let h = hex.strip_prefix('#')?;
+    if !h.is_ascii() {
+        return None;
+    }
     let (r, g, b) = match h.len() {
         6 => (
             u8::from_str_radix(&h[0..2], 16).ok()?,

@@ -254,6 +254,7 @@ function Said(props: { locale: Locale; c: Comments; comment: Comment; onDelete: 
   const [signs, setSigns] = useState<DOMRect | null>(null);
   const [editing, setEditing] = useState(false);
   const row = useRef<HTMLLIElement>(null);
+  const keepFocusOut = useRef(false);
   const name = c.nameOf(x.author);
   const own = x.author === me && may;
   const deletes = own || (may && c.role === 'owner');
@@ -261,8 +262,24 @@ function Said(props: { locale: Locale; c: Comments; comment: Comment; onDelete: 
   const back = (where: string) =>
     requestAnimationFrame(() => row.current?.querySelector<HTMLElement>(where)?.focus());
   const entries: MenuEntry[] = [
-    ...(own ? [{ label: t(locale, 'cmt.edit'), onSelect: () => setEditing(true) }] : []),
-    { label: t(locale, 'cmt.delete'), onSelect: props.onDelete },
+    ...(own
+      ? [
+          {
+            label: t(locale, 'cmt.edit'),
+            onSelect: () => {
+              keepFocusOut.current = true;
+              setEditing(true);
+            },
+          },
+        ]
+      : []),
+    {
+      label: t(locale, 'cmt.delete'),
+      onSelect: () => {
+        keepFocusOut.current = true;
+        props.onDelete();
+      },
+    },
   ];
   return (
     <li ref={row} className="cmt-one" data-comment={x.id}>
@@ -379,6 +396,10 @@ function Said(props: { locale: Locale; c: Comments; comment: Comment; onDelete: 
             items={entries}
             onClose={() => {
               setMenu(null);
+              if (keepFocusOut.current) {
+                keepFocusOut.current = false;
+                return;
+              }
               back('.srv-more');
             }}
           />

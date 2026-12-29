@@ -81,6 +81,10 @@ export function AccessWindow(props: {
   const [said, setSaid] = useState<string | null>(null);
   /** The clipboard refused: the address to copy by hand. */
   const [address, setAddress] = useState<string | null>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (address) addressRef.current?.select();
+  }, [address]);
   const invite = useRef<HTMLInputElement>(null);
   const done = useRef<HTMLButtonElement>(null);
 
@@ -373,11 +377,11 @@ export function AccessWindow(props: {
           </div>
           {address ? (
             <input
+              ref={addressRef}
               className="field srv-address"
               readOnly
               aria-label={t(locale, 'share.copyFailed')}
               value={address}
-              ref={(el) => el?.select()}
             />
           ) : null}
           {failed !== null ? (

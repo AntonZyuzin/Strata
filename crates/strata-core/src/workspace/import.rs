@@ -598,6 +598,8 @@ impl<S: Store> Workspace<S> {
         let mut colors: HashMap<NodeId, HashMap<i64, u32>> = HashMap::new();
         let ts = (self.clock)();
         self.lay_canvases(
+            &folders,
+            &nets,
             &entries,
             &by_path,
             &mut cards,
@@ -1477,6 +1479,8 @@ impl<S: Store> Workspace<S> {
     #[allow(clippy::too_many_arguments)]
     fn lay_canvases(
         &self,
+        folders: &HashMap<String, NodeId>,
+        nets: &HashMap<String, NodeId>,
         entries: &[Entry],
         by_path: &HashMap<String, usize>,
         cards: &mut Vec<Card>,
@@ -1487,8 +1491,16 @@ impl<S: Store> Workspace<S> {
         ts: i64,
         report: &mut ImportReport,
     ) {
-        // Networks inside networks, for cycles (05 §5 rule 4): primaries first.
+        // Networks inside networks, for cycles (05 §5 rule 4): folder hierarchy
+        // and canvas primaries first so cross-folder canvas cards detect cycles.
         let mut holds: HashMap<NodeId, HashSet<NodeId>> = HashMap::new();
+        for (path, &id) in folders {
+            if path.is_empty() {
+                continue;
+            }
+            let parent = nets[path.rsplit_once('/').map_or("", |(p, _)| p)];
+            holds.entry(parent).or_default().insert(id);
+        }
         for e in entries {
             if e.role == Role::Canvas && !e.layout {
                 holds.entry(e.net).or_default().insert(e.id);
@@ -1571,7 +1583,7 @@ impl<S: Store> Workspace<S> {
                             card_of.insert(&c.id, id);
                             continue;
                         }
-                        if id == net {
+                        if id == net || id == self.root {
                             report.at(net, "canvas", "warn", &e.raw, "cycle", file.to_owned());
                             continue;
                         }
@@ -1608,16 +1620,36 @@ impl<S: Store> Workspace<S> {
                         id
                     }
                     "link" => {
-                        let url = c.url.clone().unwrap_or_default();
+                        let raw_url = c.url.as_deref().unwrap_or_default().trim();
                         let id = NodeId::new();
+                        let valid_url = if raw_url.is_empty() {
+                            None
+                        } else if super::is_url(raw_url) {
+                            Some(raw_url.to_owned())
+                        } else {
+                            let with_https = format!("https://{raw_url}");
+                            if !raw_url.contains(':') && super::is_url(&with_https) {
+                                Some(with_https)
+                            } else {
+                                report.at(
+                                    id,
+                                    "canvas",
+                                    "warn",
+                                    &e.raw,
+                                    "badUrl",
+                                    raw_url.to_owned(),
+                                );
+                                None
+                            }
+                        };
                         cards.push(Card {
                             id,
                             kind: NodeKind::Asset,
-                            name: host_of(&url),
+                            name: host_of(valid_url.as_deref().unwrap_or(raw_url)),
                             net,
                             pos: at,
                             text: None,
-                            url: (!url.is_empty()).then_some(url),
+                            url: valid_url,
                             path: e.raw.clone(),
                         });
                         id

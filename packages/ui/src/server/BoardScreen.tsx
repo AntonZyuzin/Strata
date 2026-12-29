@@ -96,9 +96,10 @@ export function BoardScreen(props: {
         });
       },
     );
+    let gone = false;
     const read = async () => {
       const node = await core.node(board);
-      if (!live) return;
+      if (!live || gone) return;
       named.current?.(node.name);
       return node.name;
     };
@@ -106,12 +107,12 @@ export function BoardScreen(props: {
       await home.line.open(space);
       const name = await read();
       const doc = await docs.doc(board);
-      if (live && name !== undefined) setShown({ t: 'open', name, doc });
+      if (live && !gone && name !== undefined) setShown({ t: 'open', name, doc });
       return doc;
     };
     const show = () =>
       open().catch((e: unknown) => {
-        if (live) setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
+        if (live && !gone) setShown(isGone(e) ? { t: 'gone' } : { t: 'failed', error: e });
         return null;
       });
     void show();
@@ -123,14 +124,25 @@ export function BoardScreen(props: {
         if (e.graph) {
           void read().then(
             (name) => {
-              if (name !== undefined) setShown((s) => (s.t === 'open' ? { ...s, name } : s));
+              if (live && !gone && name !== undefined) {
+                setShown((s) => (s.t === 'open' ? { ...s, name } : s));
+              }
             },
             (e: unknown) => {
-              if (live && isGone(e)) setShown({ t: 'gone' });
+              if (live && isGone(e)) {
+                gone = true;
+                setShown({ t: 'gone' });
+              }
             },
           );
         }
-      } else if (e.type === 'access' && !e.access.boards[board]) setShown({ t: 'gone' });
+      } else if (
+        (e.type === 'access' && !e.access.boards[board]) ||
+        (e.type === 'state' && e.state === 'signed-out' && props.gone === 'link')
+      ) {
+        gone = true;
+        setShown({ t: 'gone' });
+      }
     });
     const leave = () => void docs.flush();
     window.addEventListener('pagehide', leave);
@@ -140,7 +152,7 @@ export function BoardScreen(props: {
       window.removeEventListener('pagehide', leave);
       void docs.flush().finally(() => docs.destroy());
     };
-  }, [home, space, board]);
+  }, [home, space, board, props.gone]);
 
   if (shown.t === 'opening') {
     return (

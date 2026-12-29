@@ -27,8 +27,10 @@ export function widgetUndo(doc: LoroDoc): UndoManager {
 function undoKeys(e: KeyboardEvent, undo: UndoManager): boolean {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
   const k = e.key.toLowerCase();
-  const redo = (k === 'z' && e.shiftKey) || k === 'y';
-  if (k !== 'z' && k !== 'y') return false;
+  const isZ = e.code === 'KeyZ' || k === 'z';
+  const isY = e.code === 'KeyY' || k === 'y';
+  if (!isZ && !isY) return false;
+  const redo = (isZ && e.shiftKey) || isY;
   e.preventDefault();
   e.stopPropagation();
   if (redo) undo.redo();
@@ -89,7 +91,7 @@ function NoteWidget(props: {
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (!undoKeys(e, props.undo)) leaveField(e);
+        if (props.viewOnly || !undoKeys(e, props.undo)) leaveField(e);
       }}
     />
   );
@@ -110,11 +112,38 @@ function TodoWidget(props: {
 }) {
   const { doc, id, locale, viewOnly } = props;
   const items: TodoItem[] = useDoc(doc, () => todoItems(doc, id));
+  const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const hadFocus = useRef(false);
   const focusAt = (i: number) =>
-    requestAnimationFrame(() =>
-      list.current?.querySelectorAll<HTMLInputElement>('.board-todo-text')[i]?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const inputs = list.current?.querySelectorAll<HTMLInputElement>('.board-todo-text');
+      const target =
+        inputs?.[i] ??
+        inputs?.[Math.max(0, (inputs?.length ?? 1) - 1)] ??
+        box.current?.querySelector<HTMLElement>('.board-todo-first') ??
+        box.current?.closest<HTMLElement>('.excalidraw');
+      target?.focus();
+    });
+  // If a focused item is deleted remotely or read-only removes the add button, restore focus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check focus when item count or viewOnly changes
+  useEffect(() => {
+    if (!hadFocus.current) return;
+    const id2 = requestAnimationFrame(() => {
+      if (
+        hadFocus.current &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        const inputs = list.current?.querySelectorAll<HTMLInputElement>('.board-todo-text');
+        const target =
+          inputs?.[Math.max(0, (inputs?.length ?? 1) - 1)] ??
+          box.current?.querySelector<HTMLElement>('.board-todo-first') ??
+          box.current?.closest<HTMLElement>('.excalidraw');
+        target?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(id2);
+  }, [items.length, viewOnly]);
   const key = (e: KeyboardEvent<HTMLInputElement>, i: number) => {
     e.stopPropagation();
     if (viewOnly) {
@@ -139,7 +168,16 @@ function TodoWidget(props: {
     }
   };
   return (
-    <div className="board-widget-todo">
+    <div
+      ref={box}
+      className="board-widget-todo"
+      onFocusCapture={() => {
+        hadFocus.current = true;
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocus.current = false;
+      }}
+    >
       <ul ref={list} className="board-todo-list">
         {items.map((item, i) => (
           // Items have no ids of their own: their place is their key.

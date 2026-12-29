@@ -274,15 +274,26 @@ pub(crate) fn separate(pos: &mut [f32], radius: &[f32], pinned: &[bool], gap: f3
     if n < 2 {
         return;
     }
-    let cell = 2.0 * radius.iter().fold(0.0f32, |m, &r| m.max(r)) + gap;
+    let cell = (2.0 * radius.iter().fold(0.0f32, |m, &r| m.max(r)) + gap).max(1e-3);
+    const GRID_LIM: f32 = 1_000_000.0;
     let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> =
         std::collections::HashMap::new();
     for _ in 0..passes {
         grid.clear();
         for i in 0..n {
+            let gx = (pos[i * 2] / cell).floor();
+            let gy = (pos[i * 2 + 1] / cell).floor();
             let key = (
-                (pos[i * 2] / cell).floor() as i32,
-                (pos[i * 2 + 1] / cell).floor() as i32,
+                if gx.is_finite() {
+                    gx.clamp(-GRID_LIM, GRID_LIM) as i32
+                } else {
+                    0
+                },
+                if gy.is_finite() {
+                    gy.clamp(-GRID_LIM, GRID_LIM) as i32
+                } else {
+                    0
+                },
             );
             grid.entry(key).or_default().push(i);
         }

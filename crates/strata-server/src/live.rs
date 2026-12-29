@@ -18,7 +18,7 @@ use crate::App;
 use crate::comments;
 use crate::db::Account;
 use crate::http::Me;
-use crate::space::{Line, Person, Who};
+use crate::space::{Line, Out, Person, Who};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -70,7 +70,7 @@ enum In {
 
 async fn write(
     mut sink: SplitSink<WebSocket, Message>,
-    mut queue: mpsc::Receiver<Arc<str>>,
+    mut queue: mpsc::Receiver<Out>,
     end: Arc<Notify>,
 ) {
     let mut ping = tokio::time::interval(PING);
@@ -79,8 +79,8 @@ async fn write(
             biased;
             () = end.notified() => break,
             t = queue.recv() => match t {
-                Some(t) => Message::Text(t.as_ref().into()),
-                None => break,
+                Some(Out::Text(t)) => Message::Text(t.as_ref().into()),
+                Some(Out::Close) | None => break,
             },
             _ = ping.tick() => Message::Ping(Vec::new().into()),
         };
@@ -92,20 +92,11 @@ async fn write(
 }
 
 /// Whose the window is; none — neither signed in nor let in by a link.
-fn person(
-    app: &App,
-    account: Option<&Account>,
-    link: Option<String>,
-    ip: IpAddr,
-) -> Option<Person> {
+fn person(app: &App, account: Option<&Account>, link: Option<String>) -> Option<Person> {
     if let Some(a) = account {
         return Some(Person::Account(a.id.clone()));
     }
     let link = link.filter(|_| app.db.settings().is_ok_and(|s| s.guests))?;
-    let now = app.hub.guests(&link, ip);
-    if now.iter().zip(GUESTS).any(|(n, most)| *n >= most) {
-        return None;
-    }
     let known = app.db.access_by_link(&link).ok().flatten().is_some();
     known.then_some(Person::Guest(link))
 }
@@ -128,8 +119,12 @@ pub async fn serve(app: Arc<App>, me: Option<Me>, ip: IpAddr, socket: WebSocket)
     let mut window: Option<(u64, Who)> = None;
     let mut second = (Instant::now(), 0u32);
     let mut looked = Instant::now();
-    // A session that has ended: signed out, or its account turned off.
+    // A session or guest link that has ended: signed out, turned off, or revoked.
     let over = |m: &Me| !app.db.session(&m.token).is_ok_and(|a| a.is_some());
+    let guest_over = |link: &str| {
+        !app.db.settings().is_ok_and(|s| s.guests)
+            || !app.db.access_by_link(link).is_ok_and(|a| a.is_some())
+    };
     let mut written = false;
     loop {
         let patience = if window.is_some() { SILENCE } else { HELLO };
@@ -145,6 +140,17 @@ pub async fn serve(app: Arc<App>, me: Option<Me>, ip: IpAddr, socket: WebSocket)
         if looked.elapsed() >= app.config.session_look {
             looked = Instant::now();
             if me.as_ref().is_some_and(over) {
+                break;
+            }
+            if let Some((
+                _,
+                Who {
+                    person: Person::Guest(link),
+                    ..
+                },
+            )) = &window
+                && guest_over(link)
+            {
                 break;
             }
         }
@@ -167,23 +173,40 @@ pub async fn serve(app: Arc<App>, me: Option<Me>, ip: IpAddr, socket: WebSocket)
         let reply = match (message, &window) {
             (In::Hello { client, link }, None) if (8..=64).contains(&client.len()) => {
                 let refused = json!({ "t": "refused", "error": "signed-out" }).to_string();
-                let Some(person) = person(&app, me.as_ref().map(|m| &m.account), link, ip) else {
+                let Some(person) = person(&app, me.as_ref().map(|m| &m.account), link) else {
                     line.answer(refused).await;
                     break;
                 };
                 let account = person.account().map(str::to_owned);
                 let who = Who { person, client };
                 let session = me.as_ref().map(|m| m.token.clone());
-                let id = app.hub.connect(who.clone(), session, ip, line.clone());
+                let Some(id) =
+                    app.hub
+                        .connect_checked(who.clone(), session, ip, line.clone(), Some(GUESTS))
+                else {
+                    line.answer(refused).await;
+                    break;
+                };
                 window = Some((id, who));
                 // Looked at once more now that the window is on the list: a
                 // session that ended before is not found, one that ends from
                 // here on closes the window.
-                if me.as_ref().is_some_and(over) {
+                if me.as_ref().is_some_and(over)
+                    || matches!(
+                        &window,
+                        Some((_, Who { person: Person::Guest(link), .. })) if guest_over(link)
+                    )
+                {
                     line.answer(refused).await;
                     break;
                 }
-                let welcome = json!({ "t": "welcome", "me": account, "epoch": app.epoch,
+                let ev = app.hub.epoch_suffix();
+                let epoch = if ev == 0 {
+                    app.epoch.clone()
+                } else {
+                    format!("{}-{ev}", app.epoch)
+                };
+                let welcome = json!({ "t": "welcome", "me": account, "epoch": epoch,
                     "max": MESSAGE_MAX });
                 Some(welcome.to_string())
             }

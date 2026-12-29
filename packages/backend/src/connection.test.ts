@@ -258,4 +258,24 @@ describe('the live connection (ADR-0018)', () => {
     expect(heard).toEqual([]);
     expect(conn.state).toBe('online');
   });
+
+  it('closes the dead transport on drop and rejects pending open() on leave()', async () => {
+    const { conn, welcome, at, say, lines, heard } = start();
+    const pending = conn.open('ws1');
+    expect(conn.isOpen('ws1')).toBe(true);
+    conn.leave('ws1');
+    expect(conn.isOpen('ws1')).toBe(false);
+    await expect(pending).rejects.toMatchObject({ code: 'closed' });
+
+    welcome();
+    heard.length = 0;
+    // A late `opened` for a workspace already left must not emit access.
+    say({ t: 'opened', ws: 'ws1', role: 'editor', boards: {} });
+    expect(heard).toEqual([]);
+    expect(conn.access('ws1')).toBeNull();
+
+    // When a line drops via remote close, `lost()` still calls close() to release native state.
+    at().on.close();
+    expect(lines[0]?.shut).toBe(true);
+  });
 });

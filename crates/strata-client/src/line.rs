@@ -14,6 +14,8 @@ use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 const CONNECT: Duration = Duration::from_secs(10);
+/// How long sending a single frame may take on a half-open connection.
+const SEND: Duration = Duration::from_secs(10);
 /// How long a closing connection may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(1);
 /// A server's message is a workspace at most: one read whole.
@@ -84,7 +86,10 @@ async fn run(
     loop {
         tokio::select! {
             out = rx.recv() => match out {
-                Some(text) => if socket.send(Message::text(text)).await.is_err() {
+                Some(text) => if !matches!(
+                    timeout(SEND, socket.send(Message::text(text))).await,
+                    Ok(Ok(()))
+                ) {
                     return;
                 },
                 None => {

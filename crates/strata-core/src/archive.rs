@@ -11,9 +11,10 @@
 //! ```
 
 use crate::changeset::Changeset;
-use crate::store::Store;
+use crate::store::{Status, Store};
 use crate::workspace::{CoreError, Result, Workspace};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
 use strata_model::now_ms;
 use zip::write::SimpleFileOptions;
@@ -37,6 +38,23 @@ pub struct Unpacked {
     pub docs: Vec<(String, Vec<u8>)>,
     pub assets: Vec<(String, Vec<u8>)>,
     pub changesets: Vec<Changeset>,
+    /// Non-default (`in-progress` / `reverted`) statuses recorded in `changesets.jsonl`.
+    pub changeset_statuses: HashMap<String, Status>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ArchivedChangeset {
+    #[serde(flatten)]
+    changeset: Changeset,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Documents and the journal pack well, but not without end: what unpacks to
@@ -95,8 +113,23 @@ fn pack<S: Store>(ws: &Workspace<S>, docs: Vec<(String, Vec<u8>)>) -> Result<Vec
         }
     }
     zip.start_file("changesets.jsonl", opts).map_err(bad)?;
+    let statuses: HashMap<String, Status> = ws
+        .store()
+        .heads()?
+        .into_iter()
+        .map(|h| (h.id, h.status))
+        .collect();
     for c in ws.store().changesets()? {
-        zip.write_all(&serde_json::to_vec(&c).map_err(bad)?)
+        let status = statuses
+            .get(&c.id)
+            .copied()
+            .filter(|&s| s != Status::Applied)
+            .map(|s| s.as_str().to_owned());
+        let row = ArchivedChangeset {
+            changeset: c,
+            status,
+        };
+        zip.write_all(&serde_json::to_vec(&row).map_err(bad)?)
             .map_err(bad)?;
         zip.write_all(b"\n").map_err(bad)?;
     }
@@ -120,6 +153,7 @@ pub fn unpack_within(bytes: &[u8], most: u64) -> Result<Unpacked> {
     let mut docs = Vec::new();
     let mut assets = Vec::new();
     let mut changesets = Vec::new();
+    let mut changeset_statuses = HashMap::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(bad)?;
         let name = f.name().to_owned();
@@ -139,8 +173,19 @@ pub fn unpack_within(bytes: &[u8], most: u64) -> Result<Unpacked> {
         if name == "strata.json" {
             info = Some(serde_json::from_slice::<ArchiveInfo>(&data).map_err(bad)?);
         } else if name == "changesets.jsonl" {
-            for line in data.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-                changesets.push(serde_json::from_slice(line).map_err(bad)?);
+            for raw in data.split(|&b| b == b'\n') {
+                let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+                if line.is_empty() {
+                    continue;
+                }
+                let row: ArchivedChangeset = serde_json::from_slice(line).map_err(bad)?;
+                if let Some(st) = row.status.as_deref() {
+                    let parsed = Status::parse(st).ok_or_else(|| bad(format!("status {st}")))?;
+                    if parsed != Status::Applied {
+                        changeset_statuses.insert(row.changeset.id.clone(), parsed);
+                    }
+                }
+                changesets.push(row.changeset);
             }
         } else if let Some(id) = name
             .strip_prefix("docs/")
@@ -151,7 +196,12 @@ pub fn unpack_within(bytes: &[u8], most: u64) -> Result<Unpacked> {
             }
             docs.push((id.to_owned(), data));
         } else if let Some(sha) = name.strip_prefix("assets/") {
-            if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+            if sha.len() != 64
+                || !sha
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                || sha256_hex(&data) != sha
+            {
                 return Err(bad(format!("entry {name}")));
             }
             assets.push((sha.to_owned(), data));
@@ -172,6 +222,7 @@ pub fn unpack_within(bytes: &[u8], most: u64) -> Result<Unpacked> {
         docs,
         assets,
         changesets,
+        changeset_statuses,
     })
 }
 
@@ -179,6 +230,9 @@ pub fn unpack_within(bytes: &[u8], most: u64) -> Result<Unpacked> {
 /// id: the device already has the original (10 §3.6).
 pub fn import<S: Store>(unpacked: &Unpacked, mut store: S, copy: bool) -> Result<Workspace<S>> {
     store.restore(&unpacked.docs, &unpacked.changesets)?;
+    for (id, &status) in &unpacked.changeset_statuses {
+        store.close(id, status)?;
+    }
     for (sha, bytes) in &unpacked.assets {
         store.put_asset(sha, bytes)?;
     }

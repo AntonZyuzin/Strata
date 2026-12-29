@@ -128,6 +128,7 @@ export class DotGrid {
   private readonly corners = new Float32Array(8);
   private readonly geometry: Geometry;
   private readonly uniforms: UniformGroup;
+  private readonly shader: Shader;
   private opacity = 0;
 
   /**
@@ -156,11 +157,11 @@ export class DotGrid {
       },
       dotRatio: { value: ratio, type: 'f32' },
     });
-    const shader = Shader.from({
+    this.shader = Shader.from({
       gl: { vertex, fragment },
       resources: { dotUniforms: this.uniforms },
     });
-    this.mesh = new Mesh({ geometry: this.geometry, shader });
+    this.mesh = new Mesh({ geometry: this.geometry, shader: this.shader });
     this.mesh.visible = false;
   }
 
@@ -196,6 +197,8 @@ export class DotGrid {
 
   destroy(): void {
     this.mesh.destroy();
+    this.geometry.destroy();
+    this.shader.destroy();
   }
 }
 

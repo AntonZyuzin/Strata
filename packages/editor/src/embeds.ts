@@ -2,6 +2,7 @@ import { syntaxTree } from '@codemirror/language';
 import {
   type EditorState,
   type Extension,
+  MapMode,
   Prec,
   type Range,
   StateEffect,
@@ -171,7 +172,7 @@ export function embedAt(state: EditorState, node: SyntaxNode): EmbedRef | null {
   let alt = '';
   const first = node.getChild('LinkMark');
   for (let c = first ? first.nextSibling : null; c; c = c.nextSibling) {
-    if (c.name !== 'LinkMark') break;
+    if (c.name !== 'LinkMark') continue;
     if (state.sliceDoc(c.from, c.to) === ']') {
       const start = first ? first.to : node.from;
       alt = state.sliceDoc(start, c.from);
@@ -230,18 +231,27 @@ function embedField(source: EmbedSource): StateField<Embeds> {
       let refs = value.refs;
       let changed = false;
       if (tr.docChanged) {
-        refs = refs.map((ref) => {
-          const from = tr.changes.mapPos(ref.from, 1);
-          return { ...ref, from, to: Math.max(from, tr.changes.mapPos(ref.to, -1)) };
-        });
+        const mapped: EmbedRef[] = [];
+        for (const ref of refs) {
+          const from = tr.changes.mapPos(ref.from, 1, MapMode.TrackDel);
+          const to = tr.changes.mapPos(ref.to, -1, MapMode.TrackDel);
+          if (from === null || to === null || from >= to) continue;
+          mapped.push({ ...ref, from, to });
+        }
+        refs = mapped;
         changed = true;
       }
       for (const effect of tr.effects) {
         if (!effect.is(scanned)) continue;
         const kept = refs.filter(
-          (ref) => !effect.value.some((r) => ref.from >= r.from && ref.from <= r.to),
+          (ref) => !effect.value.some((r) => ref.to >= r.from && ref.from <= r.to),
         );
-        refs = [...kept, ...effect.value.flatMap((r) => r.refs)].sort((a, b) => a.from - b.from);
+        const byFrom = new Map<number, EmbedRef>();
+        for (const ref of kept) byFrom.set(ref.from, ref);
+        for (const r of effect.value) {
+          for (const ref of r.refs) byFrom.set(ref.from, ref);
+        }
+        refs = [...byFrom.values()].sort((a, b) => a.from - b.from);
         changed = true;
       }
       if (!changed && !tr.effects.some((e) => e.is(refresh))) return value;
@@ -346,11 +356,18 @@ function embedPlugin(source: EmbedSource, field: StateField<Embeds>) {
           refs: embedsIn(state, r.from, r.to),
         }));
         const current = state.field(field).refs;
-        const held: EmbedRef[] = [];
+        const heldMap = new Map<number, EmbedRef>();
         for (const r of fresh) {
-          held.push(...current.filter((ref) => ref.from >= r.from && ref.from <= r.to));
+          for (const ref of current) {
+            if (ref.to >= r.from && ref.from <= r.to) heldMap.set(ref.from, ref);
+          }
         }
-        const now = fresh.flatMap((r) => r.refs);
+        const nowMap = new Map<number, EmbedRef>();
+        for (const r of fresh) {
+          for (const ref of r.refs) nowMap.set(ref.from, ref);
+        }
+        const held = [...heldMap.values()].sort((a, b) => a.from - b.from);
+        const now = [...nowMap.values()].sort((a, b) => a.from - b.from);
         let differs = held.length !== now.length;
         for (let i = 0; i < held.length && !differs; i++) {
           const a = held[i];
@@ -385,6 +402,9 @@ function embedPlugin(source: EmbedSource, field: StateField<Embeds>) {
   );
 }
 
+/** Tracks mounted media widget DOM elements so async callbacks ignore destroyed widgets. */
+const liveMedia = new WeakMap<HTMLElement, { ok: boolean }>();
+
 /** The picture, film or sound of an embed, under its line. */
 class MediaWidget extends WidgetType {
   constructor(
@@ -400,6 +420,7 @@ class MediaWidget extends WidgetType {
     return (
       o.link === this.link &&
       o.t.id === this.t.id &&
+      o.t.name === this.t.name &&
       o.t.file === this.t.file &&
       o.t.type === this.t.type &&
       o.t.title === this.t.title &&
@@ -412,6 +433,8 @@ class MediaWidget extends WidgetType {
   override toDOM(view: EditorView): HTMLElement {
     const type = this.t.type ?? 'empty';
     const box = document.createElement('div');
+    const state = { ok: true };
+    liveMedia.set(box, state);
     box.className = `cm-st-embed-box cm-st-embed-${type}`;
     box.title = this.t.title ?? this.t.name;
     box.dataset.embed = this.link;
@@ -432,6 +455,7 @@ class MediaWidget extends WidgetType {
         img.height = Math.round((n.h * width) / n.w);
       }
       img.addEventListener('load', () => {
+        if (!state.ok) return;
         if (img.naturalWidth > 0 && img.naturalHeight > 0) {
           natural.set(key, { w: img.naturalWidth, h: img.naturalHeight });
         }
@@ -442,24 +466,32 @@ class MediaWidget extends WidgetType {
       media = document.createElement(type === 'video' ? 'video' : 'audio');
       media.controls = true;
       media.preload = 'metadata';
-      media.addEventListener('loadedmetadata', () => view.requestMeasure());
+      media.addEventListener('loadedmetadata', () => {
+        if (state.ok) view.requestMeasure();
+      });
     }
     if (w !== undefined) media.style.width = `${w}px`;
     if (h !== undefined && type !== 'audio') media.style.height = `${h}px`;
     box.appendChild(media);
     const broken = () => {
+      if (!state.ok) return;
       box.classList.add('cm-st-embed-broken');
       view.requestMeasure();
     };
     media.addEventListener('error', broken);
     this.source.url(this.link).then(
       (url) => {
-        media.src = url;
+        if (state.ok) media.src = url;
       },
       () => broken(),
     );
     pressable(view, box, this.link, this.source);
     return box;
+  }
+
+  override destroy(dom: HTMLElement): void {
+    const state = liveMedia.get(dom);
+    if (state) state.ok = false;
   }
 
   override get estimatedHeight(): number {

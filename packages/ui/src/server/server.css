@@ -1002,8 +1002,8 @@
   flex: none;
 }
 
-/* The word of a board put in the trash (05 §16): over the list, wherever it is scrolled to. */
+/* The word of a board put in the trash (05 §16): over the list and standalone board, under modals. */
 .srv-toasts {
   position: fixed;
-  z-index: 5;
+  z-index: 18;
 }

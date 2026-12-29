@@ -126,14 +126,24 @@ export function sniffMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+const UNSAFE_SCHEME = /^(?:javascript|data|vbscript|blob):/i;
+const DIGIT_SCHEME = /^(?:mailto|tel|sms|urn|geo):/i;
+
 /**
  * A link as typed (05 §4.4): «example.com/page» gets `https://`, as a
  * browser's address bar does; one with its scheme stays as it is. A port
- * is not a scheme: «localhost:8080» is a host.
+ * is not a scheme: «localhost:8080» is a host. Executable schemes are refused.
  */
 export function linkOf(text: string): string {
   const s = text.trim();
-  if (!s || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return s;
+  if (!s || UNSAFE_SCHEME.test(s)) return '';
+  if (
+    DIGIT_SCHEME.test(s) ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(s) ||
+    /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)
+  ) {
+    return s;
+  }
   return `https://${s}`;
 }
 

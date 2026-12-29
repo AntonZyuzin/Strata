@@ -427,9 +427,10 @@ layout(location = 0) out highp vec4 outTone;
 layout(location = 1) out highp vec4 outPick;
 
 vec4 packId(float id) {
-  float r = mod(id, 256.0);
-  float g = mod(floor(id / 256.0), 256.0);
-  float b = floor(id / 65536.0);
+  float n = floor(id + 0.5);
+  float r = mod(n, 256.0);
+  float g = mod(floor(n / 256.0), 256.0);
+  float b = floor(n / 65536.0);
   return vec4(r, g, b, 255.0) / 255.0;
 }
 

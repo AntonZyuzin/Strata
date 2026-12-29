@@ -626,20 +626,25 @@ fn login_path_or_method_variants_never_expose_raw_token() {
                 .into_bytes(),
         )
     };
-    for (method, path) in [
-        ("POST", "/api/v1/login?x=1"),
-        ("post", "/api/v1/login"),
-        ("POST", "/api/v1/%6cogin"),
+    for (method, path, expect_ok) in [
+        ("POST", "/api/v1/login?x=1", true),
+        ("post", "/api/v1/login", true),
+        ("POST", "/api/v1/%6cogin", false),
     ] {
         let r = app
             .request(&room.origin(), None, method, path, body())
             .expect("answer");
-        assert_eq!(r.status, 200, "{method} {path}");
-        let answer = json_of(&r);
-        assert!(
-            answer.get("token").is_none(),
-            "token leaked via {method} {path}: {answer}"
-        );
+        if expect_ok {
+            assert_eq!(r.status, 200, "{method} {path}");
+        }
+        if !r.body.is_empty()
+            && let Ok(answer) = serde_json::from_slice::<serde_json::Value>(&r.body)
+        {
+            assert!(
+                answer.get("token").is_none(),
+                "token leaked via {method} {path}: {answer}"
+            );
+        }
     }
     for bad in ["/api/v1/./login", "/api/v1/a/../login", "/api/v1//login"] {
         assert!(

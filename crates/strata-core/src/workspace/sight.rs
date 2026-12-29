@@ -410,7 +410,10 @@ impl<S: Store> Workspace<S> {
                         }
                     }
                     "edge" => {
-                        let edge_of = |v: &Option<Val>| {
+                        fn edge_of(
+                            v: &Option<Val>,
+                        ) -> Option<(NodeId, Option<NodeId>, Option<&str>)>
+                        {
                             let v = v.as_ref()?;
                             let from = v.get("from").and_then(Val::as_str)?;
                             let from = NodeId::parse(from).ok()?;
@@ -420,7 +423,7 @@ impl<S: Store> Workspace<S> {
                                 .and_then(|s| NodeId::parse(s).ok());
                             let ghost = v.get("ghost").and_then(Val::as_str);
                             Some((from, to, ghost))
-                        };
+                        }
                         let before = edge_of(&w.before);
                         let after = edge_of(&w.after);
                         let from = before.or(after).map(|(f, _, _)| f);

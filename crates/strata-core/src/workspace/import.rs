@@ -1479,7 +1479,7 @@ impl<S: Store> Workspace<S> {
     #[allow(clippy::too_many_arguments)]
     fn lay_canvases(
         &self,
-        folders: &HashMap<String, NodeId>,
+        folders: &BTreeMap<String, NodeId>,
         nets: &HashMap<String, NodeId>,
         entries: &[Entry],
         by_path: &HashMap<String, usize>,

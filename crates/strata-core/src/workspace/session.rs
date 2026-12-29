@@ -31,7 +31,7 @@ pub struct Session {
 }
 
 /// What a call changed, for the windows of the others.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changes {
     /// A changeset was written: a network, a field, a wire, the people.
     pub graph: bool,

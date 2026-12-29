@@ -489,12 +489,10 @@ async fn guests_are_the_administrators_to_turn_away() {
     guest.open(&space).await;
     let off = Some(json!({ "guests": false }));
     admin.done(&s, "PUT", "/admin/settings", off).await;
-    // The one who was looking is out at once.
+    // The one who was looking is out at once: access is cleared and the guest
+    // socket closes right after flushing the `access` event.
     assert_eq!(guest.event("access").await["boards"], json!({}));
-    assert_eq!(
-        guest.drawn(&board).await.map_err(|e| of_call(&e)),
-        Err(Closed)
-    );
+    assert!(guest.next().await.is_none());
     let refused = Window::connect(&s, None, Some(token)).await.err();
     assert_eq!(refused.as_deref(), Some("signed-out"));
     // The link asks them to sign in; with an account it opens as before.

@@ -541,7 +541,12 @@ function RemoveWorkspaceDialog(props: {
             <button ref={cancel} type="button" className="is-default" onClick={props.onCancel}>
               {t(locale, 'home.cancel')}
             </button>
-            <button type="button" disabled={props.busy} onClick={props.onRemove}>
+            <button
+              type="button"
+              className="is-danger"
+              disabled={props.busy}
+              onClick={props.onRemove}
+            >
               {t(locale, 'home.remove')}
             </button>
           </div>

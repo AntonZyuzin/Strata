@@ -3140,7 +3140,8 @@ test.describe('a workspace on the core', () => {
 
     await cardAction(page, 'Личное', 'Удалить', true);
     await expect(page.locator('.dialog')).toContainText('из этого браузера');
-    await page.locator('.dialog button.is-default').click();
+    await expect(page.locator('.dialog button.is-default')).toBeFocused();
+    await page.locator('.dialog button.is-danger').click();
     await expect(page.locator('.home-name')).toHaveText(['Работа 2026']);
 
     await page.reload();

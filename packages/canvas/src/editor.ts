@@ -2270,13 +2270,6 @@ export class Editor {
       this.afterGesture();
       return;
     }
-    if (m.how === 'appear') {
-      // An appearance cannot land on the same canvas or a disallowed target (05 §5).
-      if (m.committed) this.graph.revertLast();
-      this.view.settle(m.origin.keys());
-      this.afterGesture();
-      return;
-    }
     const single = m.ids.length === 1 ? m.ids[0] : undefined;
     const c = m.candidate;
     const positions = m.ids.map((id) => ({ id, p: this.view.nodeAt(id) }));

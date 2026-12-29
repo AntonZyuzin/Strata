@@ -72,7 +72,7 @@ function Over(props: Within) {
   }, [stage, chosen]);
 
   // Names of the picture keep off the Chrome: its boxes change with what it shows.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: chosen mounts/unmounts Card and locale resizes labels
+  // biome-ignore lint/correctness/useExhaustiveDependencies: model/chosen mount or unmount Legend and Card, and locale resizes labels
   useLayoutEffect(() => {
     const root = side.current?.parentElement;
     if (!root) return;
@@ -91,7 +91,7 @@ function Over(props: Within) {
     }
     tell();
     return () => watch.disconnect();
-  }, [stage, chosen, locale]);
+  }, [stage, stage.model, chosen, locale]);
 
   // What had the focus may be gone with the card: the picture takes it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: when another node is chosen

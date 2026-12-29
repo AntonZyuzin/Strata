@@ -1105,19 +1105,27 @@ fn pin_link_undo_is_refused_after_workspace_role_is_revoked() {
     });
     assert_eq!(s.text(&note), "См. [[Папка/Цель]]");
 
-    // Downgrade Bob to Viewer in the workspace (still Owner of `board`).
-    s.members.insert("bob", Role::Viewer);
-    let undone = s.ask("bob", &json!({"call": "undo"}));
-    assert_eq!(undone["code"], "forbidden", "{undone}");
-    assert_eq!(s.text(&note), "См. [[Папка/Цель]]");
-
-    // Remove Bob from the workspace entirely (only has `board`).
+    // Remove Bob from the workspace entirely (only has `board`): the
+    // workspace-only `PinLink` step is hidden from `history()` and cannot be undone.
     s.members.remove("bob");
     let history = s.ask("bob", &json!({"call": "history"}));
     assert_eq!(history["history"]["undo"], Value::Null, "{history}");
     let undone = s.ask("bob", &json!({"call": "undo"}));
     assert_eq!(undone["code"], "forbidden", "{undone}");
     assert_eq!(s.text(&note), "См. [[Папка/Цель]]");
+
+    // Restore Editor to record another `PinLink`, then downgrade Bob to Viewer
+    // (still Owner of `board`): `undo` must still be refused.
+    s.members.insert("bob", Role::Editor);
+    s.write("bob", &note, "Ещё [[Цель]]");
+    s.act("bob", |w| {
+        w.pin_link(&note, "Цель", &target, false).expect("pin link")
+    });
+    assert_eq!(s.text(&note), "Ещё [[Папка/Цель]]");
+    s.members.insert("bob", Role::Viewer);
+    let undone = s.ask("bob", &json!({"call": "undo"}));
+    assert_eq!(undone["code"], "forbidden", "{undone}");
+    assert_eq!(s.text(&note), "Ещё [[Папка/Цель]]");
     let _ = board;
 }
 

@@ -388,6 +388,8 @@ export class ShelfView {
   private idsOf = -1;
   private view = 0;
   private reading = false;
+  /** Redraw once after async pick readback settles on context restore (NFR-80). */
+  private restoring = false;
   /** A scene not drawn yet: the picture, and what is where on it, are the one's before. */
   private fresh = false;
   /** After each frame, `moving` — another one follows: names go with the picture. */
@@ -905,6 +907,7 @@ export class ShelfView {
   redraw(): void {
     this.view++;
     this.reading = false;
+    this.restoring = true;
     this.invalidate();
   }
 
@@ -1003,10 +1006,20 @@ export class ShelfView {
         }
         this.ids = buf;
         this.idsOf = of;
+        if (this.restoring) {
+          this.restoring = false;
+          // Re-present once after the async PBO readback finishes so WebKit's
+          // non-preserved drawing buffer is not left cleared by readback GL calls (NFR-80).
+          this.invalidate();
+        }
         this.onRest?.();
       })
       .catch(() => {
         this.reading = false;
+        if (this.restoring && !this.dead) {
+          this.restoring = false;
+          this.invalidate();
+        }
       });
   }
 
